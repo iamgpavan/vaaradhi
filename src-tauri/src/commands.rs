@@ -13,8 +13,9 @@ use zeroize::Zeroizing;
 
 use crate::engine::Secrets;
 use crate::error::{AppError, AppResult};
+use crate::history::{self, Entry, NewEntry, Saved};
 use crate::probe::{self, ProbeResult};
-use crate::profiles::{Engine, Profile, ProfileStore};
+use crate::profiles::{Engine, Environment, Profile, ProfileStore};
 use crate::secrets::{self, SecretKind, SecretsInput};
 use crate::session::{self, Op, Request, SessionTx};
 use crate::tunnel::{self, SshSecrets, Tunnel};
@@ -31,6 +32,7 @@ pub struct AppState {
     /// closes when its last session does. Keyed by profile and SSH settings, so
     /// editing a profile's SSH config never reuses a stale tunnel.
     pub tunnels: tokio::sync::Mutex<HashMap<(Uuid, String), Weak<Tunnel>>>,
+    pub history: Mutex<history::Store>,
 }
 
 pub struct SessionEntry {
@@ -274,4 +276,46 @@ pub fn close_session(state: State<AppState>, session_id: Uuid) -> AppResult<()> 
     // Dropping the sender ends the session thread, closing driver and tunnel.
     lock(&state.sessions)?.remove(&session_id);
     Ok(())
+}
+
+// ---------- History & saved queries ----------
+
+/// Production history stays in memory only; decided here from the profile, not by the UI.
+#[tauri::command]
+pub fn history_add(state: State<AppState>, entry: NewEntry) -> AppResult<Entry> {
+    let persist = find_profile(&state, entry.profile_id)?.environment != Environment::Prod;
+    lock(&state.history)?.add(entry, persist)
+}
+
+#[tauri::command]
+pub fn history_list(
+    state: State<AppState>,
+    profile_id: Uuid,
+    search: Option<String>,
+    limit: Option<usize>,
+) -> AppResult<Vec<Entry>> {
+    lock(&state.history)?.list(profile_id, search.as_deref(), limit.unwrap_or(200))
+}
+
+#[tauri::command]
+pub fn history_clear(state: State<AppState>, profile_id: Uuid) -> AppResult<()> {
+    lock(&state.history)?.clear(profile_id)
+}
+
+#[tauri::command]
+pub fn saved_list(state: State<AppState>, profile_id: Uuid) -> AppResult<Vec<Saved>> {
+    lock(&state.history)?.saved(profile_id)
+}
+
+#[tauri::command]
+pub fn saved_upsert(state: State<AppState>, query: Saved) -> AppResult<Saved> {
+    if query.name.trim().is_empty() || query.sql.trim().is_empty() {
+        return Err(AppError::Invalid("saved query needs a name and SQL"));
+    }
+    lock(&state.history)?.save_query(query)
+}
+
+#[tauri::command]
+pub fn saved_delete(state: State<AppState>, id: Uuid) -> AppResult<()> {
+    lock(&state.history)?.delete_saved(id)
 }

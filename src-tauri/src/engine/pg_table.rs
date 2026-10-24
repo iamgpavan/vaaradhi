@@ -412,6 +412,37 @@ pub async fn structure(c: &Client, schema: &str, table: &str) -> AppResult<Json>
     .await
 }
 
+/// Tables and columns for editor autocomplete, in one round trip (capped).
+pub async fn completions(c: &Client) -> AppResult<Json> {
+    let rows = c
+        .query(
+            "SELECT n.nspname, c.relname, a.attname
+             FROM pg_class c
+             JOIN pg_namespace n ON n.oid = c.relnamespace
+             JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+             WHERE c.relkind IN ('r','p','v','m','f')
+               AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_%'
+             ORDER BY n.nspname, c.relname, a.attnum
+             LIMIT 50000",
+            &[],
+        )
+        .await
+        .map_err(pg_err)?;
+    let mut tables: Vec<Json> = Vec::new();
+    let mut last: Option<(String, String)> = None;
+    for r in &rows {
+        let (schema, table, column): (String, String, String) = (r.get(0), r.get(1), r.get(2));
+        if last.as_ref() != Some(&(schema.clone(), table.clone())) {
+            tables.push(json!({ "schema": schema, "name": table, "columns": [] }));
+            last = Some((schema, table));
+        }
+        if let Some(cols) = tables.last_mut().and_then(|t| t["columns"].as_array_mut()) {
+            cols.push(json!(column));
+        }
+    }
+    Ok(Json::Array(tables))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

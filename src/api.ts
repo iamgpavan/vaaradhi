@@ -61,7 +61,29 @@ export type Op =
       limit: number;
       offset: number;
     }
-  | { op: "tableStructure"; schema: string; table: string };
+  | { op: "tableStructure"; schema: string; table: string }
+  | { op: "completions" };
+
+export interface HistoryEntry {
+  id: string;
+  profileId: string;
+  database: string | null;
+  sql: string;
+  at: number;
+  elapsedMs: number;
+  ok: boolean;
+  rows: number | null;
+  error: string | null;
+  ephemeral: boolean;
+}
+
+export interface SavedQuery {
+  id: string;
+  profileId: string | null;
+  name: string;
+  sql: string;
+  updatedAt: number;
+}
 
 export function asApiError(e: unknown): ApiError {
   if (e && typeof e === "object" && "code" in e && "message" in e) return e as ApiError;
@@ -80,4 +102,11 @@ export const api = {
   openSession: (id: string, database?: string) => invoke<SessionInfo>("open_session", { id, database }),
   call: <T>(sessionId: string, op: Op) => invoke<T>("session_call", { sessionId, op }),
   closeSession: (sessionId: string) => invoke<void>("close_session", { sessionId }),
+  historyAdd: (entry: Omit<HistoryEntry, "id" | "at" | "ephemeral">) => invoke<HistoryEntry>("history_add", { entry }),
+  historyList: (profileId: string, search?: string) => invoke<HistoryEntry[]>("history_list", { profileId, search: search || null, limit: 200 }),
+  historyClear: (profileId: string) => invoke<void>("history_clear", { profileId }),
+  savedList: (profileId: string) => invoke<SavedQuery[]>("saved_list", { profileId }),
+  savedUpsert: (query: Partial<SavedQuery> & { name: string; sql: string; profileId: string | null }) =>
+    invoke<SavedQuery>("saved_upsert", { query: { ...query, id: query.id ?? crypto.randomUUID() } }),
+  savedDelete: (id: string) => invoke<void>("saved_delete", { id }),
 };

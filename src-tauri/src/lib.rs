@@ -1,6 +1,7 @@
 mod commands;
 mod engine;
 mod error;
+mod history;
 mod probe;
 mod profiles;
 mod secrets;
@@ -9,6 +10,7 @@ mod session;
 mod ssh_tests;
 mod tls;
 mod tunnel;
+mod vault;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -31,6 +33,7 @@ pub fn run() {
                 pending_host_keys: Mutex::new(HashMap::new()),
                 sessions: Mutex::new(HashMap::new()),
                 tunnels: tokio::sync::Mutex::new(HashMap::new()),
+                history: Mutex::new(history::Store::new(&data_dir)),
             });
 
             #[cfg(target_os = "macos")]
@@ -49,6 +52,12 @@ pub fn run() {
             commands::open_session,
             commands::session_call,
             commands::close_session,
+            commands::history_add,
+            commands::history_list,
+            commands::history_clear,
+            commands::saved_list,
+            commands::saved_upsert,
+            commands::saved_delete,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Vaaradhi");

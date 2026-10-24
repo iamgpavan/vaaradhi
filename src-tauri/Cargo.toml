@@ -34,6 +34,7 @@ mongodb = "3.9.1"
 window-vibrancy = "0.8.1"
 home = "0.5.12"
 futures-util = "0.3.34"
+aes-gcm = "0.10"
 
 [profile.release]
 codegen-units = 1

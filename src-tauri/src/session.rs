@@ -61,6 +61,7 @@ pub enum Op {
         schema: String,
         table: String,
     },
+    Completions,
 }
 
 pub struct Request {
@@ -347,6 +348,7 @@ async fn handle(conn: &mut Conn, p: &Profile, op: Op) -> AppResult<Json> {
             },
         ) => engine::mongo::find(c, &db, &collection, &filter, &sort, limit).await,
         (Conn::Pg(c), Op::Databases) => engine::pg::databases(c).await,
+        (Conn::Pg(c), Op::Completions) => engine::pg_table::completions(c).await,
         (Conn::Pg(c), Op::TableRows { query }) => engine::pg_table::rows(c, &query).await,
         (Conn::Pg(c), Op::TableStructure { schema, table }) => {
             engine::pg_table::structure(c, &schema, &table).await
@@ -677,6 +679,10 @@ mod live {
             let s = handle(&mut c, &p, Op::TableStructure { schema: "pg_catalog".into(), table: "pg_type".into() }).await.unwrap();
             assert!(s["columns"].as_array().unwrap().iter().any(|c| c["name"] == "typname"));
             assert!(!s["indexes"].as_array().unwrap().is_empty());
+
+            // Autocomplete metadata comes back as a list of tables with columns.
+            let comp = handle(&mut c, &p, Op::Completions).await.unwrap();
+            assert!(comp.is_array());
 
             // Session still healthy after all the errors above.
             let ok = handle(&mut c, &p, Op::Query { text: "select 1".into() }).await.unwrap();

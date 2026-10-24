@@ -22,6 +22,8 @@ Do not open a public issue. Contact the maintainers privately through GitHub's
    rejected unless explicitly trusted.
 7. **Minimal webview surface.** Strict CSP (no remote scripts, styles, frames or connections),
    frozen prototypes, no global Tauri object, and a minimal capability allowlist.
-8. **Supply chain.** Lockfiles committed, `cargo audit` and `npm audit` in CI, Dependabot weekly.
+8. **Query history is encrypted at rest** (AES-256-GCM, key in the Keychain, 30-day retention).
+   Production history is never written to disk; the backend enforces this from the profile.
+9. **Supply chain.** Lockfiles committed, `cargo audit` and `npm audit` in CI, Dependabot weekly.
 
 See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for details.

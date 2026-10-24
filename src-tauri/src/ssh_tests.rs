@@ -93,6 +93,7 @@ fn state(dir: &std::path::Path) -> AppState {
         pending_host_keys: Mutex::new(HashMap::new()),
         sessions: Mutex::new(HashMap::new()),
         tunnels: tokio::sync::Mutex::new(HashMap::new()),
+        history: Mutex::new(crate::history::Store::new(dir)),
     }
 }
 
