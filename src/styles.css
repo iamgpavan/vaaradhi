@@ -590,6 +590,34 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .structure-meta { display: flex; gap: 16px; font-size: 12px; }
 .structure-meta .btn { margin-left: auto; }
 .overview-note { margin-top: 6px; }
+/* Overview charts. Two shades of the accent: data, then indexes. */
+.stat-flag { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; font-weight: 600; color: var(--text-2); }
+.stat-flag svg { color: var(--warn); }
+.stat-flag.danger svg { color: var(--danger); }
+.meter { display: block; height: 4px; border-radius: 2px; background: var(--accent-soft); overflow: hidden; margin-top: 2px; }
+.meter > span { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
+.meter.warn { background: var(--warn-soft); }
+.meter.warn > span { background: var(--warn); }
+.meter.danger { background: var(--danger-soft); }
+.meter.danger > span { background: var(--danger); }
+.hbars { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 14px; font-size: 12px; }
+.hbars-legend { display: flex; gap: 14px; color: var(--text-2); margin-bottom: 2px; }
+.hbars-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.hbars-swatch { width: 10px; height: 10px; border-radius: 3px; }
+.hbars-row { display: grid; grid-template-columns: minmax(120px, 220px) 1fr; gap: 12px; align-items: center; }
+.hbars-label { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hbars-track { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.hbars-bar { display: flex; gap: 2px; height: 14px; min-width: 2px; }
+.hbars-seg { min-width: 2px; }
+.hbars-seg:last-child { border-radius: 0 4px 4px 0; }
+.s0 { background: var(--accent); }
+.s1 { background: color-mix(in oklab, var(--accent) 40%, var(--bg-subtle)); }
+.hbars-value { color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.inline-bar { display: inline-flex; align-items: center; gap: 8px; }
+.inline-bar-track { width: 56px; height: 6px; border-radius: 3px; background: var(--accent-soft); overflow: hidden; }
+.inline-bar-track > span { display: block; height: 100%; border-radius: 0 3px 3px 0; background: var(--accent); }
+.status-tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 4px; background: var(--warn-soft); color: var(--text); font-family: var(--font, inherit); }
+.status-tag svg { color: var(--warn); }
 .structure-table { width: 100%; border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .structure-table td { white-space: normal; }
 .pk { color: #e5a50a; vertical-align: -1px; }

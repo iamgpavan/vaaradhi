@@ -125,6 +125,21 @@ async fn postgres_overview_works_read_only() {
         assert!(s.get("error").is_none(), "{s}");
     }
     assert_eq!(sections[0]["facts"][0][0], "Version");
+    assert_eq!(
+        sections[0]["facts"][4][2]["level"], "ok",
+        "connections meter"
+    );
+    let tables = &sections[1];
+    assert_eq!(
+        tables["chart"]["values"].as_array().unwrap().len(),
+        tables["rows"].as_array().unwrap().len()
+    );
+    assert_eq!(tables["rows"][0].as_array().map_or(6, Vec::len), 6);
+    let idx = &sections[2];
+    assert_eq!(
+        idx["inlineBar"]["values"].as_array().unwrap().len(),
+        idx["rows"].as_array().unwrap().len()
+    );
 }
 
 #[tokio::test]

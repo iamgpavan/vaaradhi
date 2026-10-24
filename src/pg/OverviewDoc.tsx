@@ -1,14 +1,28 @@
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, RefreshCw } from "lucide-react";
+import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
 import { asApiError } from "../api";
 import type { SessionClient } from "../session";
+import { fmtBytes } from "./StructureView";
+
+type Level = "ok" | "warn" | "danger";
+interface Meter {
+  fraction: number;
+  level: Level;
+}
 
 /** One display-ready block from the `overview` op; the backend decides the content. */
 export interface Section {
   title: string;
-  facts?: [string, string][];
+  /** Label, value, and an optional meter for ratios against a limit. */
+  facts?: [string, string, Meter?][];
   columns?: string[];
   rows?: (string | null)[][];
+  /** Horizontal stacked bars, one per row, drawn above the table. */
+  chart?: { label: number[]; total: number; series: string[]; unit?: "bytes"; values: number[][] };
+  /** A size bar inside one column, one value per row. */
+  inlineBar?: { column: number; values: number[] };
+  /** Column whose non-empty values are warnings (shown with an icon). */
+  statusColumn?: number;
   note?: string | null;
   error?: string;
 }
@@ -61,10 +75,22 @@ function SectionView({ s }: { s: Section }) {
   if (s.facts)
     return (
       <div className="stat-cards">
-        {s.facts.map(([label, value]) => (
+        {s.facts.map(([label, value, meter]) => (
           <div key={label} className="stat-card">
-            <span className="stat-label">{label}</span>
+            <span className="stat-label">
+              {label}
+              {meter && meter.level !== "ok" && (
+                <span className={`stat-flag ${meter.level}`}>
+                  <AlertTriangle size={10} /> Check
+                </span>
+              )}
+            </span>
             <span className="stat-value">{value}</span>
+            {meter && (
+              <span className={`meter ${meter.level}`} role="meter" aria-label={label} aria-valuenow={Math.round(meter.fraction * 100)} aria-valuemin={0} aria-valuemax={100}>
+                <span style={{ width: `${meter.fraction * 100}%` }} />
+              </span>
+            )}
           </div>
         ))}
       </div>
@@ -77,28 +103,91 @@ function SectionView({ s }: { s: Section }) {
       ) : !s.rows?.length ? (
         <div className="muted small">None</div>
       ) : (
-        <table className="grid kv structure-table">
-          <thead>
-            <tr>
-              {s.columns?.map((c) => (
-                <th key={c}>{c}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {s.rows.map((r, i) => (
-              <tr key={i}>
-                {r.map((v, j) => (
-                  <td key={j} className={v === null ? "null" : undefined}>
-                    {v ?? ""}
-                  </td>
+        <>
+          {s.chart && <StackedBars rows={s.rows} chart={s.chart} />}
+          <table className="grid kv structure-table">
+            <thead>
+              <tr>
+                {s.columns?.map((c) => (
+                  <th key={c}>{c}</th>
                 ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {s.rows.map((r, i) => (
+                <tr key={i}>
+                  {r.map((v, j) => (
+                    <td key={j} className={v === null ? "null" : undefined}>
+                      <Cell s={s} row={i} col={j} value={v} />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
       )}
       {s.note && !s.error && <div className="muted small overview-note">{s.note}</div>}
     </>
+  );
+}
+
+function Cell({ s, row, col, value }: { s: Section; row: number; col: number; value: string | null }) {
+  if (col === s.statusColumn && value)
+    return (
+      <span className="status-tag">
+        <AlertTriangle size={10} /> {value}
+      </span>
+    );
+  const bar = s.inlineBar?.column === col ? s.inlineBar : undefined;
+  if (bar) {
+    const max = Math.max(...bar.values, 1);
+    return (
+      <span className="inline-bar">
+        <span className="inline-bar-track">
+          <span style={{ width: `${(bar.values[row] / max) * 100}%` }} />
+        </span>
+        {value}
+      </span>
+    );
+  }
+  return <>{value ?? ""}</>;
+}
+
+/** One bar per row, segments per series; scaled to the largest total. */
+function StackedBars({ rows, chart }: { rows: (string | null)[][]; chart: NonNullable<Section["chart"]> }) {
+  const fmt = (n: number) => (chart.unit === "bytes" ? fmtBytes(n) : n.toLocaleString());
+  const totals = chart.values.map((v) => v.reduce((a, b) => a + b, 0));
+  const max = Math.max(...totals, 1);
+  return (
+    <div className="hbars">
+      <div className="hbars-legend">
+        {chart.series.map((name, k) => (
+          <span key={name}>
+            <i className={`hbars-swatch s${k}`} /> {name}
+          </span>
+        ))}
+      </div>
+      {rows.map((r, i) => {
+        const label = chart.label.map((c) => r[c]).join(".");
+        return (
+          <div key={i} className="hbars-row">
+            <span className="hbars-label" title={label}>
+              {label}
+            </span>
+            <span className="hbars-track">
+              <span className="hbars-bar" style={{ width: `${(totals[i] / max) * 100}%` }}>
+                {chart.values[i].map((v, k) =>
+                  v > 0 ? (
+                    <span key={k} className={`hbars-seg s${k}`} style={{ flexGrow: v }} title={`${label} · ${chart.series[k]}: ${fmt(v)}`} />
+                  ) : null,
+                )}
+              </span>
+              <span className="hbars-value">{r[chart.total]}</span>
+            </span>
+          </div>
+        );
+      })}
+    </div>
   );
 }
