@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Minimal capability set for the main window. Add permissions only with a reason.",
   "windows": ["main"],
-  "permissions": ["core:window:allow-start-dragging"]
+  "permissions": ["core:window:allow-start-dragging", "core:window:allow-set-theme"]
 }

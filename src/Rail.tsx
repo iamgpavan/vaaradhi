@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Droplet, House, Plus, Square } from "lucide-react";
-import { applyAppearance, loadAppearance, type Appearance } from "./appearance";
+import { Droplet, House, Monitor, Moon, Plus, Square, Sun } from "lucide-react";
+import { applyAppearance, applyTheme, loadAppearance, loadTheme, nextTheme, type Appearance, type Theme } from "./appearance";
 import type { SessionClient } from "./session";
 import type { Profile } from "./types";
 import { EngineIcon } from "./ui";
@@ -21,6 +21,14 @@ export function Rail({ open, active, onHome, onSelect, onNew }: Props) {
     applyAppearance(next);
     setAppearance(next);
   };
+  const [theme, setTheme] = useState<Theme>(loadTheme);
+  const cycleTheme = () => {
+    const next = nextTheme(theme);
+    applyTheme(next);
+    setTheme(next);
+  };
+  const ThemeIcon = theme === "light" ? Sun : theme === "dark" ? Moon : Monitor;
+  const themeName = theme === "light" ? "Light" : theme === "dark" ? "Dark" : "System";
   return (
     <nav className="rail" aria-label="Open connections">
       <div className="rail-drag" data-tauri-drag-region />
@@ -43,6 +51,14 @@ export function Rail({ open, active, onHome, onSelect, onNew }: Props) {
           </button>
         ))}
       </div>
+      <button
+        className="rail-btn"
+        onClick={cycleTheme}
+        title={`Theme: ${themeName} (click to change)`}
+        aria-label="Change theme"
+      >
+        <ThemeIcon size={16} />
+      </button>
       <button
         className="rail-btn"
         onClick={toggleAppearance}
