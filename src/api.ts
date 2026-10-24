@@ -67,6 +67,7 @@ export type Op =
       offset: number;
     }
   | { op: "tableStructure"; schema: string; table: string }
+  | { op: "overview" }
   | { op: "completions" };
 
 export interface HistoryEntry {

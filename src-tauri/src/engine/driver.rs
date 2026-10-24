@@ -94,6 +94,8 @@ pub enum SqlOp {
     },
     Completions,
     Databases,
+    /// Server and database snapshot, as display-ready sections.
+    Overview,
 }
 
 #[cfg(test)]

@@ -423,6 +423,7 @@ impl Driver for PgDriver {
             }
             SqlOp::Completions => pg_table::completions(c).await,
             SqlOp::Databases => databases(c).await,
+            SqlOp::Overview => super::pg_overview::overview(c).await,
         }
     }
 

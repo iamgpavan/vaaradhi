@@ -109,6 +109,26 @@ async fn postgres_honours_the_driver_contract() {
 
 #[tokio::test]
 #[ignore]
+async fn postgres_overview_works_read_only() {
+    let mut p = local(
+        Engine::Postgres,
+        5432,
+        std::env::var("USER").ok(),
+        Some("postgres"),
+    );
+    p.read_only = true;
+    let tx = open(p).await;
+    let r = call(&tx, &json!({ "op": "overview" })).await.unwrap();
+    let sections = r["sections"].as_array().unwrap();
+    assert_eq!(sections.len(), 4);
+    for s in sections {
+        assert!(s.get("error").is_none(), "{s}");
+    }
+    assert_eq!(sections[0]["facts"][0][0], "Version");
+}
+
+#[tokio::test]
+#[ignore]
 async fn redis_honours_the_driver_contract() {
     check(Case {
         profile: local(Engine::Redis, 6379, None, None),

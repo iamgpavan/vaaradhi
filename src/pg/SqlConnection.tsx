@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Code2, Plus, Search, Table2, X } from "lucide-react";
+import { Code2, Gauge, Plus, Search, Table2, X } from "lucide-react";
 import { api, asApiError, type SessionInfo, type TreeNode } from "../api";
 import { ErrorBoundary } from "../ErrorBoundary";
 import type { SessionClient } from "../session";
 import { ENGINES } from "../types";
 import { Tree } from "../Tree";
 import { DatabasePicker } from "../workspace/DatabasePicker";
+import { OverviewDoc } from "./OverviewDoc";
 import { QueryDoc } from "./QueryDoc";
 import { TableDoc } from "./TableDoc";
 
 type Doc =
   | { id: string; db: string; kind: "query"; title: string; sql: string }
-  | { id: string; db: string; kind: "table"; schema: string; table: string };
+  | { id: string; db: string; kind: "table"; schema: string; table: string }
+  | { id: string; db: string; kind: "overview" };
 
 type Remembered = { db: string; kind: "query" } | { db: string; kind: "table"; schema: string; table: string };
 
@@ -28,8 +30,9 @@ function loadDocs(pid: string): Remembered[] {
 function saveDocs(pid: string, docs: Doc[]) {
   try {
     const all = JSON.parse(localStorage.getItem(DOCS_KEY) ?? "{}");
-    // Query text is never persisted: it can contain sensitive literals.
-    all[pid] = docs.map((d) => (d.kind === "table" ? { db: d.db, kind: d.kind, schema: d.schema, table: d.table } : { db: d.db, kind: d.kind }));
+    // Query text is never persisted: it can contain sensitive literals. The
+    // overview tab is not remembered: it opens with every connection anyway.
+    all[pid] = docs.filter((d) => d.kind !== "overview").map((d) => (d.kind === "table" ? { db: d.db, kind: d.kind, schema: d.schema, table: d.table } : { db: d.db, kind: d.kind }));
     localStorage.setItem(DOCS_KEY, JSON.stringify(all));
   } catch {
     /* best-effort */
@@ -59,7 +62,10 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
   const initialDb = caps.databases ? (initial.database ?? "postgres") : "";
   const [clients, setClients] = useState<Record<string, SessionClient>>({ [initialDb]: initial });
   const [sideDb, setSideDb] = useState(initialDb);
-  const [docs, setDocs] = useState<Doc[]>([{ id: nextId(), db: initialDb, kind: "query", title: "Query 1", sql: "SELECT now();" }]);
+  const [docs, setDocs] = useState<Doc[]>(() => [
+    ...(caps.overview ? [{ id: nextId(), db: initialDb, kind: "overview" as const }] : []),
+    { id: nextId(), db: initialDb, kind: "query", title: "Query 1", sql: "SELECT now();" },
+  ]);
   const [active, setActive] = useState(docs[0].id);
   const [filter, setFilter] = useState("");
   const [error, setError] = useState<string>();
@@ -129,6 +135,12 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
     const existing = docs.find((d) => d.kind === "table" && d.db === sideDb && d.schema === schema && d.table === table);
     if (existing) setActive(existing.id);
     else openDoc({ id: nextId(), db: sideDb, kind: "table", schema, table });
+  };
+
+  const openOverview = () => {
+    const existing = docs.find((d) => d.kind === "overview" && d.db === sideDb);
+    if (existing) setActive(existing.id);
+    else openDoc({ id: nextId(), db: sideDb, kind: "overview" });
   };
 
   const closeDoc = (id: string) => {
@@ -232,10 +244,10 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
               aria-selected={d.id === active}
               className={`tab ${d.id === active ? "active" : ""}`}
               onMouseDown={(e) => (e.button === 1 ? closeDoc(d.id) : activate(d.id))}
-              title={d.kind === "table" ? `${d.db} · ${d.schema}.${d.table}` : `${d.db} · ${d.title}`}
+              title={d.kind === "table" ? `${d.db} · ${d.schema}.${d.table}` : `${d.db} · ${d.kind === "query" ? d.title : "Overview"}`}
             >
-              {d.kind === "table" ? <Table2 size={12} className="tab-icon" /> : <Code2 size={12} className="tab-icon" />}
-              <span className="tab-label">{d.kind === "table" ? d.table : d.title}</span>
+              {d.kind === "table" ? <Table2 size={12} className="tab-icon" /> : d.kind === "overview" ? <Gauge size={12} className="tab-icon" /> : <Code2 size={12} className="tab-icon" />}
+              <span className="tab-label">{d.kind === "table" ? d.table : d.kind === "query" ? d.title : "Overview"}</span>
               {d.db !== sideDb && <span className="tab-db">{d.db}</span>}
               <span className={`tab-dot ${clients[d.db]?.status ?? "reconnecting"}`} />
               <button className="tab-close" aria-label="Close tab" onMouseDown={(e) => e.stopPropagation()} onClick={() => closeDoc(d.id)}>
@@ -246,6 +258,11 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
           <button className="tab-new" onClick={() => newQuery()} title="New query (⌘T)">
             <Plus size={13} />
           </button>
+          {caps.overview && (
+            <button className="tab-new" onClick={openOverview} title="Overview">
+              <Gauge size={13} />
+            </button>
+          )}
         </div>
 
         {error && (
@@ -274,6 +291,8 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
                 <ErrorBoundary scope="this tab">
                   {d.kind === "table" ? (
                     <TableDoc client={client} schema={d.schema} table={d.table} />
+                  ) : d.kind === "overview" ? (
+                    <OverviewDoc client={client} />
                   ) : (
                     <QueryDoc
                       client={client}
