@@ -5,6 +5,7 @@ import { queryWithConfirm, useConfirm } from "../Confirm";
 import { JsonTree } from "../mongo/JsonTree";
 import { OverviewDoc } from "../pg/OverviewDoc";
 import type { SessionClient } from "../session";
+import { RedisInfo } from "./RedisInfo";
 import { streamFields } from "./streamFields";
 
 interface KeyInfo {
@@ -29,7 +30,6 @@ interface ConsoleLine {
   out?: unknown;
   error?: string;
 }
-type Info = Record<string, Record<string, string>>;
 interface SlowEntry {
   id: number;
   at: number;
@@ -81,7 +81,7 @@ export function RedisWorkspace({ client, header }: { client: SessionClient; head
       </div>
       {mode === "keys" && <Keys client={client} header={header} />}
       {mode === "overview" && <OverviewDoc client={client} />}
-      {mode === "info" && <ServerInfo client={client} />}
+      {mode === "info" && <RedisInfo client={client} />}
       {mode === "slowlog" && <Slowlog client={client} />}
     </div>
   );
@@ -391,52 +391,6 @@ function Value({ type, value }: { type: string; value: unknown }) {
     );
   }
   return <pre className="code-block">{JSON.stringify(value, null, 2)}</pre>;
-}
-
-function ServerInfo({ client }: { client: SessionClient }) {
-  const [info, setInfo] = useState<Info>();
-  const [error, setError] = useState<string>();
-  const load = () =>
-    client
-      .call<Info>({ op: "redisInfo" })
-      .then(setInfo)
-      .catch((e) => setError(asApiError(e).message));
-  useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client]);
-
-  if (error) return <div className="status error page-inset">{error}</div>;
-  if (!info)
-    return (
-      <div className="result-empty">
-        <Loader2 size={14} className="spin" />
-      </div>
-    );
-  return (
-    <div className="structure">
-      {Object.entries(info).map(([section, fields]) => (
-        <details key={section} className="info-section">
-          <summary>{section}</summary>
-          <table className="grid kv">
-            <tbody>
-              {Object.entries(fields).map(([k, v]) => (
-                <tr key={k}>
-                  <td className="mono">{k}</td>
-                  <td className="mono">{v}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </details>
-      ))}
-      <div className="pipeline-actions">
-        <button className="btn sm" onClick={load}>
-          <RefreshCw size={12} /> Refresh
-        </button>
-      </div>
-    </div>
-  );
 }
 
 function Slowlog({ client }: { client: SessionClient }) {

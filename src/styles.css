@@ -712,9 +712,6 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .stat-card { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-subtle); }
 .stat-label { font-size: 11px; color: var(--muted); font-weight: 500; }
 .stat-value { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.info-section { border: 1px solid var(--line); border-radius: var(--radius-sm); margin-bottom: 6px; }
-.info-section summary { padding: 8px 12px; font-weight: 500; text-transform: capitalize; cursor: default; }
-.info-section[open] summary { border-bottom: 1px solid var(--line); }
 .pipeline-actions { display: flex; align-items: center; gap: 10px; padding: 10px 0; }
 
 .view-switch { display: flex; justify-content: flex-end; padding: 6px 12px; border-bottom: 1px solid var(--line); }
@@ -809,3 +806,40 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .ws-side-actions { display: flex; gap: 4px; padding: 10px 10px 0; }
 .ws-side-actions .btn { flex: 1; justify-content: center; }
 .ws-side-actions .btn.on { background: var(--bg-active); color: var(--text); }
+
+/* ---------- Redis INFO ---------- */
+.redis-info { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.info-bar { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
+.info-search { display: flex; align-items: center; gap: 6px; width: 300px; position: relative; }
+.info-search > svg { position: absolute; left: 9px; color: var(--muted); pointer-events: none; }
+.info-search input:not([type="checkbox"]) { height: 28px; padding-left: 26px; }
+.info-search .icon-btn { position: absolute; right: 4px; }
+.info-updated { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.info-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px 0; flex-shrink: 0; }
+.info-chip { all: unset; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg-subtle); color: var(--text-2); font-size: 12px; text-transform: capitalize; }
+.info-chip:hover { color: var(--text); border-color: var(--line-strong); }
+.info-chip span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.info-grid { flex: 1; overflow: auto; padding: 12px 16px 24px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr)); gap: 10px; align-content: start; }
+.info-card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); overflow: hidden; scroll-margin-top: 8px; }
+.info-card.wide { grid-column: 1 / -1; }
+.info-card summary { display: flex; align-items: baseline; gap: 8px; padding: 9px 12px; font-weight: 600; text-transform: capitalize; cursor: default; background: var(--bg-subtle); }
+.info-card[open] summary { border-bottom: 1px solid var(--line); }
+.info-card summary .small { font-weight: 400; text-transform: none; }
+.info-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.info-table td, .info-table th { padding: 5px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.info-table tr:last-child td { border-bottom: 0; }
+.info-table tbody tr:hover td { background: var(--bg-hover); }
+.info-key { width: 45%; color: var(--text-2); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; word-break: break-all; }
+.info-help { display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; margin-left: 5px; border-radius: 50%; font: 600 9px var(--font, inherit); color: var(--muted); border: 1px solid var(--line-strong); vertical-align: 1px; cursor: help; }
+.info-val { cursor: copy; word-break: break-all; user-select: text; }
+.info-human { margin-left: 8px; color: var(--muted); }
+.info-delta { margin-left: 8px; padding: 0 5px; border-radius: 4px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text); background: var(--accent-soft); }
+.info-copied { margin-left: 8px; color: var(--ok); font-size: 11px; }
+.info-table tr.changed td { background: var(--accent-soft); transition: background 1.5s; }
+.info-table mark { background: var(--warn-soft); color: inherit; border-radius: 2px; box-shadow: 0 0 0 1px var(--warn-soft); }
+.info-table.packed th { position: sticky; top: 0; background: var(--bg-subtle); font-weight: 600; color: var(--text-2); white-space: nowrap; text-transform: capitalize; }
+.info-table.packed th.sortable { cursor: default; user-select: none; }
+.info-table.packed th svg { vertical-align: -1px; margin-left: 3px; }
+.info-table.packed td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.info-table.packed th:not(:first-child) { text-align: right; }
+.info-bar-cell { display: inline-block; vertical-align: middle; margin-right: 8px; }

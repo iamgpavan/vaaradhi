@@ -29,7 +29,7 @@
 }
 
 /* Where data is read: nearly opaque. */
-[data-appearance="glass"] :is(.dg, .grid-wrap, .sqled, .structure, .value-body, .docs, .console, .diagram) {
+[data-appearance="glass"] :is(.dg, .grid-wrap, .sqled, .structure, .value-body, .docs, .console, .diagram, .redis-info) {
   background: var(--data-bg);
 }
 [data-appearance="glass"] :is(.dg-head, .dg-num, .grid th, .grid .rownum) {

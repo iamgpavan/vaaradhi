@@ -426,7 +426,24 @@ fn flat_map(r: &Resp) -> Json {
 
 /// INFO, parsed into sections.
 pub async fn info(c: &mut Conn) -> AppResult<Json> {
-    let text = match c.call(&["INFO"]).await? {
+    info_sections(c, false).await
+}
+
+/// `all` adds sections plain INFO omits (commandstats, latencystats); servers
+/// that do not know `INFO all` get the default set.
+pub async fn info_sections(c: &mut Conn, all: bool) -> AppResult<Json> {
+    let reply = match c
+        .call(if all {
+            &["INFO", "all"][..]
+        } else {
+            &["INFO"][..]
+        })
+        .await?
+    {
+        Resp::Error(e) if all && !is_noperm(&e) => c.call(&["INFO"]).await?,
+        r => r,
+    };
+    let text = match reply {
         Resp::Error(e) if is_noperm(&e) => {
             return Err(AppError::Connection(
                 "This Redis user is not allowed to run INFO, so server details are unavailable."
@@ -690,7 +707,10 @@ enum RedisOp {
         text: String,
     },
     Databases,
-    RedisInfo,
+    RedisInfo {
+        #[serde(default)]
+        all: bool,
+    },
     RedisSlowlog,
     Overview,
 }
@@ -743,7 +763,7 @@ impl Driver for RedisDriver {
                 Ok(json!({ "reply": command(c, &text, self.read_only).await? }))
             }
             RedisOp::Databases => databases(c, &self.db).await,
-            RedisOp::RedisInfo => info(c).await,
+            RedisOp::RedisInfo { all } => info_sections(c, all).await,
             RedisOp::RedisSlowlog => slowlog(c).await,
             RedisOp::Overview => super::redis_overview::overview(c).await,
         }

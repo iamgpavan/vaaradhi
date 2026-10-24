@@ -346,3 +346,26 @@ async fn redis_overview_works_read_only() {
         );
     }
 }
+
+#[tokio::test]
+#[ignore]
+async fn redis_info_all_includes_command_stats() {
+    let mut p = local(Engine::Redis, 6379, None, None);
+    p.read_only = true;
+    let tx = open(p).await;
+    let all = call(&tx, &json!({ "op": "redisInfo", "all": true }))
+        .await
+        .unwrap();
+    assert!(
+        all["commandstats"]
+            .as_object()
+            .is_some_and(|m| !m.is_empty()),
+        "{all}"
+    );
+    let default = call(&tx, &json!({ "op": "redisInfo" })).await.unwrap();
+    assert!(default.get("commandstats").is_none());
+    assert!(
+        default["server"]["redis_version"].is_string()
+            || default["server"]["valkey_version"].is_string()
+    );
+}
