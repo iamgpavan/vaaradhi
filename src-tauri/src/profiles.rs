@@ -1,0 +1,230 @@
+//! Connection profiles: non-secret metadata only, persisted as JSON in the
+//! app data directory with owner-only permissions. Secrets live in the
+//! Keychain (see `secrets`).
+
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::error::{AppError, AppResult};
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Engine {
+    Postgres,
+    Redis,
+    Mongo,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Environment {
+    Local,
+    Dev,
+    Uat,
+    Stage,
+    Prod,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TlsMode {
+    Disable,
+    #[default]
+    Require,
+    VerifyFull,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "method", rename_all = "lowercase")]
+pub enum SshAuth {
+    Agent,
+    Password,
+    Key { path: PathBuf },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SshConfig {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth: SshAuth,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    #[serde(default)]
+    pub id: Option<Uuid>,
+    pub name: String,
+    pub engine: Engine,
+    pub environment: Environment,
+    pub host: String,
+    pub port: u16,
+    #[serde(default)]
+    pub database: Option<String>,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub tls: TlsMode,
+    #[serde(default)]
+    pub read_only: bool,
+    #[serde(default)]
+    pub ssh: Option<SshConfig>,
+}
+
+impl Profile {
+    pub fn validated(mut self) -> AppResult<Self> {
+        self.validate()?;
+        Ok(self)
+    }
+
+    fn validate(&mut self) -> AppResult<()> {
+        self.name = self.name.trim().to_owned();
+        self.host = self.host.trim().to_owned();
+        if self.name.is_empty() || self.name.len() > 64 {
+            return Err(AppError::Invalid("name must be 1-64 characters"));
+        }
+        if self.host.is_empty() || self.port == 0 {
+            return Err(AppError::Invalid("host and port are required"));
+        }
+        if let Some(ssh) = &self.ssh
+            && (ssh.host.trim().is_empty() || ssh.username.trim().is_empty() || ssh.port == 0)
+        {
+            return Err(AppError::Invalid("SSH host, port and user are required"));
+        }
+        // Production is always read-only; write access will need an explicit per-session unlock.
+        if self.environment == Environment::Prod {
+            self.read_only = true;
+        }
+        Ok(())
+    }
+}
+
+pub struct ProfileStore {
+    path: PathBuf,
+}
+
+impl ProfileStore {
+    pub fn new(data_dir: &Path) -> AppResult<Self> {
+        fs::create_dir_all(data_dir)?;
+        fs::set_permissions(data_dir, fs::Permissions::from_mode(0o700))?;
+        Ok(Self {
+            path: data_dir.join("profiles.json"),
+        })
+    }
+
+    pub fn list(&self) -> AppResult<Vec<Profile>> {
+        match fs::read(&self.path) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub fn upsert(&self, mut profile: Profile) -> AppResult<Profile> {
+        profile.validate()?;
+        let mut all = self.list()?;
+        match profile.id {
+            Some(id) => {
+                let slot = all
+                    .iter_mut()
+                    .find(|p| p.id == Some(id))
+                    .ok_or(AppError::ProfileNotFound)?;
+                *slot = profile.clone();
+            }
+            None => {
+                profile.id = Some(Uuid::new_v4());
+                all.push(profile.clone());
+            }
+        }
+        self.write(&all)?;
+        Ok(profile)
+    }
+
+    pub fn remove(&self, id: Uuid) -> AppResult<()> {
+        let mut all = self.list()?;
+        let before = all.len();
+        all.retain(|p| p.id != Some(id));
+        if all.len() == before {
+            return Err(AppError::ProfileNotFound);
+        }
+        self.write(&all)
+    }
+
+    // Atomic write: owner-only temp file, fsync, rename over the original.
+    fn write(&self, all: &[Profile]) -> AppResult<()> {
+        let tmp = self.path.with_extension("json.tmp");
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.write_all(&serde_json::to_vec_pretty(all)?)?;
+        f.sync_all()?;
+        fs::rename(&tmp, &self.path)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(env: Environment) -> Profile {
+        Profile {
+            id: None,
+            name: " local pg ".into(),
+            engine: Engine::Postgres,
+            environment: env,
+            host: "localhost".into(),
+            port: 5432,
+            database: None,
+            username: None,
+            tls: TlsMode::default(),
+            read_only: false,
+            ssh: None,
+        }
+    }
+
+    fn store() -> (ProfileStore, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("vaaradhi-test-{}", Uuid::new_v4()));
+        (ProfileStore::new(&dir).unwrap(), dir)
+    }
+
+    #[test]
+    fn prod_is_forced_read_only() {
+        let (s, dir) = store();
+        let saved = s.upsert(sample(Environment::Prod)).unwrap();
+        assert!(saved.read_only);
+        assert_eq!(saved.name, "local pg");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn files_are_owner_only() {
+        let (s, dir) = store();
+        s.upsert(sample(Environment::Dev)).unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&dir.join("profiles.json")), 0o600);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rejects_blank_host_and_unknown_update() {
+        let (s, dir) = store();
+        let mut p = sample(Environment::Dev);
+        p.host = "  ".into();
+        assert!(s.upsert(p).is_err());
+        let mut p = sample(Environment::Dev);
+        p.id = Some(Uuid::new_v4());
+        assert!(matches!(s.upsert(p), Err(AppError::ProfileNotFound)));
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

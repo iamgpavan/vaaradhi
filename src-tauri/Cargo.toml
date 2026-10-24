@@ -1,0 +1,42 @@
+[package]
+name = "vaaradhi"
+version = "0.1.0"
+description = "Security-first desktop client for Postgres, Redis and MongoDB over SSH"
+authors = ["Vaaradhi contributors"]
+license = "MIT"
+edition = "2024"
+
+[lib]
+# The `_lib` suffix avoids a bin/lib name clash on Windows (cargo#8519).
+name = "vaaradhi_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["macos-private-api"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+keyring = { version = "3", features = ["apple-native"] }
+zeroize = { version = "1", features = ["derive"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
+russh = "0.64.1"
+tokio-postgres = "0.7.18"
+tokio-postgres-rustls = "0.14.0"
+tokio-rustls = "0.26.6"
+rustls = "0.23"
+rustls-native-certs = "0.8.5"
+webpki-roots = "1.0.11"
+mongodb = "3.9.1"
+window-vibrancy = "0.8.1"
+home = "0.5.12"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

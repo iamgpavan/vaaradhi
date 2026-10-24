@@ -1,0 +1,46 @@
+mod commands;
+mod error;
+mod probe;
+mod profiles;
+mod secrets;
+mod tls;
+mod tunnel;
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use tauri::Manager;
+
+use commands::AppState;
+use profiles::ProfileStore;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tls::install_default_provider();
+    tauri::Builder::default()
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            let store = ProfileStore::new(&data_dir)?;
+            app.manage(AppState {
+                profiles: Mutex::new(store),
+                known_hosts: data_dir.join("known_hosts"),
+                pending_host_keys: Mutex::new(HashMap::new()),
+            });
+
+            #[cfg(target_os = "macos")]
+            if let Some(window) = app.get_webview_window("main") {
+                use window_vibrancy::{NSVisualEffectMaterial, apply_vibrancy};
+                let _ = apply_vibrancy(&window, NSVisualEffectMaterial::Sidebar, None, None);
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::list_profiles,
+            commands::save_profile,
+            commands::delete_profile,
+            commands::test_connection,
+            commands::trust_host_key,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Vaaradhi");
+}

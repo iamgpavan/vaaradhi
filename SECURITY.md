@@ -1,0 +1,27 @@
+# Security
+
+Vaaradhi connects to databases that hold sensitive data. Security takes priority over features.
+
+## Reporting a vulnerability
+
+Do not open a public issue. Contact the maintainers privately through GitHub's
+"Report a vulnerability" (Security tab). We aim to acknowledge within 3 working days.
+
+## Security principles
+
+1. **Secrets never touch disk in plain text.** Database passwords, SSH passwords and key
+   passphrases are stored only in the macOS Keychain. Profile metadata (host, port, user)
+   lives in `profiles.json` with `0600` permissions inside a `0700` app-data directory.
+2. **Secrets are write-only from the UI.** No IPC command returns a secret. Only the Rust
+   backend reads them, just before connecting, and holds them in zeroize-on-drop buffers.
+3. **No telemetry, no network calls except the ones you configure.** The app never phones home.
+4. **Nothing sensitive is logged.** Queries, results, connection strings and secrets are never
+   written to logs. Errors crossing IPC are reduced to generic messages.
+5. **Production is read-only.** Profiles tagged `prod` are forced read-only by the backend.
+6. **SSH host keys are verified** against `~/.ssh/known_hosts`. Unknown or changed keys are
+   rejected unless explicitly trusted.
+7. **Minimal webview surface.** Strict CSP (no remote scripts, styles, frames or connections),
+   frozen prototypes, no global Tauri object, and a minimal capability allowlist.
+8. **Supply chain.** Lockfiles committed, `cargo audit` and `npm audit` in CI, Dependabot weekly.
+
+See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for details.

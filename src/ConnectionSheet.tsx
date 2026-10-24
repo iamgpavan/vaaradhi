@@ -1,0 +1,296 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { KeyRound, Lock, Network, Plug, Trash2, X } from "lucide-react";
+import { api, asApiError } from "./api";
+import { TestStatus, useConnectionTest } from "./TestStatus";
+import { EngineIcon } from "./ui";
+import {
+  DEFAULT_PORT,
+  ENGINE_LABEL,
+  type Engine,
+  type Environment,
+  type Profile,
+  type SecretsInput,
+  type SshAuth,
+} from "./types";
+
+const ENGINES: Engine[] = ["postgres", "redis", "mongo"];
+const ENVS: Environment[] = ["local", "dev", "uat", "stage", "prod"];
+
+const blank: Profile = {
+  name: "",
+  engine: "postgres",
+  environment: "dev",
+  host: "",
+  port: DEFAULT_PORT.postgres,
+  tls: "require",
+  readOnly: false,
+};
+
+interface Props {
+  initial?: Profile;
+  onClose: () => void;
+  onSaved: (p: Profile) => void;
+  onDeleted: () => void;
+}
+
+export function ConnectionSheet({ initial, onClose, onSaved, onDeleted }: Props) {
+  const [p, setP] = useState<Profile>(initial ?? blank);
+  const [secrets, setSecrets] = useState<SecretsInput>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const test = useConnectionTest();
+  const editing = Boolean(initial?.id);
+  const isProd = p.environment === "prod";
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  // Any edit invalidates the last test result.
+  const set = <K extends keyof Profile>(k: K, v: Profile[K]) => {
+    test.reset();
+    setP((cur) => ({ ...cur, [k]: v }));
+  };
+  const setSecret = (k: keyof SecretsInput, v: string) => {
+    test.reset();
+    setSecrets((s) => ({ ...s, [k]: v }));
+  };
+  const setSsh = (patch: Partial<NonNullable<Profile["ssh"]>>) => {
+    test.reset();
+    setP((cur) => ({
+      ...cur,
+      ssh: { ...(cur.ssh ?? { host: "", port: 22, username: "", auth: { method: "agent" } }), ...patch },
+    }));
+  };
+  const effective = (): Profile => ({ ...p, readOnly: isProd || p.readOnly });
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(undefined);
+    try {
+      const saved = await api.saveProfile(effective(), secrets);
+      setSecrets({});
+      onSaved(saved);
+    } catch (err) {
+      setError(asApiError(err).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    if (!initial?.id || !confirm(`Delete “${initial.name}” and its Keychain secrets?`)) return;
+    try {
+      await api.deleteProfile(initial.id);
+      onDeleted();
+    } catch (err) {
+      setError(asApiError(err).message);
+    }
+  }
+
+  const runTest = () => test.run(effective(), secrets);
+  const pwPlaceholder = editing ? "Saved in Keychain" : "";
+
+  return (
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <form className="sheet" onSubmit={submit} autoComplete="off">
+        <header className="sheet-head">
+          <div>
+            <h2>{editing ? initial?.name : "New connection"}</h2>
+            <p className="muted">Credentials are stored in your macOS Keychain.</p>
+          </div>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+            <X size={16} />
+          </button>
+        </header>
+
+        <div className="sheet-body">
+          <div className="engine-picker">
+            {ENGINES.map((en) => (
+              <button
+                type="button"
+                key={en}
+                className={`engine-option ${p.engine === en ? "on" : ""}`}
+                onClick={() => {
+                  test.reset();
+                  setP((cur) => ({ ...cur, engine: en, port: DEFAULT_PORT[en] }));
+                }}
+              >
+                <EngineIcon engine={en} />
+                <span>{ENGINE_LABEL[en]}</span>
+              </button>
+            ))}
+          </div>
+
+          <Section>
+            <Row label="Name">
+              <input value={p.name} onChange={(e) => set("name", e.target.value)} placeholder="orders-stage" required maxLength={64} autoFocus />
+            </Row>
+            <Row label="Environment">
+              <div className="seg">
+                {ENVS.map((env) => (
+                  <button type="button" key={env} className={`${p.environment === env ? "on" : ""} env-${env}`} onClick={() => set("environment", env)}>
+                    <span className={`dot env-${env}`} />
+                    {env}
+                  </button>
+                ))}
+              </div>
+            </Row>
+            {isProd && (
+              <p className="hint warn">
+                <Lock size={12} /> Production connections are always read-only.
+              </p>
+            )}
+          </Section>
+
+          <Section icon={<Plug size={13} />} title="Server">
+            <Row label="Host">
+              <div className="inline">
+                <input className="grow" value={p.host} onChange={(e) => set("host", e.target.value)} placeholder="db.internal" required spellCheck={false} />
+                <input className="port" type="number" value={p.port} onChange={(e) => set("port", Number(e.target.value))} min={1} max={65535} required aria-label="Port" />
+              </div>
+            </Row>
+            {p.engine !== "redis" && (
+              <Row label="Database">
+                <input value={p.database ?? ""} onChange={(e) => set("database", e.target.value || undefined)} placeholder={p.engine === "mongo" ? "admin" : "postgres"} spellCheck={false} />
+              </Row>
+            )}
+            <Row label="User">
+              <input value={p.username ?? ""} onChange={(e) => set("username", e.target.value || undefined)} placeholder={p.engine === "redis" ? "default" : ""} spellCheck={false} />
+            </Row>
+            <Row label="Password">
+              <input type="password" value={secrets.dbPassword ?? ""} onChange={(e) => setSecret("dbPassword", e.target.value)} placeholder={pwPlaceholder} />
+            </Row>
+            <Row label="TLS">
+              <select value={p.tls} onChange={(e) => set("tls", e.target.value as Profile["tls"])}>
+                <option value="verify-full">Verify certificate and hostname</option>
+                <option value="require">Encrypt, don’t verify certificate</option>
+                <option value="disable">Off</option>
+              </select>
+            </Row>
+            <Row label="">
+              <label className="toggle">
+                <input type="checkbox" checked={isProd || p.readOnly} disabled={isProd} onChange={(e) => set("readOnly", e.target.checked)} />
+                <span className="switch" />
+                Read-only
+              </label>
+            </Row>
+          </Section>
+
+          <Section
+            icon={<Network size={13} />}
+            title="SSH tunnel"
+            action={
+              <label className="toggle">
+                <input type="checkbox" checked={Boolean(p.ssh)} onChange={(e) => (e.target.checked ? setSsh({}) : set("ssh", undefined))} />
+                <span className="switch" />
+              </label>
+            }
+          >
+            {p.ssh && (
+              <>
+                <Row label="Host">
+                  <div className="inline">
+                    <input className="grow" value={p.ssh.host} onChange={(e) => setSsh({ host: e.target.value })} placeholder="bastion.example.com" required spellCheck={false} />
+                    <input className="port" type="number" value={p.ssh.port} onChange={(e) => setSsh({ port: Number(e.target.value) })} min={1} max={65535} required aria-label="SSH port" />
+                  </div>
+                </Row>
+                <Row label="User">
+                  <input value={p.ssh.username} onChange={(e) => setSsh({ username: e.target.value })} placeholder="ec2-user" required spellCheck={false} />
+                </Row>
+                <Row label="Auth">
+                  <div className="seg">
+                    {(["agent", "key", "password"] as SshAuth["method"][]).map((m) => (
+                      <button
+                        type="button"
+                        key={m}
+                        className={p.ssh?.auth.method === m ? "on" : ""}
+                        onClick={() => setSsh({ auth: m === "key" ? { method: "key", path: "" } : { method: m } })}
+                      >
+                        {m === "agent" ? "SSH agent" : m === "key" ? "Key file" : "Password"}
+                      </button>
+                    ))}
+                  </div>
+                </Row>
+                {p.ssh.auth.method === "key" && (
+                  <>
+                    <Row label="Key file">
+                      <input
+                        value={p.ssh.auth.path}
+                        onChange={(e) => setSsh({ auth: { method: "key", path: e.target.value } })}
+                        placeholder="~/.ssh/id_ed25519 or .ppk"
+                        required
+                        spellCheck={false}
+                      />
+                    </Row>
+                    <Row label="Passphrase">
+                      <input type="password" value={secrets.sshKeyPassphrase ?? ""} onChange={(e) => setSecret("sshKeyPassphrase", e.target.value)} placeholder={editing ? "Saved in Keychain (if any)" : "Optional"} />
+                    </Row>
+                  </>
+                )}
+                {p.ssh.auth.method === "password" && (
+                  <Row label="Password">
+                    <input type="password" value={secrets.sshPassword ?? ""} onChange={(e) => setSecret("sshPassword", e.target.value)} placeholder={pwPlaceholder} />
+                  </Row>
+                )}
+                <p className="hint">
+                  <KeyRound size={12} /> Host keys are verified against ~/.ssh/known_hosts. New hosts need your approval.
+                </p>
+              </>
+            )}
+          </Section>
+
+          <TestStatus state={test.state} onRetry={runTest} />
+          {error && <div className="status error">{error}</div>}
+        </div>
+
+        <footer className="sheet-foot">
+          <button type="button" className="btn" onClick={runTest} disabled={test.state.kind === "running" || !p.host}>
+            Test connection
+          </button>
+          {editing && (
+            <button type="button" className="btn ghost danger" onClick={remove}>
+              <Trash2 size={14} /> Delete
+            </button>
+          )}
+          <span className="spacer" />
+          <button type="button" className="btn ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={busy}>
+            {busy ? "Saving…" : editing ? "Save" : "Add connection"}
+          </button>
+        </footer>
+      </form>
+    </div>
+  );
+}
+
+function Section({ icon, title, action, children }: { icon?: React.ReactNode; title?: string; action?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section className="section">
+      {title && (
+        <div className="section-head">
+          <span className="section-title">
+            {icon}
+            {title}
+          </span>
+          {action}
+        </div>
+      )}
+      {children}
+    </section>
+  );
+}
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="row">
+      <span className="row-label">{label}</span>
+      <div className="row-control">{children}</div>
+    </div>
+  );
+}

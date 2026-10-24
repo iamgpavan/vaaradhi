@@ -1,0 +1,22 @@
+import { Database, Layers, Zap } from "lucide-react";
+import type { Engine, Environment } from "./types";
+
+const ENGINE_ICON = { postgres: Database, redis: Zap, mongo: Layers } as const;
+
+export function EngineIcon({ engine, size = "md" }: { engine: Engine; size?: "sm" | "md" | "lg" }) {
+  const Icon = ENGINE_ICON[engine];
+  const px = size === "lg" ? 22 : size === "md" ? 15 : 13;
+  return (
+    <span className={`engine-tile engine-${engine} tile-${size}`}>
+      <Icon size={px} strokeWidth={2} />
+    </span>
+  );
+}
+
+export function EnvBadge({ env }: { env: Environment }) {
+  return <span className={`env-badge env-${env}`}>{env}</span>;
+}
+
+export function Kbd({ children }: { children: React.ReactNode }) {
+  return <kbd className="kbd">{children}</kbd>;
+}
