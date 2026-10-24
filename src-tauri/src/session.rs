@@ -1,0 +1,611 @@
+//! Live connections. Each session is an actor on its own OS thread with a
+//! single-threaded runtime: it owns the tunnel and the driver, and serves one
+//! request at a time from the UI. Secrets are dropped once connected.
+
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
+
+use futures_util::future::{AbortHandle, Aborted, abortable};
+use serde::Deserialize;
+use serde_json::{Value as Json, json};
+use tokio::sync::{mpsc, oneshot};
+
+use crate::engine::{self, Secrets, scrub};
+use crate::error::{AppError, AppResult};
+use crate::profiles::{Engine, Profile};
+use crate::tunnel::Tunnel;
+
+const OP_TIMEOUT: Duration = Duration::from_secs(150);
+const OPEN_TIMEOUT: Duration = Duration::from_secs(25);
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub enum Op {
+    Browse {
+        path: Vec<String>,
+    },
+    Query {
+        text: String,
+    },
+    Preview {
+        schema: String,
+        table: String,
+    },
+    Scan {
+        pattern: String,
+        cursor: String,
+    },
+    GetKey {
+        key: String,
+    },
+    Find {
+        db: String,
+        collection: String,
+        filter: String,
+        sort: String,
+        limit: u32,
+    },
+    Databases,
+    UseDatabase {
+        name: String,
+    },
+    Cancel,
+}
+
+pub struct Request {
+    pub op: Op,
+    /// Fresh Keychain secrets, attached only for ops that must reconnect.
+    pub secrets: Option<Secrets>,
+    pub reply: oneshot::Sender<AppResult<Json>>,
+}
+
+pub struct Ready {
+    pub server: String,
+    pub database: Option<String>,
+}
+
+pub type SessionTx = mpsc::UnboundedSender<Request>;
+
+enum Conn {
+    Pg(tokio_postgres::Client),
+    Redis(engine::redis::Conn),
+    Mongo(mongodb::Client),
+}
+
+/// Shared by the session's tasks. Lives on one thread, so `Rc`/`RefCell` suffice.
+struct Shared {
+    /// Serializes operations; `Cancel` bypasses it.
+    conn: tokio::sync::Mutex<Conn>,
+    profile: RefCell<Profile>,
+    tunnel: Option<Tunnel>,
+    inflight: RefCell<Option<InFlight>>,
+    /// Set when the connection can no longer be trusted; the session then ends.
+    broken: Cell<bool>,
+}
+
+type Reply = Rc<RefCell<Option<oneshot::Sender<AppResult<Json>>>>>;
+
+struct InFlight {
+    reply: Reply,
+    abort: AbortHandle,
+    pg_cancel: Option<tokio_postgres::CancelToken>,
+}
+
+/// Spawn a session thread. Resolves with the server version once connected.
+pub fn spawn(
+    profile: Profile,
+    secrets: Secrets,
+    known_hosts: PathBuf,
+) -> AppResult<(SessionTx, oneshot::Receiver<AppResult<Ready>>)> {
+    let (tx, mut rx) = mpsc::unbounded_channel::<Request>();
+    let (ready_tx, ready_rx) = oneshot::channel();
+    std::thread::Builder::new()
+        .name("vaaradhi-session".into())
+        .spawn(move || {
+            let rt = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(rt) => rt,
+                Err(e) => {
+                    let _ = ready_tx.send(Err(e.into()));
+                    return;
+                }
+            };
+            let local = tokio::task::LocalSet::new();
+            local.block_on(&rt, async move {
+                let opened =
+                    tokio::time::timeout(OPEN_TIMEOUT, open(&profile, &secrets, known_hosts))
+                        .await
+                        .unwrap_or(Err(AppError::Timeout))
+                        .map_err(|e| scrub(e, &secrets));
+                drop(secrets);
+                let (tunnel, mut conn, server) = match opened {
+                    Ok(v) => v,
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e));
+                        return;
+                    }
+                };
+                let database = current_database(&mut conn, &profile).await;
+                let _ = ready_tx.send(Ok(Ready { server, database }));
+
+                let shared = Rc::new(Shared {
+                    conn: tokio::sync::Mutex::new(conn),
+                    profile: RefCell::new(profile),
+                    tunnel,
+                    inflight: RefCell::new(None),
+                    broken: Cell::new(false),
+                });
+                while let Some(req) = rx.recv().await {
+                    if shared.broken.get() {
+                        let _ = req
+                            .reply
+                            .send(Err(AppError::Disconnected("session ended".into())));
+                        break;
+                    }
+                    match req.op {
+                        Op::Cancel => {
+                            let _ = req.reply.send(cancel(&shared).await);
+                        }
+                        op => {
+                            tokio::task::spawn_local(run(
+                                shared.clone(),
+                                op,
+                                req.secrets,
+                                req.reply,
+                            ));
+                        }
+                    }
+                }
+            });
+        })?;
+    Ok((tx, ready_rx))
+}
+
+async fn run(
+    sh: Rc<Shared>,
+    op: Op,
+    secrets: Option<Secrets>,
+    reply: oneshot::Sender<AppResult<Json>>,
+) {
+    let reply: Reply = Rc::new(RefCell::new(Some(reply)));
+    let mut conn = sh.conn.lock().await;
+    let pg_cancel = match &*conn {
+        Conn::Pg(c) => Some(c.cancel_token()),
+        _ => None,
+    };
+    let mut profile = sh.profile.borrow().clone();
+    let work = async {
+        match op {
+            Op::UseDatabase { name } => {
+                let r =
+                    use_database(&mut conn, &mut profile, sh.tunnel.as_ref(), secrets, name).await;
+                if r.is_ok() {
+                    *sh.profile.borrow_mut() = profile.clone();
+                }
+                r
+            }
+            op => handle(&mut conn, &profile, op).await,
+        }
+    };
+    let (work, abort) = abortable(work);
+    *sh.inflight.borrow_mut() = Some(InFlight {
+        reply: reply.clone(),
+        abort,
+        pg_cancel,
+    });
+    let res = match tokio::time::timeout(OP_TIMEOUT, work).await {
+        Err(_) => Err(AppError::Timeout),
+        Ok(Err(Aborted)) => Err(AppError::Cancelled),
+        Ok(Ok(r)) => r,
+    };
+    sh.inflight.borrow_mut().take();
+    if matches!(res, Err(AppError::Disconnected(_)) | Err(AppError::Timeout)) {
+        sh.broken.set(true);
+    }
+    if let Some(tx) = reply.borrow_mut().take() {
+        let _ = tx.send(res);
+    }
+}
+
+/// Cancel the running operation. Postgres is cancelled server-side and the query
+/// returns its own error; other engines are aborted client-side, and Redis is then
+/// marked broken because the protocol stream may be mid-reply.
+async fn cancel(sh: &Shared) -> AppResult<Json> {
+    let Some(inflight) = sh.inflight.borrow_mut().take() else {
+        return Ok(json!({ "cancelled": false }));
+    };
+    if let Some(token) = &inflight.pg_cancel {
+        let profile = sh.profile.borrow().clone();
+        engine::pg::cancel(token, &profile, sh.tunnel.as_ref()).await?;
+        // Keep tracking it so a second cancel can still abort client-side.
+        *sh.inflight.borrow_mut() = Some(InFlight {
+            reply: inflight.reply,
+            abort: inflight.abort,
+            pg_cancel: None,
+        });
+        return Ok(json!({ "cancelled": true }));
+    }
+    if let Some(tx) = inflight.reply.borrow_mut().take() {
+        let _ = tx.send(Err(AppError::Cancelled));
+    }
+    inflight.abort.abort();
+    if sh.profile.borrow().engine == Engine::Redis {
+        sh.broken.set(true);
+    }
+    Ok(json!({ "cancelled": true }))
+}
+
+async fn open(
+    p: &Profile,
+    s: &Secrets,
+    known_hosts: PathBuf,
+) -> AppResult<(Option<Tunnel>, Conn, String)> {
+    let mut tunnel = match &p.ssh {
+        Some(cfg) => Some(Tunnel::open(cfg, &s.ssh, known_hosts).await?),
+        None => None,
+    };
+    let (conn, server) = match p.engine {
+        Engine::Postgres => {
+            let c = engine::pg::connect(p, s, tunnel.as_ref()).await?;
+            let v = engine::pg::version(&c).await?;
+            (Conn::Pg(c), v)
+        }
+        Engine::Redis => {
+            let mut c = engine::redis::connect(p, s, tunnel.as_ref()).await?;
+            let v = engine::redis::version(&mut c).await?;
+            (Conn::Redis(c), v)
+        }
+        Engine::Mongo => {
+            let c = engine::mongo::connect(p, s, tunnel.as_mut()).await?;
+            let v = engine::mongo::version(&c).await?;
+            (Conn::Mongo(c), v)
+        }
+    };
+    Ok((tunnel, conn, server))
+}
+
+async fn current_database(conn: &mut Conn, p: &Profile) -> Option<String> {
+    match conn {
+        Conn::Pg(c) => engine::pg::current_database(c).await.ok(),
+        Conn::Redis(_) => Some(p.database.clone().unwrap_or_else(|| "0".into())),
+        Conn::Mongo(_) => p.database.clone(),
+    }
+}
+
+/// Switch database. Postgres cannot change database on a live connection, so we
+/// reconnect over the existing tunnel; Redis uses SELECT.
+async fn use_database(
+    conn: &mut Conn,
+    profile: &mut Profile,
+    tunnel: Option<&Tunnel>,
+    secrets: Option<Secrets>,
+    name: String,
+) -> AppResult<Json> {
+    match conn {
+        Conn::Pg(_) => {
+            let secrets = secrets.ok_or(AppError::Invalid("credentials unavailable"))?;
+            let mut next = profile.clone();
+            next.database = Some(name);
+            let client = engine::pg::connect(&next, &secrets, tunnel)
+                .await
+                .map_err(|e| scrub(e, &secrets))?;
+            let database = engine::pg::current_database(&client).await?;
+            *conn = Conn::Pg(client);
+            *profile = next;
+            Ok(json!({ "database": database }))
+        }
+        Conn::Redis(c) => {
+            engine::redis::select(c, &name).await?;
+            profile.database = Some(name.clone());
+            Ok(json!({ "database": name }))
+        }
+        Conn::Mongo(_) => Err(AppError::Invalid("pick a database in the sidebar")),
+    }
+}
+
+fn to_json<T: serde::Serialize>(v: T) -> AppResult<Json> {
+    Ok(serde_json::to_value(v)?)
+}
+
+async fn handle(conn: &mut Conn, p: &Profile, op: Op) -> AppResult<Json> {
+    match (conn, op) {
+        (Conn::Pg(c), Op::Browse { path }) => to_json(engine::pg::browse(c, &path).await?),
+        (Conn::Pg(c), Op::Query { text }) => {
+            to_json(engine::pg::query(c, &text, p.read_only).await?)
+        }
+        (Conn::Pg(c), Op::Preview { schema, table }) => {
+            to_json(engine::pg::preview(c, &schema, &table).await?)
+        }
+        (Conn::Redis(c), Op::Scan { pattern, cursor }) => {
+            engine::redis::scan(c, &pattern, &cursor).await
+        }
+        (Conn::Redis(c), Op::GetKey { key }) => engine::redis::get_key(c, &key).await,
+        (Conn::Redis(c), Op::Query { text }) => {
+            Ok(json!({ "reply": engine::redis::command(c, &text, p.read_only).await? }))
+        }
+        (Conn::Mongo(c), Op::Browse { path }) => to_json(engine::mongo::browse(c, p, &path).await?),
+        (
+            Conn::Mongo(c),
+            Op::Find {
+                db,
+                collection,
+                filter,
+                sort,
+                limit,
+            },
+        ) => engine::mongo::find(c, &db, &collection, &filter, &sort, limit).await,
+        (Conn::Pg(c), Op::Databases) => engine::pg::databases(c).await,
+        (Conn::Redis(c), Op::Databases) => {
+            let current = p.database.as_deref().unwrap_or("0");
+            engine::redis::databases(c, current).await
+        }
+        _ => Err(AppError::Invalid(
+            "operation not supported for this database",
+        )),
+    }
+}
+
+#[cfg(test)]
+mod live {
+    use super::*;
+    use crate::probe::live::{local, no_secrets};
+
+    async fn with<F, Fut>(p: Profile, f: F)
+    where
+        F: FnOnce(Conn, Profile) -> Fut,
+        Fut: std::future::Future<Output = ()>,
+    {
+        crate::tls::install_default_provider();
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async move {
+                let (_t, conn, _) = open(&p, &no_secrets(), std::env::temp_dir()).await.unwrap();
+                f(conn, p).await;
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn postgres_browse_query_and_read_only() {
+        let p = local(
+            Engine::Postgres,
+            5432,
+            std::env::var("USER").ok(),
+            Some("postgres"),
+        );
+        with(p, |mut c, p| async move {
+            let schemas = handle(&mut c, &p, Op::Browse { path: vec![] })
+                .await
+                .unwrap();
+            assert!(
+                schemas
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|n| n["name"] == "public")
+            );
+            let r = handle(
+                &mut c,
+                &p,
+                Op::Query {
+                    text: "select 1 as one, 'x;y' as two".into(),
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["columns"], serde_json::json!(["one", "two"]));
+            assert_eq!(r["rows"][0][1], "x;y");
+            // Creating a large object is a write; it must fail inside the read-only wrapper.
+            let err = handle(
+                &mut c,
+                &p,
+                Op::Query {
+                    text: "select lo_create(0)".into(),
+                },
+            )
+            .await
+            .unwrap_err();
+            assert!(err.to_string().contains("read-only"), "{err}");
+            let err = handle(
+                &mut c,
+                &p,
+                Op::Query {
+                    text: "select 1; commit; select 2".into(),
+                },
+            )
+            .await
+            .unwrap_err();
+            assert!(err.to_string().contains("one statement"), "{err}");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn redis_scan_get_and_read_only() {
+        with(
+            local(Engine::Redis, 6379, None, None),
+            |mut c, p| async move {
+                let r = handle(
+                    &mut c,
+                    &p,
+                    Op::Scan {
+                        pattern: "*".into(),
+                        cursor: "0".into(),
+                    },
+                )
+                .await
+                .unwrap();
+                assert!(r["keys"].is_array());
+                let r = handle(
+                    &mut c,
+                    &p,
+                    Op::Query {
+                        text: "PING".into(),
+                    },
+                )
+                .await
+                .unwrap();
+                assert_eq!(r["reply"], "PONG");
+                let err = handle(
+                    &mut c,
+                    &p,
+                    Op::Query {
+                        text: "SET vaaradhi x".into(),
+                    },
+                )
+                .await
+                .unwrap_err();
+                assert!(err.to_string().contains("read-only"), "{err}");
+                let err = handle(
+                    &mut c,
+                    &p,
+                    Op::Query {
+                        text: "KEYS *".into(),
+                    },
+                )
+                .await
+                .unwrap_err();
+                assert!(err.to_string().contains("SCAN"), "{err}");
+            },
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn mongo_browse_and_find() {
+        with(
+            local(Engine::Mongo, 27017, None, None),
+            |mut c, p| async move {
+                let dbs = handle(&mut c, &p, Op::Browse { path: vec![] })
+                    .await
+                    .unwrap();
+                assert!(dbs.as_array().unwrap().iter().any(|n| n["name"] == "admin"));
+                let r = handle(
+                    &mut c,
+                    &p,
+                    Op::Find {
+                        db: "admin".into(),
+                        collection: "system.version".into(),
+                        filter: "{}".into(),
+                        sort: "".into(),
+                        limit: 5,
+                    },
+                )
+                .await
+                .unwrap();
+                assert!(r["documents"].is_array());
+            },
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn postgres_list_and_switch_database() {
+        let p = local(
+            Engine::Postgres,
+            5432,
+            std::env::var("USER").ok(),
+            Some("postgres"),
+        );
+        with(p, |mut c, mut p| async move {
+            let dbs = handle(&mut c, &p, Op::Databases).await.unwrap();
+            let dbs = dbs.as_array().unwrap();
+            assert!(
+                dbs.iter()
+                    .any(|d| d["name"] == "postgres" && d["current"] == true)
+            );
+            let target = dbs
+                .iter()
+                .map(|d| d["name"].as_str().unwrap().to_owned())
+                .next_back()
+                .unwrap();
+            let r = use_database(&mut c, &mut p, None, Some(no_secrets()), target.clone())
+                .await
+                .unwrap();
+            assert_eq!(r["database"], target);
+            assert_eq!(current_database(&mut c, &p).await.unwrap(), target);
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn redis_list_and_select() {
+        with(
+            local(Engine::Redis, 6379, None, None),
+            |mut c, mut p| async move {
+                let dbs = handle(&mut c, &p, Op::Databases).await.unwrap();
+                assert!(dbs.as_array().unwrap().len() >= 16);
+                use_database(&mut c, &mut p, None, None, "1".into())
+                    .await
+                    .unwrap();
+                assert_eq!(p.database.as_deref(), Some("1"));
+                let err = use_database(&mut c, &mut p, None, None, "x".into())
+                    .await
+                    .unwrap_err();
+                assert!(err.to_string().contains("number"), "{err}");
+                let err = handle(
+                    &mut c,
+                    &p,
+                    Op::Query {
+                        text: "SELECT 2".into(),
+                    },
+                )
+                .await
+                .unwrap_err();
+                assert!(err.to_string().contains("picker"), "{err}");
+            },
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn postgres_cancel_stops_long_query_and_session_survives() {
+        crate::tls::install_default_provider();
+        let p = local(
+            Engine::Postgres,
+            5432,
+            std::env::var("USER").ok(),
+            Some("postgres"),
+        );
+        let (tx, ready) = spawn(p, no_secrets(), std::env::temp_dir()).unwrap();
+        ready.await.unwrap().unwrap();
+        let call = |op: Op| {
+            let (reply, rx) = oneshot::channel();
+            tx.send(Request {
+                op,
+                secrets: None,
+                reply,
+            })
+            .unwrap();
+            rx
+        };
+        let started = std::time::Instant::now();
+        let slow = call(Op::Query {
+            text: "select pg_sleep(10)".into(),
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let c = call(Op::Cancel).await.unwrap().unwrap();
+        assert_eq!(c["cancelled"], true);
+        let err = slow.await.unwrap().unwrap_err();
+        assert!(err.to_string().contains("cancel"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(3));
+        // Same session keeps working after a cancel.
+        let ok = call(Op::Query {
+            text: "select 1".into(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(ok["rows"][0][0], "1");
+    }
+}

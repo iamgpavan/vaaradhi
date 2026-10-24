@@ -153,11 +153,15 @@ export function ConnectionSheet({ initial, onClose, onSaved, onDeleted }: Props)
                 <input className="port" type="number" value={p.port} onChange={(e) => set("port", Number(e.target.value))} min={1} max={65535} required aria-label="Port" />
               </div>
             </Row>
-            {p.engine !== "redis" && (
-              <Row label="Database">
-                <input value={p.database ?? ""} onChange={(e) => set("database", e.target.value || undefined)} placeholder={p.engine === "mongo" ? "admin" : "postgres"} spellCheck={false} />
-              </Row>
-            )}
+            <Row label={p.engine === "redis" ? "DB index" : "Database"}>
+              <input
+                value={p.database ?? ""}
+                onChange={(e) => set("database", e.target.value || undefined)}
+                placeholder={p.engine === "mongo" ? "admin" : p.engine === "redis" ? "0" : "postgres"}
+                inputMode={p.engine === "redis" ? "numeric" : undefined}
+                spellCheck={false}
+              />
+            </Row>
             <Row label="User">
               <input value={p.username ?? ""} onChange={(e) => set("username", e.target.value || undefined)} placeholder={p.engine === "redis" ? "default" : ""} spellCheck={false} />
             </Row>

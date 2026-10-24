@@ -33,10 +33,12 @@ webpki-roots = "1.0.11"
 mongodb = "3.9.1"
 window-vibrancy = "0.8.1"
 home = "0.5.12"
+futures-util = "0.3.34"
 
 [profile.release]
 codegen-units = 1
 lto = true
 opt-level = 3
-panic = "abort"
+# unwind (not abort) so a panic in one session thread cannot take down the app
+panic = "unwind"
 strip = true

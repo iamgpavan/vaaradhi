@@ -1,4 +1,6 @@
-import { KeyRound, Lock, LockOpen, Network, Pencil, Plug, ShieldCheck, ShieldOff } from "lucide-react";
+import { useState } from "react";
+import { KeyRound, Loader2, Lock, LockOpen, Network, Pencil, Plug, Power, ShieldCheck, ShieldOff } from "lucide-react";
+import { api, asApiError, type ApiError, type SessionInfo } from "./api";
 import { TestStatus, useConnectionTest } from "./TestStatus";
 import { EngineIcon, EnvBadge } from "./ui";
 import { ENGINE_LABEL, type Profile } from "./types";
@@ -6,9 +8,31 @@ import { ENGINE_LABEL, type Profile } from "./types";
 const TLS_LABEL = { "verify-full": "Verified", require: "Encrypted, unverified", disable: "Off" } as const;
 const SSH_AUTH_LABEL = { agent: "SSH agent", key: "Key file", password: "Password" } as const;
 
-export function Detail({ profile: p, onEdit }: { profile: Profile; onEdit: () => void }) {
+interface Props {
+  profile: Profile;
+  onEdit: () => void;
+  onConnected: (s: SessionInfo) => void;
+}
+
+export function Detail({ profile: p, onEdit, onConnected }: Props) {
   const test = useConnectionTest();
   const runTest = () => test.run(p);
+  const [connecting, setConnecting] = useState(false);
+  const [connectError, setConnectError] = useState<ApiError>();
+
+  const connect = async () => {
+    if (!p.id) return;
+    setConnecting(true);
+    setConnectError(undefined);
+    test.reset();
+    try {
+      onConnected(await api.openSession(p.id));
+    } catch (e) {
+      setConnectError(asApiError(e));
+    } finally {
+      setConnecting(false);
+    }
+  };
 
   return (
     <div className="detail">
@@ -25,12 +49,19 @@ export function Detail({ profile: p, onEdit }: { profile: Profile; onEdit: () =>
         <button className="btn" onClick={onEdit}>
           <Pencil size={13} /> Edit
         </button>
-        <button className="btn primary" onClick={runTest} disabled={test.state.kind === "running"}>
-          <Plug size={13} /> Test connection
+        <button className="btn" onClick={runTest} disabled={test.state.kind === "running"}>
+          <Plug size={13} /> Test
+        </button>
+        <button className="btn primary" onClick={connect} disabled={connecting}>
+          {connecting ? <Loader2 size={13} className="spin" /> : <Power size={13} />} Connect
         </button>
       </header>
 
-      <TestStatus state={test.state} onRetry={runTest} />
+      {connectError ? (
+        <TestStatus state={{ kind: "error", error: connectError }} onRetry={connect} />
+      ) : (
+        <TestStatus state={test.state} onRetry={runTest} />
+      )}
 
       <div className="facts">
         <Fact icon={<Plug size={14} />} label="Server" value={`${p.host}:${p.port}`} mono />
@@ -55,9 +86,6 @@ export function Detail({ profile: p, onEdit }: { profile: Profile; onEdit: () =>
         )}
       </div>
 
-      <div className="coming">
-        <p className="muted">Schema browser and query editor are next on the roadmap.</p>
-      </div>
     </div>
   );
 }

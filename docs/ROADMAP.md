@@ -1,0 +1,36 @@
+# Roadmap
+
+Each milestone ships independently with tests; the app stays usable throughout.
+
+| # | Milestone | Status |
+|---|---|---|
+| 0 | Resilience: panic isolation, error boundaries, query cancel, auto-reconnect | ✅ |
+| A | Navigation: connection rail, tabs (any connection × any database), shared tunnel per server, home screen with groups/favourites | next |
+| B | Table tab: virtualised grid, server-side sort + pagination, filter bar, Structure view, row inspector | |
+| C | Query tab: syntax-highlighting editor + schema autocomplete, run current/all, explain, cancel, multi-result, history + saved queries | |
+| D | Non-relational depth: Redis namespace tree, TTL, INFO/slowlog, streams; Mongo table/JSON/tree views, aggregation builder, schema sampling, indexes | |
+| E | Driver interface (capability-driven UI), then Tier 2 engines: Kafka, MySQL, SQLite, SQL Server, ClickHouse, Elasticsearch/OpenSearch, DynamoDB, Cassandra | |
+| F | Security: dangerous-query guard, optional Touch ID write unlock, Touch ID for prod secrets, encrypted history, pinned CI actions + cargo-deny, idle lock | interleaved |
+| G | Signed + notarised builds, signed auto-update, internal beta | |
+
+## Layout target
+
+```
+┌──┬──────────────┬───────────────────────────────────────────────┐
+│PG│ db: orders ▾ │ [orders.users ×] [Query 1 ×] [db3: sessions ×] + │
+│● │ ▸ public     ├───────────────────────────────────────────────┤
+│RD│   ▸ users    │ Filter: [status ▾][= ▾][active ] [+]  Apply   │
+│  │   ▸ orders   ├───────────────────────────────────────────────┤
+│MG│ ▸ audit      │  grid (virtualised, sortable, paginated)      │
+│  │              │                                   ┊ row       │
+│ +│              ├───────────────────────────────────────────────┤
+│  │              │ Data │ Structure │ History │ Messages          │
+└──┴──────────────┴───────────────────────────────────────────────┘
+```
+
+## Principles
+
+- **Capability-driven UI:** engines declare what they support; adding an engine never forks the UI.
+- **Disposable sessions:** a dead connection is replaced, never patched; writes are never auto-retried.
+- **Filters are data, not strings:** one filter model, translated per engine with bound parameters.
+- **Security first:** see [SECURITY.md](../SECURITY.md) and [THREAT_MODEL.md](THREAT_MODEL.md).

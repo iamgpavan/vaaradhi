@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Search, ShieldCheck } from "lucide-react";
 import { api, asApiError } from "./api";
+import { ErrorBoundary } from "./ErrorBoundary";
+import { SessionClient } from "./session";
 import { ConnectionSheet } from "./ConnectionSheet";
 import { Detail } from "./Detail";
 import { EngineIcon, Kbd } from "./ui";
+import { Workspace } from "./workspace/Workspace";
 import type { Environment, Profile } from "./types";
 
 const ENV_ORDER: Environment[] = ["prod", "stage", "uat", "dev", "local"];
@@ -14,6 +17,9 @@ export default function App() {
   const [sheet, setSheet] = useState<{ profile?: Profile } | null>(null);
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string>();
+  const [sessions, setSessions] = useState<Record<string, SessionClient>>({});
+  // Bumped when a client's status changes so the header re-renders.
+  const [, setTick] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const refresh = () =>
@@ -45,6 +51,12 @@ export default function App() {
   }, [profiles, query]);
 
   const selected = profiles.find((p) => p.id === selectedId);
+  const session = selectedId ? sessions[selectedId] : undefined;
+
+  const disconnect = (profileId: string) => {
+    sessions[profileId]?.close();
+    setSessions(({ [profileId]: _, ...rest }) => rest);
+  };
 
   return (
     <div className="shell">
@@ -73,6 +85,7 @@ export default function App() {
                   <EngineIcon engine={p.engine} size="sm" />
                   <span className="conn-name">{p.name}</span>
                   {p.ssh && <span className="conn-tag">SSH</span>}
+                  {p.id && sessions[p.id] && <span className={`live-dot ${sessions[p.id].status}`} title="Connected" />}
                 </button>
               ))}
             </div>
@@ -90,8 +103,19 @@ export default function App() {
       <main className="main">
         <div className="drag" data-tauri-drag-region />
         {error && <div className="status error page">{error}</div>}
-        {selected ? (
-          <Detail key={selected.id} profile={selected} onEdit={() => setSheet({ profile: selected })} />
+        <ErrorBoundary scope="this view" resetKey={selectedId}>
+        {selected && session ? (
+          <Workspace key={selected.id} profile={selected} client={session} onDisconnect={() => disconnect(selected.id!)} />
+        ) : selected ? (
+          <Detail
+            key={selected.id}
+            profile={selected}
+            onEdit={() => setSheet({ profile: selected })}
+            onConnected={(info) => {
+              const client = new SessionClient(info, selected.id!, () => setTick((t) => t + 1));
+              setSessions((cur) => ({ ...cur, [selected.id!]: client }));
+            }}
+          />
         ) : (
           <div className="empty">
             <div className="mark">
@@ -107,6 +131,7 @@ export default function App() {
             </p>
           </div>
         )}
+        </ErrorBoundary>
       </main>
 
       {sheet && (
@@ -114,11 +139,14 @@ export default function App() {
           initial={sheet.profile}
           onClose={() => setSheet(null)}
           onSaved={(p) => {
+            // Settings changed: drop any live session so the next connect uses them.
+            if (p.id && sessions[p.id]) disconnect(p.id);
             setSelectedId(p.id);
             setSheet(null);
             refresh();
           }}
           onDeleted={() => {
+            if (sheet.profile?.id) disconnect(sheet.profile.id);
             setSelectedId(undefined);
             setSheet(null);
             refresh();

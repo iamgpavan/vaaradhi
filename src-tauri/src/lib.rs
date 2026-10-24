@@ -1,8 +1,10 @@
 mod commands;
+mod engine;
 mod error;
 mod probe;
 mod profiles;
 mod secrets;
+mod session;
 mod tls;
 mod tunnel;
 
@@ -25,6 +27,7 @@ pub fn run() {
                 profiles: Mutex::new(store),
                 known_hosts: data_dir.join("known_hosts"),
                 pending_host_keys: Mutex::new(HashMap::new()),
+                sessions: Mutex::new(HashMap::new()),
             });
 
             #[cfg(target_os = "macos")]
@@ -40,6 +43,9 @@ pub fn run() {
             commands::delete_profile,
             commands::test_connection,
             commands::trust_host_key,
+            commands::open_session,
+            commands::session_call,
+            commands::close_session,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Vaaradhi");

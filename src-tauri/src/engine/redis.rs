@@ -1,0 +1,570 @@
+//! Redis via a minimal RESP2 client, so TLS SNI stays correct through SSH tunnels.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use rustls::pki_types::ServerName;
+use serde::Serialize;
+use serde_json::{Value as Json, json};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use zeroize::Zeroizing;
+
+use super::{BoxIo, MAX_ROWS, Secrets, TIMEOUT, client_tls, clip, conn_err, raw};
+use crate::error::{AppError, AppResult};
+use crate::profiles::{Profile, TlsMode};
+use crate::tunnel::Tunnel;
+
+#[derive(Debug)]
+pub enum Resp {
+    Simple(String),
+    Error(String),
+    Int(i64),
+    Bulk(Option<Vec<u8>>),
+    Array(Option<Vec<Resp>>),
+}
+
+impl Resp {
+    fn text(&self) -> Option<String> {
+        match self {
+            Resp::Simple(s) => Some(s.clone()),
+            Resp::Bulk(Some(b)) => Some(String::from_utf8_lossy(b).into_owned()),
+            Resp::Int(i) => Some(i.to_string()),
+            _ => None,
+        }
+    }
+
+    fn into_array(self) -> Vec<Resp> {
+        match self {
+            Resp::Array(Some(v)) => v,
+            _ => Vec::new(),
+        }
+    }
+
+    fn to_json(&self) -> Json {
+        match self {
+            Resp::Simple(s) => json!(s),
+            Resp::Error(e) => json!({ "error": e }),
+            Resp::Int(i) => json!(i),
+            Resp::Bulk(None) | Resp::Array(None) => Json::Null,
+            Resp::Bulk(Some(b)) => json!(clip(String::from_utf8_lossy(b).into_owned())),
+            Resp::Array(Some(v)) => {
+                Json::Array(v.iter().take(MAX_ROWS).map(Resp::to_json).collect())
+            }
+        }
+    }
+}
+
+pub struct Conn {
+    io: BufReader<BoxIo>,
+}
+
+pub async fn connect(p: &Profile, s: &Secrets, tunnel: Option<&Tunnel>) -> AppResult<Conn> {
+    let stream = raw(p, tunnel).await?;
+    let stream: BoxIo = if matches!(p.tls, TlsMode::Disable) {
+        stream
+    } else {
+        let name = ServerName::try_from(p.host.clone())
+            .map_err(|_| AppError::Invalid("invalid host name for TLS"))?;
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(client_tls(p.tls)));
+        Box::new(
+            connector
+                .connect(name, stream)
+                .await
+                .map_err(|e| conn_err("TLS handshake failed", e))?,
+        )
+    };
+    let mut conn = Conn {
+        io: BufReader::new(stream),
+    };
+    if let Some(pw) = &s.db_password {
+        let reply = match &p.username {
+            Some(u) => conn.call(&["AUTH", u, pw]).await?,
+            None => conn.call(&["AUTH", pw]).await?,
+        };
+        if let Resp::Error(e) = reply {
+            return Err(AppError::Connection(format!("Redis: {e}")));
+        }
+    }
+    if let Some(db) = &p.database {
+        select(&mut conn, db).await?;
+    }
+    Ok(conn)
+}
+
+pub async fn select(c: &mut Conn, db: &str) -> AppResult<()> {
+    let index: u16 = db
+        .trim()
+        .parse()
+        .map_err(|_| AppError::Invalid("Redis database must be a number"))?;
+    ok(c.call(&["SELECT", &index.to_string()]).await?)?;
+    Ok(())
+}
+
+/// Database indexes with key counts. Managed Redis often blocks CONFIG; assume 16 then.
+pub async fn databases(c: &mut Conn, current: &str) -> AppResult<Json> {
+    let count = match c.call(&["CONFIG", "GET", "databases"]).await? {
+        Resp::Array(Some(v)) => v
+            .get(1)
+            .and_then(Resp::text)
+            .and_then(|n| n.parse::<u16>().ok()),
+        _ => None,
+    }
+    .unwrap_or(16);
+    let keyspace = ok(c.call(&["INFO", "keyspace"]).await?)?
+        .text()
+        .unwrap_or_default();
+    let keys_in = |i: u16| {
+        keyspace.lines().find_map(|l| {
+            let rest = l.strip_prefix(&format!("db{i}:keys="))?;
+            rest.split(',').next()?.parse::<u64>().ok()
+        })
+    };
+    let list: Vec<Json> = (0..count)
+        .filter_map(|i| {
+            let keys = keys_in(i);
+            // Show the first 16 always; beyond that only non-empty databases.
+            (i < 16 || keys.is_some() || i.to_string() == current).then(|| {
+                json!({ "name": i.to_string(), "keys": keys.unwrap_or(0), "current": i.to_string() == current })
+            })
+        })
+        .collect();
+    Ok(Json::Array(list))
+}
+
+fn io_err(e: std::io::Error) -> AppError {
+    AppError::Disconnected(format!("Redis: {e}"))
+}
+
+impl Conn {
+    async fn send(&mut self, args: &[&str]) -> AppResult<()> {
+        let mut out = Zeroizing::new(format!("*{}\r\n", args.len()));
+        for a in args {
+            out.push_str(&format!("${}\r\n{a}\r\n", a.len()));
+        }
+        self.io
+            .get_mut()
+            .write_all(out.as_bytes())
+            .await
+            .map_err(io_err)
+    }
+
+    fn read(&mut self) -> Pin<Box<dyn Future<Output = AppResult<Resp>> + '_>> {
+        Box::pin(async move {
+            let mut line = String::new();
+            tokio::time::timeout(TIMEOUT * 3, self.io.read_line(&mut line))
+                .await
+                .map_err(|_| AppError::Timeout)?
+                .map_err(io_err)?;
+            let line = line.trim_end_matches(['\r', '\n']);
+            let (kind, rest) = line.split_at(line.len().min(1));
+            let bad = || AppError::Connection("Redis: unexpected reply".into());
+            Ok(match kind {
+                "+" => Resp::Simple(rest.to_owned()),
+                "-" => Resp::Error(rest.to_owned()),
+                ":" => Resp::Int(rest.parse().map_err(|_| bad())?),
+                "$" => {
+                    let len: i64 = rest.parse().map_err(|_| bad())?;
+                    if len < 0 {
+                        Resp::Bulk(None)
+                    } else {
+                        let mut buf = vec![0; len as usize + 2];
+                        self.io.read_exact(&mut buf).await.map_err(io_err)?;
+                        buf.truncate(len as usize);
+                        Resp::Bulk(Some(buf))
+                    }
+                }
+                "*" => {
+                    let len: i64 = rest.parse().map_err(|_| bad())?;
+                    if len < 0 {
+                        Resp::Array(None)
+                    } else {
+                        let mut items = Vec::with_capacity(len.min(1024) as usize);
+                        for _ in 0..len {
+                            items.push(self.read().await?);
+                        }
+                        Resp::Array(Some(items))
+                    }
+                }
+                _ => return Err(bad()),
+            })
+        })
+    }
+
+    pub async fn call(&mut self, args: &[&str]) -> AppResult<Resp> {
+        self.send(args).await?;
+        self.io.get_mut().flush().await.map_err(io_err)?;
+        self.read().await
+    }
+
+    /// Send many commands, then read all replies (one round trip).
+    async fn pipeline(&mut self, cmds: &[Vec<&str>]) -> AppResult<Vec<Resp>> {
+        for c in cmds {
+            self.send(c).await?;
+        }
+        self.io.get_mut().flush().await.map_err(io_err)?;
+        let mut out = Vec::with_capacity(cmds.len());
+        for _ in cmds {
+            out.push(self.read().await?);
+        }
+        Ok(out)
+    }
+}
+
+fn ok(r: Resp) -> AppResult<Resp> {
+    match r {
+        Resp::Error(e) => Err(AppError::Connection(e)),
+        r => Ok(r),
+    }
+}
+
+pub async fn version(c: &mut Conn) -> AppResult<String> {
+    let info = ok(c.call(&["INFO", "server"]).await?)?
+        .text()
+        .unwrap_or_default();
+    let v = info
+        .lines()
+        .find_map(|l| {
+            l.strip_prefix("redis_version:")
+                .or_else(|| l.strip_prefix("valkey_version:"))
+        })
+        .unwrap_or("unknown")
+        .trim()
+        .to_owned();
+    Ok(format!("Redis {v}"))
+}
+
+#[derive(Serialize)]
+pub struct KeyInfo {
+    key: String,
+    #[serde(rename = "type")]
+    kind: String,
+    ttl: i64,
+}
+
+pub async fn scan(c: &mut Conn, pattern: &str, cursor: &str) -> AppResult<Json> {
+    let pattern = if pattern.is_empty() { "*" } else { pattern };
+    let mut parts = ok(c
+        .call(&["SCAN", cursor, "MATCH", pattern, "COUNT", "500"])
+        .await?)?
+    .into_array();
+    if parts.len() != 2 {
+        return Err(AppError::Connection("Redis: bad SCAN reply".into()));
+    }
+    let keys: Vec<String> = parts
+        .pop()
+        .unwrap()
+        .into_array()
+        .iter()
+        .filter_map(Resp::text)
+        .collect();
+    let next = parts.pop().unwrap().text().unwrap_or_else(|| "0".into());
+
+    let cmds: Vec<Vec<&str>> = keys
+        .iter()
+        .flat_map(|k| [vec!["TYPE", k.as_str()], vec!["PTTL", k.as_str()]])
+        .collect();
+    let replies = c.pipeline(&cmds).await?;
+    let infos: Vec<KeyInfo> = keys
+        .into_iter()
+        .zip(replies.chunks(2))
+        .map(|(key, r)| KeyInfo {
+            key,
+            kind: r[0].text().unwrap_or_default(),
+            ttl: match r[1] {
+                Resp::Int(ms) => ms,
+                _ => -1,
+            },
+        })
+        .collect();
+    Ok(json!({ "cursor": next, "keys": infos }))
+}
+
+pub async fn get_key(c: &mut Conn, key: &str) -> AppResult<Json> {
+    let kind = ok(c.call(&["TYPE", key]).await?)?
+        .text()
+        .unwrap_or_default();
+    let ttl = match c.call(&["PTTL", key]).await? {
+        Resp::Int(ms) => ms,
+        _ => -1,
+    };
+    let cap = (MAX_ROWS - 1).to_string();
+    let (value, size) = match kind.as_str() {
+        "string" => {
+            let r = c
+                .pipeline(&[vec!["GETRANGE", key, "0", "262143"], vec!["STRLEN", key]])
+                .await?;
+            (r[0].to_json(), r[1].to_json())
+        }
+        "hash" => {
+            let r = c
+                .pipeline(&[vec!["HSCAN", key, "0", "COUNT", "1000"], vec!["HLEN", key]])
+                .await?;
+            let mut it = r.into_iter();
+            let page = it
+                .next()
+                .unwrap()
+                .into_array()
+                .pop()
+                .map(Resp::into_array)
+                .unwrap_or_default();
+            let pairs: Vec<Json> = page
+                .chunks(2)
+                .map(|p| json!([p[0].to_json(), p.get(1).map(Resp::to_json)]))
+                .collect();
+            (Json::Array(pairs), it.next().unwrap().to_json())
+        }
+        "list" => {
+            let r = c
+                .pipeline(&[vec!["LRANGE", key, "0", &cap], vec!["LLEN", key]])
+                .await?;
+            (r[0].to_json(), r[1].to_json())
+        }
+        "set" => {
+            let r = c
+                .pipeline(&[vec!["SSCAN", key, "0", "COUNT", "1000"], vec!["SCARD", key]])
+                .await?;
+            let mut it = r.into_iter();
+            let page = it
+                .next()
+                .unwrap()
+                .into_array()
+                .pop()
+                .map(|m| m.to_json())
+                .unwrap_or(Json::Null);
+            (page, it.next().unwrap().to_json())
+        }
+        "zset" => {
+            let r = c
+                .pipeline(&[
+                    vec!["ZRANGE", key, "0", &cap, "WITHSCORES"],
+                    vec!["ZCARD", key],
+                ])
+                .await?;
+            let mut it = r.into_iter();
+            let flat = it.next().unwrap().into_array();
+            let pairs: Vec<Json> = flat
+                .chunks(2)
+                .map(|p| json!([p[0].to_json(), p.get(1).map(Resp::to_json)]))
+                .collect();
+            (Json::Array(pairs), it.next().unwrap().to_json())
+        }
+        "stream" => {
+            let r = c
+                .pipeline(&[
+                    vec!["XREVRANGE", key, "+", "-", "COUNT", "200"],
+                    vec!["XLEN", key],
+                ])
+                .await?;
+            (r[0].to_json(), r[1].to_json())
+        }
+        "none" => return Err(AppError::Invalid("key no longer exists")),
+        _ => (Json::Null, Json::Null),
+    };
+    Ok(json!({ "key": key, "type": kind, "ttl": ttl, "size": size, "value": value }))
+}
+
+/// Commands allowed on read-only connections.
+const READ_ONLY: &[&str] = &[
+    "BITCOUNT",
+    "BITPOS",
+    "DBSIZE",
+    "DUMP",
+    "EXISTS",
+    "GEODIST",
+    "GEOHASH",
+    "GEOPOS",
+    "GEOSEARCH",
+    "GET",
+    "GETBIT",
+    "GETRANGE",
+    "HEXISTS",
+    "HGET",
+    "HGETALL",
+    "HKEYS",
+    "HLEN",
+    "HMGET",
+    "HRANDFIELD",
+    "HSCAN",
+    "HSTRLEN",
+    "HVALS",
+    "INFO",
+    "LINDEX",
+    "LLEN",
+    "LPOS",
+    "LRANGE",
+    "MGET",
+    "OBJECT",
+    "PFCOUNT",
+    "PING",
+    "PTTL",
+    "RANDOMKEY",
+    "SCAN",
+    "SCARD",
+    "SDIFF",
+    "SINTER",
+    "SISMEMBER",
+    "SMEMBERS",
+    "SMISMEMBER",
+    "SRANDMEMBER",
+    "SSCAN",
+    "STRLEN",
+    "SUNION",
+    "TIME",
+    "TTL",
+    "TYPE",
+    "XINFO",
+    "XLEN",
+    "XPENDING",
+    "XRANGE",
+    "XREVRANGE",
+    "ZCARD",
+    "ZCOUNT",
+    "ZLEXCOUNT",
+    "ZMSCORE",
+    "ZRANDMEMBER",
+    "ZRANGE",
+    "ZRANGEBYLEX",
+    "ZRANGEBYSCORE",
+    "ZRANK",
+    "ZREVRANGE",
+    "ZREVRANGEBYSCORE",
+    "ZREVRANK",
+    "ZSCAN",
+    "ZSCORE",
+    "MEMORY",
+    "JSON.GET",
+    "JSON.TYPE",
+    "JSON.STRLEN",
+    "JSON.ARRLEN",
+    "JSON.OBJKEYS",
+];
+
+/// Never allowed: they block the server or this connection.
+const BLOCKED: &[(&str, &str)] = &[
+    (
+        "KEYS",
+        "KEYS blocks the server; use the key browser (SCAN) instead",
+    ),
+    ("MONITOR", "MONITOR is not supported"),
+    ("SUBSCRIBE", "Pub/Sub is not supported yet"),
+    ("PSUBSCRIBE", "Pub/Sub is not supported yet"),
+    ("SSUBSCRIBE", "Pub/Sub is not supported yet"),
+    ("AUTH", "use the connection settings to authenticate"),
+    ("HELLO", "HELLO is not supported"),
+    ("SELECT", "use the database picker (⌘K) to switch databases"),
+];
+
+pub async fn command(c: &mut Conn, text: &str, read_only: bool) -> AppResult<Json> {
+    let args = tokenize(text)?;
+    let Some(first) = args.first() else {
+        return Err(AppError::Invalid("nothing to run"));
+    };
+    let name = first.to_ascii_uppercase();
+    if let Some((_, why)) = BLOCKED.iter().find(|(n, _)| *n == name) {
+        return Err(AppError::Connection((*why).into()));
+    }
+    if name.starts_with('B')
+        && [
+            "BLPOP",
+            "BRPOP",
+            "BLMOVE",
+            "BZPOPMIN",
+            "BZPOPMAX",
+            "BLMPOP",
+            "BZMPOP",
+            "BRPOPLPUSH",
+        ]
+        .contains(&name.as_str())
+    {
+        return Err(AppError::Connection(
+            "blocking commands are not supported".into(),
+        ));
+    }
+    if read_only && !READ_ONLY.contains(&name.as_str()) {
+        return Err(AppError::Connection(format!(
+            "{name} is not allowed on a read-only connection"
+        )));
+    }
+    if read_only
+        && name == "MEMORY"
+        && args
+            .get(1)
+            .is_some_and(|a| !a.eq_ignore_ascii_case("USAGE"))
+    {
+        return Err(AppError::Connection(
+            "only MEMORY USAGE is allowed on a read-only connection".into(),
+        ));
+    }
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let reply = c.call(&refs).await?;
+    if let Resp::Error(e) = &reply {
+        return Err(AppError::Connection(e.clone()));
+    }
+    Ok(reply.to_json())
+}
+
+/// Split a command line like redis-cli: whitespace-separated, with "double" and 'single' quotes.
+pub fn tokenize(s: &str) -> AppResult<Vec<String>> {
+    let mut out = Vec::new();
+    let mut chars = s.trim().chars().peekable();
+    while let Some(&c) = chars.peek() {
+        if c.is_whitespace() {
+            chars.next();
+            continue;
+        }
+        let mut cur = String::new();
+        if c == '"' || c == '\'' {
+            chars.next();
+            let mut closed = false;
+            while let Some(ch) = chars.next() {
+                match ch {
+                    '\\' if c == '"' => match chars.next() {
+                        Some('n') => cur.push('\n'),
+                        Some('t') => cur.push('\t'),
+                        Some(o) => cur.push(o),
+                        None => break,
+                    },
+                    ch if ch == c => {
+                        closed = true;
+                        break;
+                    }
+                    ch => cur.push(ch),
+                }
+            }
+            if !closed {
+                return Err(AppError::Invalid("unbalanced quotes"));
+            }
+        } else {
+            while let Some(&ch) = chars.peek() {
+                if ch.is_whitespace() {
+                    break;
+                }
+                cur.push(ch);
+                chars.next();
+            }
+        }
+        out.push(cur);
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tokenize;
+
+    #[test]
+    fn tokenizes_like_redis_cli() {
+        assert_eq!(tokenize("GET a").unwrap(), ["GET", "a"]);
+        assert_eq!(
+            tokenize(r#"SET k "hello world""#).unwrap(),
+            ["SET", "k", "hello world"]
+        );
+        assert_eq!(
+            tokenize("HGET 'my key' f").unwrap(),
+            ["HGET", "my key", "f"]
+        );
+        assert_eq!(tokenize(r#"SET k "a\"b""#).unwrap(), ["SET", "k", "a\"b"]);
+        assert!(tokenize(r#"GET "oops"#).is_err());
+    }
+}

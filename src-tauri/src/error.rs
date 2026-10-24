@@ -26,6 +26,11 @@ pub enum AppError {
     HostKeyChanged,
     #[error("timed out")]
     Timeout,
+    /// The connection is gone; the UI should open a fresh session.
+    #[error("connection lost: {0}")]
+    Disconnected(String),
+    #[error("cancelled")]
+    Cancelled,
     #[error("keychain error")]
     Keychain(#[from] keyring::Error),
     #[error("storage error")]
@@ -46,6 +51,8 @@ impl AppError {
             Self::UnknownHostKey { .. } => "unknown_host_key",
             Self::HostKeyChanged => "host_key_changed",
             Self::Timeout => "timeout",
+            Self::Disconnected(_) => "disconnected",
+            Self::Cancelled => "cancelled",
             Self::Keychain(_) => "keychain",
             Self::Io(_) | Self::Json(_) | Self::Path(_) => "storage",
         }

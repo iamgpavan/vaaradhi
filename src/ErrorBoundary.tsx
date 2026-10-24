@@ -1,0 +1,46 @@
+import { Component, type ErrorInfo, type ReactNode } from "react";
+import { RotateCcw, TriangleAlert } from "lucide-react";
+
+interface Props {
+  children: ReactNode;
+  /** What failed, e.g. "this connection". */
+  scope?: string;
+  /** Changing this resets the boundary (e.g. switching connection). */
+  resetKey?: unknown;
+}
+
+interface State {
+  error?: Error;
+  resetKey?: unknown;
+}
+
+/** Contains rendering crashes to one view instead of blanking the whole app. */
+export class ErrorBoundary extends Component<Props, State> {
+  state: State = {};
+
+  static getDerivedStateFromError(error: Error): Partial<State> {
+    return { error };
+  }
+
+  static getDerivedStateFromProps(props: Props, state: State): Partial<State> | null {
+    return props.resetKey !== state.resetKey ? { error: undefined, resetKey: props.resetKey } : null;
+  }
+
+  componentDidCatch(_error: Error, _info: ErrorInfo) {
+    // Deliberately not logged: error text can contain query results.
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="crash">
+        <TriangleAlert size={20} />
+        <h3>Something went wrong in {this.props.scope ?? "this view"}</h3>
+        <p className="muted">The rest of Vaaradhi is unaffected.</p>
+        <button className="btn" onClick={() => this.setState({ error: undefined })}>
+          <RotateCcw size={13} /> Reload view
+        </button>
+      </div>
+    );
+  }
+}

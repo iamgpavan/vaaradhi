@@ -1,0 +1,94 @@
+import { api, asApiError, type ApiError, type Op, type SessionInfo } from "./api";
+
+export type SessionStatus = "ok" | "reconnecting" | "lost";
+
+const BACKOFF_MS = [500, 1500, 4000];
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Stable handle to a live connection. Backend sessions are disposable: when one
+ * reports `disconnected`, this reopens it (restoring the database) and retries once.
+ * Writes are never retried automatically, so a query can't run twice.
+ */
+export class SessionClient {
+  info: SessionInfo;
+  database?: string;
+  status: SessionStatus = "ok";
+  private reconnecting?: Promise<void>;
+
+  constructor(
+    info: SessionInfo,
+    readonly profileId: string,
+    private readonly onChange: () => void,
+  ) {
+    this.info = info;
+    this.database = info.database ?? undefined;
+  }
+
+  get readOnly() {
+    return this.info.readOnly;
+  }
+  get engine() {
+    return this.info.engine;
+  }
+
+  private setStatus(s: SessionStatus) {
+    this.status = s;
+    this.onChange();
+  }
+
+  private isRetrySafe(op: Op) {
+    if (op.op === "cancel" || op.op === "useDatabase") return false;
+    if (op.op === "query") return this.info.readOnly;
+    return true;
+  }
+
+  async call<T>(op: Op): Promise<T> {
+    try {
+      const r = await api.call<T>(this.info.sessionId, op);
+      if (this.status !== "ok") this.setStatus("ok");
+      return r;
+    } catch (e) {
+      const err = asApiError(e);
+      if (err.code !== "disconnected") throw err;
+      await this.reconnect();
+      if (!this.isRetrySafe(op)) {
+        throw { code: "disconnected", message: "Connection was lost and has been restored. Run it again." } satisfies ApiError;
+      }
+      return api.call<T>(this.info.sessionId, op);
+    }
+  }
+
+  cancel() {
+    return api.call(this.info.sessionId, { op: "cancel" }).catch(() => {});
+  }
+
+  /** Single-flight reconnect with backoff. */
+  reconnect(): Promise<void> {
+    this.reconnecting ??= (async () => {
+      this.setStatus("reconnecting");
+      let last: ApiError | undefined;
+      for (const wait of BACKOFF_MS) {
+        try {
+          this.info = await api.openSession(this.profileId, this.database);
+          this.setStatus("ok");
+          return;
+        } catch (e) {
+          last = asApiError(e);
+          // Host-key and auth problems won't fix themselves; stop retrying.
+          if (!["disconnected", "timeout", "connection"].includes(last.code)) break;
+          await sleep(wait);
+        }
+      }
+      this.setStatus("lost");
+      throw last ?? { code: "disconnected", message: "Could not reconnect" };
+    })().finally(() => {
+      this.reconnecting = undefined;
+    });
+    return this.reconnecting;
+  }
+
+  close() {
+    return api.closeSession(this.info.sessionId).catch(() => {});
+  }
+}

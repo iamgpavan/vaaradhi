@@ -148,7 +148,13 @@ impl Tunnel {
             .handle
             .channel_open_direct_tcpip(host, port.into(), "127.0.0.1", 0)
             .await
-            .map_err(|e| AppError::Ssh(format!("tunnel to target failed: {e}")))?;
+            .map_err(|e| {
+                if self.handle.is_closed() {
+                    AppError::Disconnected("SSH tunnel closed".into())
+                } else {
+                    AppError::Ssh(format!("tunnel to target failed: {e}"))
+                }
+            })?;
         Ok(ch.into_stream())
     }
 

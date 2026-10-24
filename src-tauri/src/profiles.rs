@@ -97,6 +97,12 @@ impl Profile {
         {
             return Err(AppError::Invalid("SSH host, port and user are required"));
         }
+        if self.engine == Engine::Redis
+            && let Some(db) = &self.database
+            && db.trim().parse::<u16>().is_err()
+        {
+            return Err(AppError::Invalid("Redis DB index must be a number"));
+        }
         // Production is always read-only; write access will need an explicit per-session unlock.
         if self.environment == Environment::Prod {
             self.read_only = true;

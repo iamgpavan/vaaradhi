@@ -1,0 +1,97 @@
+//! Database engines. Each engine exposes `connect`, `version`, `browse` and its
+//! own read operations. All functions run inside a single-threaded `LocalSet`
+//! owned by a session (see `session`), so futures need not be `Send`.
+
+pub mod mongo;
+pub mod pg;
+pub mod redis;
+
+use std::time::Duration;
+
+use serde::Serialize;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpStream;
+use zeroize::Zeroizing;
+
+use crate::error::{AppError, AppResult};
+use crate::profiles::{Profile, TlsMode};
+use crate::tls;
+use crate::tunnel::{SshSecrets, Tunnel};
+
+pub const TIMEOUT: Duration = Duration::from_secs(10);
+/// Hard cap on rows/documents/items returned to the UI per call.
+pub const MAX_ROWS: usize = 1000;
+/// Cells longer than this are truncated before crossing IPC.
+pub const MAX_CELL: usize = 10_000;
+
+pub trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
+pub type BoxIo = Box<dyn Io>;
+
+pub struct Secrets {
+    pub db_password: Option<Zeroizing<String>>,
+    pub ssh: SshSecrets,
+}
+
+/// A node in the object tree (schema, table, column, database, collection…).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Node {
+    pub name: String,
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    pub leaf: bool,
+}
+
+pub fn conn_err(context: &str, e: impl std::fmt::Display) -> AppError {
+    AppError::Connection(format!("{context}: {e}"))
+}
+
+/// Defence in depth: never let a secret echo back through a driver error.
+pub fn scrub(e: AppError, s: &Secrets) -> AppError {
+    let AppError::Connection(mut msg) = e else {
+        return e;
+    };
+    for secret in [&s.db_password, &s.ssh.password, &s.ssh.key_passphrase]
+        .into_iter()
+        .flatten()
+    {
+        if !secret.is_empty() {
+            msg = msg.replace(secret.as_str(), "••••");
+        }
+    }
+    AppError::Connection(msg)
+}
+
+pub fn clip(mut s: String) -> String {
+    if s.len() > MAX_CELL {
+        let mut cut = MAX_CELL;
+        while !s.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        s.truncate(cut);
+        s.push('…');
+    }
+    s
+}
+
+pub async fn raw(p: &Profile, tunnel: Option<&Tunnel>) -> AppResult<BoxIo> {
+    match tunnel {
+        Some(t) => Ok(Box::new(t.stream(&p.host, p.port).await?)),
+        None => {
+            let s = tokio::time::timeout(TIMEOUT, TcpStream::connect((p.host.as_str(), p.port)))
+                .await
+                .map_err(|_| AppError::Timeout)?
+                .map_err(|e| conn_err("could not reach host", e))?;
+            Ok(Box::new(s))
+        }
+    }
+}
+
+pub fn client_tls(mode: TlsMode) -> rustls::ClientConfig {
+    match mode {
+        TlsMode::VerifyFull => tls::verified(),
+        _ => tls::unverified(),
+    }
+}
