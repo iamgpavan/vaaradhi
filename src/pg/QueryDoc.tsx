@@ -5,6 +5,7 @@ import { DataGrid } from "../grid/DataGrid";
 import { Inspector } from "../grid/Inspector";
 import type { SessionClient } from "../session";
 import { ENGINES } from "../types";
+import { queryWithConfirm, useConfirm } from "../Confirm";
 import { Kbd } from "../ui";
 import { SqlEditor, type SchemaTable, type SqlEditorHandle } from "./SqlEditor";
 import { splitStatements } from "./sql";
@@ -46,6 +47,7 @@ const ago = (ms: number) => {
 };
 
 export function QueryDoc({ client, active, sql, onSqlChange }: Props) {
+  const { confirm, dialog } = useConfirm();
   const editor = useRef<SqlEditorHandle>(null);
   const [runs, setRuns] = useState<Run[]>([]);
   const [panel, setPanel] = useState<Panel>({ kind: "result", index: 0 });
@@ -89,7 +91,7 @@ export function QueryDoc({ client, active, sql, onSqlChange }: Props) {
       const started = performance.now();
       let run: Run;
       try {
-        const result = await client.call<ResultSet>({ op: "query", text });
+        const result = await queryWithConfirm<ResultSet>(client, text, confirm);
         run = { sql: stmt, ok: true, result, plan };
       } catch (e) {
         run = { sql: stmt, ok: false, error: asApiError(e).message, plan };
@@ -156,6 +158,7 @@ export function QueryDoc({ client, active, sql, onSqlChange }: Props) {
 
   return (
     <div className="doc">
+      {dialog}
       <div className="editor-pane">
         <SqlEditor
           ref={editor}
@@ -287,7 +290,7 @@ export function QueryDoc({ client, active, sql, onSqlChange }: Props) {
                 <button
                   className="btn ghost sm danger"
                   onClick={async () => {
-                    if (!confirm("Clear query history for this connection?")) return;
+                    if (!(await confirm({ title: "Clear history", message: "Clear query history for this connection?", action: "Clear" }))) return;
                     await api.historyClear(client.profileId).catch(() => {});
                     loadHistory();
                   }}

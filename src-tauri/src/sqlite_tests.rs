@@ -106,6 +106,7 @@ async fn sqlite_read_only_browse_filters_structure_and_cancel() {
         &tx,
         Op::Query {
             text: "DELETE FROM users".into(),
+            confirmed: false,
         },
     )
     .await
@@ -115,6 +116,7 @@ async fn sqlite_read_only_browse_filters_structure_and_cancel() {
         &tx,
         Op::Query {
             text: "select 1; select 2".into(),
+            confirmed: false,
         },
     )
     .await
@@ -218,9 +220,7 @@ async fn sqlite_read_only_browse_filters_structure_and_cancel() {
     let slow = {
         let (reply, rx) = oneshot::channel();
         tx.send(Request {
-            op: Op::Query {
-                text: "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c".into(),
-            },
+            op: Op::Query { text: "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c".into(), confirmed: false },
             secrets: None,
             reply,
         })
@@ -239,11 +239,46 @@ async fn sqlite_read_only_browse_filters_structure_and_cancel() {
         &tx,
         Op::Query {
             text: "select count(*) from users".into(),
+            confirmed: false,
         },
     )
     .await
     .unwrap();
     assert_eq!(ok["rows"][0][0], "5");
+}
+
+#[tokio::test]
+async fn destructive_statements_need_confirmation_on_writable_connections() {
+    let path = fixture();
+    let (tx, ready) = session::spawn(profile(&path, false), secrets(), None).unwrap();
+    ready.await.unwrap().unwrap();
+    let q = |text: &str, confirmed: bool| Op::Query {
+        text: text.into(),
+        confirmed,
+    };
+
+    let err = call(&tx, q("DELETE FROM users", false)).await.unwrap_err();
+    assert!(
+        matches!(err, crate::error::AppError::NeedsConfirmation(_)),
+        "{err}"
+    );
+    // Nothing was deleted.
+    assert_eq!(
+        call(&tx, q("select count(*) from users", false))
+            .await
+            .unwrap()["rows"][0][0],
+        "5"
+    );
+
+    // Scoped writes run without a prompt.
+    let r = call(&tx, q("DELETE FROM users WHERE name = 'Ravi'", false))
+        .await
+        .unwrap();
+    assert_eq!(r["affected"], 1);
+
+    // Confirmed destructive statements run.
+    let r = call(&tx, q("DELETE FROM users", true)).await.unwrap();
+    assert_eq!(r["affected"], 4);
 }
 
 #[tokio::test]

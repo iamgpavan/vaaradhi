@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { api, asApiError, type SessionInfo } from "./api";
 import { ConnectionSheet } from "./ConnectionSheet";
@@ -9,6 +9,8 @@ import type { Summary } from "./pg/SqlConnection";
 import { Rail } from "./Rail";
 import { SessionClient } from "./session";
 import type { Profile } from "./types";
+
+const PROD_IDLE_MS = 15 * 60 * 1000;
 
 interface OpenConn {
   initial: SessionClient;
@@ -65,6 +67,30 @@ export default function App() {
     setOrder((o) => o.filter((x) => x !== pid));
     setView((v) => (v === pid ? "home" : v));
   }, []);
+
+  // Production connections close after 15 idle minutes, so an unattended Mac
+  // never sits on an open production session.
+  const lastActive = useRef(Date.now());
+  const connsRef = useRef(conns);
+  connsRef.current = conns;
+  const profilesRef = useRef(profiles);
+  profilesRef.current = profiles;
+  useEffect(() => {
+    const touch = () => (lastActive.current = Date.now());
+    const events = ["keydown", "mousedown", "wheel"] as const;
+    events.forEach((ev) => window.addEventListener(ev, touch, { passive: true }));
+    const timer = setInterval(() => {
+      if (Date.now() - lastActive.current < PROD_IDLE_MS) return;
+      const prod = Object.keys(connsRef.current).filter((pid) => profilesRef.current.find((p) => p.id === pid)?.environment === "prod");
+      if (!prod.length) return;
+      prod.forEach(disconnect);
+      setError("Production connections were closed after 15 minutes of inactivity.");
+    }, 30_000);
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, touch));
+      clearInterval(timer);
+    };
+  }, [disconnect]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

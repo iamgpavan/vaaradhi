@@ -1,0 +1,48 @@
+# cargo-deny policy: https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+all-features = false
+
+[advisories]
+# Known vulnerabilities fail the build; unmaintained crates are reported for review.
+yanked = "deny"
+ignore = [
+    # Marvin timing side-channel in `rsa` (via russh/ssh-key); no fixed release exists.
+    # Exposure: only local RSA *private-key* signing during SSH user auth, once per
+    # connection — not a remotely observable decryption oracle. Ed25519 keys and the
+    # SSH agent avoid it entirely. Revisit when `rsa` ships a constant-time release.
+    { id = "RUSTSEC-2023-0071", reason = "no fix upstream; local one-shot signing only, see THREAT_MODEL.md" },
+]
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "BSL-1.0",
+    "CC0-1.0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "CDLA-Permissive-2.0",
+    "OpenSSL",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# Only crates.io; no git or alternative registries.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

@@ -31,6 +31,9 @@ pub enum AppError {
     Disconnected(String),
     #[error("cancelled")]
     Cancelled,
+    /// A destructive statement on a write-capable connection; resend with `confirmed`.
+    #[error("This statement {0}. Confirm to run it.")]
+    NeedsConfirmation(&'static str),
     #[error("keychain error")]
     Keychain(#[from] keyring::Error),
     #[error("storage error")]
@@ -53,6 +56,7 @@ impl AppError {
             Self::Timeout => "timeout",
             Self::Disconnected(_) => "disconnected",
             Self::Cancelled => "cancelled",
+            Self::NeedsConfirmation(_) => "needs_confirmation",
             Self::Keychain(_) => "keychain",
             Self::Io(_) | Self::Json(_) | Self::Path(_) => "storage",
         }

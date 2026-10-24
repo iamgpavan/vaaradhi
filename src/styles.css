@@ -708,3 +708,13 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .engine-picker { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .engine-mysql { background: linear-gradient(150deg, color-mix(in srgb, #00758f 85%, #fff), #00758f); }
 .engine-sqlite { background: linear-gradient(150deg, color-mix(in srgb, #0f80cc 85%, #fff), #0f80cc); }
+
+/* ---------- Milestone F: confirmations ---------- */
+.confirm { width: min(480px, 100%); background: var(--bg); border-radius: 12px; box-shadow: var(--shadow-sheet); padding: 18px 20px; animation: rise 0.15s; }
+.confirm-head { display: flex; align-items: center; gap: 10px; color: var(--danger); }
+.confirm-head h3 { margin: 0; font-size: 15px; color: var(--text); }
+.confirm p { margin: 10px 0; color: var(--text-2); }
+.confirm-detail { margin: 0 0 14px; max-height: 160px; overflow: auto; padding: 10px 12px; border-radius: 7px; background: var(--danger-soft); font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.btn.danger-solid { background: var(--danger); color: #fff; border-color: transparent; }
+.btn.danger-solid:hover { filter: brightness(1.08); }

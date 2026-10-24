@@ -17,13 +17,18 @@ Do not open a public issue. Contact the maintainers privately through GitHub's
 3. **No telemetry, no network calls except the ones you configure.** The app never phones home.
 4. **Nothing sensitive is logged.** Queries, results, connection strings and secrets are never
    written to logs. Errors crossing IPC are reduced to generic messages.
-5. **Production is read-only.** Profiles tagged `prod` are forced read-only by the backend.
+5. **Production is read-only.** Profiles tagged `prod` are forced read-only by the backend,
+   and production connections close automatically after 15 minutes of inactivity.
+   On write-capable connections, destructive statements (`DROP`, `TRUNCATE`, `ALTER`,
+   `GRANT`/`REVOKE`, `UPDATE`/`DELETE` without `WHERE`, Redis `FLUSHALL`/`FLUSHDB`) are
+   refused by the backend until the user explicitly confirms them.
 6. **SSH host keys are verified** against `~/.ssh/known_hosts`. Unknown or changed keys are
    rejected unless explicitly trusted.
 7. **Minimal webview surface.** Strict CSP (no remote scripts, styles, frames or connections),
    frozen prototypes, no global Tauri object, and a minimal capability allowlist.
 8. **Query history is encrypted at rest** (AES-256-GCM, key in the Keychain, 30-day retention).
    Production history is never written to disk; the backend enforces this from the profile.
-9. **Supply chain.** Lockfiles committed, `cargo audit` and `npm audit` in CI, Dependabot weekly.
+9. **Supply chain.** Lockfiles committed; CI actions pinned to commit SHAs; `cargo-deny`
+   (advisories, licence allowlist, crates.io-only sources) and `npm audit` in CI; Dependabot weekly.
 
 See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for details.

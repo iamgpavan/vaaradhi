@@ -29,6 +29,9 @@ pub enum Op {
     },
     Query {
         text: String,
+        /// The user confirmed a destructive statement (see `engine::danger`).
+        #[serde(default)]
+        confirmed: bool,
     },
     Preview {
         schema: String,
@@ -364,10 +367,34 @@ fn to_json<T: serde::Serialize>(v: T) -> AppResult<Json> {
     Ok(serde_json::to_value(v)?)
 }
 
+/// Destructive statements on write-capable connections need an explicit confirmation.
+/// (Read-only connections reject them anyway.)
+fn guard(p: &Profile, op: &Op) -> AppResult<()> {
+    let Op::Query { text, confirmed } = op else {
+        return Ok(());
+    };
+    if *confirmed || p.read_only {
+        return Ok(());
+    }
+    let reason = match p.engine {
+        Engine::Redis => engine::redis::tokenize(text)
+            .ok()
+            .and_then(|a| a.first().map(|c| c.to_ascii_uppercase()))
+            .and_then(|c| engine::danger::redis_danger(&c)),
+        Engine::Mongo => None,
+        _ => engine::danger::sql_danger(text),
+    };
+    match reason {
+        Some(r) => Err(AppError::NeedsConfirmation(r)),
+        None => Ok(()),
+    }
+}
+
 async fn handle(conn: &mut Conn, p: &Profile, op: Op) -> AppResult<Json> {
+    guard(p, &op)?;
     match (conn, op) {
         (Conn::Pg(c), Op::Browse { path }) => to_json(engine::pg::browse(c, &path).await?),
-        (Conn::Pg(c), Op::Query { text }) => {
+        (Conn::Pg(c), Op::Query { text, .. }) => {
             to_json(engine::pg::query(c, &text, p.read_only).await?)
         }
         (Conn::Pg(c), Op::Preview { schema, table }) => {
@@ -399,7 +426,7 @@ async fn handle(conn: &mut Conn, p: &Profile, op: Op) -> AppResult<Json> {
         (Conn::Redis(c), Op::RedisInfo) => engine::redis::info(c).await,
         (Conn::Redis(c), Op::RedisSlowlog) => engine::redis::slowlog(c).await,
         (Conn::Redis(c), Op::GetKey { key }) => engine::redis::get_key(c, &key).await,
-        (Conn::Redis(c), Op::Query { text }) => {
+        (Conn::Redis(c), Op::Query { text, .. }) => {
             Ok(json!({ "reply": engine::redis::command(c, &text, p.read_only).await? }))
         }
         (Conn::Mongo(c, _), Op::Browse { path }) => {
@@ -428,7 +455,7 @@ async fn handle(conn: &mut Conn, p: &Profile, op: Op) -> AppResult<Json> {
         (Conn::Mysql(c, _), Op::Browse { path }) => {
             to_json(engine::mysql_db::browse(c, &path).await?)
         }
-        (Conn::Mysql(c, _), Op::Query { text }) => {
+        (Conn::Mysql(c, _), Op::Query { text, .. }) => {
             engine::mysql_db::query(c, &text, p.read_only).await
         }
         (Conn::Mysql(c, _), Op::TableRows { query }) => {
@@ -439,7 +466,7 @@ async fn handle(conn: &mut Conn, p: &Profile, op: Op) -> AppResult<Json> {
         }
         (Conn::Mysql(c, _), Op::Completions) => engine::mysql_db::completions(c).await,
         (Conn::Sqlite(c), Op::Browse { path }) => to_json(engine::sqlite::browse(c, &path).await?),
-        (Conn::Sqlite(c), Op::Query { text }) => engine::sqlite::query(c, &text).await,
+        (Conn::Sqlite(c), Op::Query { text, .. }) => engine::sqlite::query(c, &text).await,
         (Conn::Sqlite(c), Op::TableRows { query }) => engine::sqlite::table_rows(c, query).await,
         (Conn::Sqlite(c), Op::TableStructure { schema, table }) => {
             engine::sqlite::structure(c, schema, table).await
@@ -496,6 +523,7 @@ mod live {
                 &p,
                 Op::Query {
                     text: "select 1 as one, 'x;y' as two".into(),
+                    confirmed: false,
                 },
             )
             .await
@@ -508,6 +536,7 @@ mod live {
                 &p,
                 Op::Query {
                     text: "select lo_create(0)".into(),
+                    confirmed: false,
                 },
             )
             .await
@@ -518,6 +547,7 @@ mod live {
                 &p,
                 Op::Query {
                     text: "select 1; commit; select 2".into(),
+                    confirmed: false,
                 },
             )
             .await
@@ -550,6 +580,7 @@ mod live {
                     &p,
                     Op::Query {
                         text: "PING".into(),
+                        confirmed: false,
                     },
                 )
                 .await
@@ -560,6 +591,7 @@ mod live {
                     &p,
                     Op::Query {
                         text: "SET vaaradhi x".into(),
+                        confirmed: false,
                     },
                 )
                 .await
@@ -570,6 +602,7 @@ mod live {
                     &p,
                     Op::Query {
                         text: "KEYS *".into(),
+                        confirmed: false,
                     },
                 )
                 .await
@@ -660,6 +693,7 @@ mod live {
                     &p,
                     Op::Query {
                         text: "SELECT 2".into(),
+                        confirmed: false,
                     },
                 )
                 .await
@@ -695,6 +729,7 @@ mod live {
         let started = std::time::Instant::now();
         let slow = call(Op::Query {
             text: "select pg_sleep(10)".into(),
+            confirmed: false,
         });
         tokio::time::sleep(Duration::from_millis(300)).await;
         let c = call(Op::Cancel).await.unwrap().unwrap();
@@ -705,6 +740,7 @@ mod live {
         // Same session keeps working after a cancel.
         let ok = call(Op::Query {
             text: "select 1".into(),
+            confirmed: false,
         })
         .await
         .unwrap()
@@ -774,7 +810,7 @@ mod live {
             assert!(comp.is_array());
 
             // Session still healthy after all the errors above.
-            let ok = handle(&mut c, &p, Op::Query { text: "select 1".into() }).await.unwrap();
+            let ok = handle(&mut c, &p, Op::Query { text: "select 1".into(), confirmed: false }).await.unwrap();
             assert_eq!(ok["rows"][0][0], "1");
         })
         .await;

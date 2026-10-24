@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Clock, Folder, HardDrive, ListTree, Loader2, RefreshCw, Rows3, Search, Terminal } from "lucide-react";
 import { asApiError } from "../api";
+import { queryWithConfirm, useConfirm } from "../Confirm";
 import type { SessionClient } from "../session";
 
 interface KeyInfo {
@@ -539,6 +540,7 @@ function Slowlog({ client }: { client: SessionClient }) {
 }
 
 function Console({ client }: { client: SessionClient }) {
+  const { confirm, dialog } = useConfirm();
   const [cmd, setCmd] = useState("");
   const [lines, setLines] = useState<ConsoleLine[]>([]);
   const [history, setHistory] = useState<string[]>([]);
@@ -554,7 +556,7 @@ function Console({ client }: { client: SessionClient }) {
     setHistory((h) => [text, ...h].slice(0, 100));
     setHIdx(-1);
     try {
-      const r = await client.call<{ reply: unknown }>({ op: "query", text });
+      const r = await queryWithConfirm<{ reply: unknown }>(client, text, confirm);
       setLines((l) => [...l, { cmd: text, out: r.reply }].slice(-200));
     } catch (e) {
       setLines((l) => [...l, { cmd: text, error: asApiError(e).message }].slice(-200));
@@ -563,6 +565,7 @@ function Console({ client }: { client: SessionClient }) {
 
   return (
     <div className="console">
+      {dialog}
       <div className="result-bar">
         <span className="result-title">
           <Terminal size={12} /> Console

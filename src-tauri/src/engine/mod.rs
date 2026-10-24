@@ -2,6 +2,7 @@
 //! own read operations. All functions run inside a single-threaded `LocalSet`
 //! owned by a session (see `session`), so futures need not be `Send`.
 
+pub mod danger;
 pub mod mongo;
 pub mod mysql_db;
 pub mod pg;

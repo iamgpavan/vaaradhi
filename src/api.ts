@@ -42,7 +42,7 @@ export interface ResultSet {
 
 export type Op =
   | { op: "browse"; path: string[] }
-  | { op: "query"; text: string }
+  | { op: "query"; text: string; confirmed?: boolean }
   | { op: "preview"; schema: string; table: string }
   | { op: "scan"; pattern: string; cursor: string; kind?: string }
   | { op: "redisInfo" }

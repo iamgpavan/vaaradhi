@@ -26,6 +26,7 @@
 | Writes on read-only SQLite | File opened with `SQLITE_OPEN_READ_ONLY` plus `PRAGMA query_only`; files are never created and directories are rejected |
 | Query text leaking to disk | Open tabs are remembered (database, table) but query text never is |
 | Accidental write / DROP on production | Prod forced read-only; write unlock is explicit and per session (planned) |
+| Known advisory RUSTSEC-2023-0071 (`rsa` Marvin timing) | Reachable only when signing SSH user auth with an RSA key (local, once per connection). Prefer Ed25519 keys or the SSH agent. Tracked as a documented exception in `deny.toml` until upstream ships a fix |
 | Malicious dependency | Lockfiles, cargo/npm audit in CI, Dependabot, minimal dependency set |
 | Another local user reads profiles | 0700 dir / 0600 file permissions |
 | Stolen laptop | Relies on FileVault + Keychain lock; app can require Touch ID on connect (planned) |

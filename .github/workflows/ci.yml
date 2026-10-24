@@ -8,19 +8,21 @@ on:
 permissions:
   contents: read
 
+# Actions are pinned to commit SHAs (tag in the trailing comment); Dependabot bumps them.
 jobs:
   check:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
+          toolchain: stable
           components: clippy, rustfmt
       - run: npm ci
       - run: npm audit --audit-level=high
@@ -31,11 +33,17 @@ jobs:
         run: |
           cargo fmt --check
           cargo clippy --all-targets --locked -- -D warnings
-      - name: Rust tests
+      - name: Rust tests (offline + SQLite end-to-end)
         working-directory: src-tauri
         run: cargo test --locked
-      - name: cargo audit
-        working-directory: src-tauri
-        run: |
-          cargo install cargo-audit --locked
-          cargo audit
+
+  supply-chain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2
+        with:
+          manifest-path: src-tauri/Cargo.toml
+          command: check advisories licenses bans sources
