@@ -37,6 +37,24 @@ pub enum Op {
     Scan {
         pattern: String,
         cursor: String,
+        #[serde(default)]
+        kind: Option<String>,
+    },
+    RedisInfo,
+    RedisSlowlog,
+    Aggregate {
+        db: String,
+        collection: String,
+        pipeline: String,
+        limit: u32,
+    },
+    SampleSchema {
+        db: String,
+        collection: String,
+    },
+    Indexes {
+        db: String,
+        collection: String,
     },
     GetKey {
         key: String,
@@ -327,9 +345,31 @@ async fn handle(conn: &mut Conn, p: &Profile, op: Op) -> AppResult<Json> {
         (Conn::Pg(c), Op::Preview { schema, table }) => {
             to_json(engine::pg::preview(c, &schema, &table).await?)
         }
-        (Conn::Redis(c), Op::Scan { pattern, cursor }) => {
-            engine::redis::scan(c, &pattern, &cursor).await
+        (
+            Conn::Redis(c),
+            Op::Scan {
+                pattern,
+                cursor,
+                kind,
+            },
+        ) => engine::redis::scan(c, &pattern, &cursor, kind.as_deref()).await,
+        (
+            Conn::Mongo(c, _),
+            Op::Aggregate {
+                db,
+                collection,
+                pipeline,
+                limit,
+            },
+        ) => engine::mongo::aggregate(c, &db, &collection, &pipeline, limit).await,
+        (Conn::Mongo(c, _), Op::SampleSchema { db, collection }) => {
+            engine::mongo::sample_schema(c, &db, &collection).await
         }
+        (Conn::Mongo(c, _), Op::Indexes { db, collection }) => {
+            engine::mongo::indexes(c, &db, &collection).await
+        }
+        (Conn::Redis(c), Op::RedisInfo) => engine::redis::info(c).await,
+        (Conn::Redis(c), Op::RedisSlowlog) => engine::redis::slowlog(c).await,
         (Conn::Redis(c), Op::GetKey { key }) => engine::redis::get_key(c, &key).await,
         (Conn::Redis(c), Op::Query { text }) => {
             Ok(json!({ "reply": engine::redis::command(c, &text, p.read_only).await? }))
@@ -451,6 +491,7 @@ mod live {
                     Op::Scan {
                         pattern: "*".into(),
                         cursor: "0".into(),
+                        kind: None,
                     },
                 )
                 .await
@@ -688,6 +729,137 @@ mod live {
             let ok = handle(&mut c, &p, Op::Query { text: "select 1".into() }).await.unwrap();
             assert_eq!(ok["rows"][0][0], "1");
         })
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn redis_info_slowlog_and_typed_scan() {
+        with(
+            local(Engine::Redis, 6379, None, None),
+            |mut c, p| async move {
+                let info = handle(&mut c, &p, Op::RedisInfo).await.unwrap();
+                assert!(
+                    info["server"]["redis_version"].is_string()
+                        || info["server"]["valkey_version"].is_string()
+                );
+                assert!(info["memory"]["used_memory"].is_string());
+                assert!(
+                    handle(&mut c, &p, Op::RedisSlowlog)
+                        .await
+                        .unwrap()
+                        .is_array()
+                );
+                let r = handle(
+                    &mut c,
+                    &p,
+                    Op::Scan {
+                        pattern: "*".into(),
+                        cursor: "0".into(),
+                        kind: Some("hash".into()),
+                    },
+                )
+                .await
+                .unwrap();
+                assert!(
+                    r["keys"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|k| k["type"] == "hash")
+                );
+                let err = handle(
+                    &mut c,
+                    &p,
+                    Op::Scan {
+                        pattern: "*".into(),
+                        cursor: "0".into(),
+                        kind: Some("bogus".into()),
+                    },
+                )
+                .await
+                .unwrap_err();
+                assert!(err.to_string().contains("unknown Redis type"), "{err}");
+            },
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn mongo_aggregate_sample_and_indexes() {
+        with(
+            local(Engine::Mongo, 27017, None, None),
+            |mut c, p| async move {
+                let (db, coll) = ("local".to_string(), "startup_log".to_string());
+                let r = handle(
+                    &mut c,
+                    &p,
+                    Op::Aggregate {
+                        db: db.clone(),
+                        collection: coll.clone(),
+                        pipeline: r#"[{"$project": {"hostname": 1}}, {"$sort": {"_id": -1}}]"#
+                            .into(),
+                        limit: 3,
+                    },
+                )
+                .await
+                .unwrap();
+                let docs = r["documents"].as_array().unwrap();
+                assert!(!docs.is_empty() && docs.len() <= 3);
+                assert!(docs[0]["hostname"].is_string());
+
+                let err = handle(
+                    &mut c,
+                    &p,
+                    Op::Aggregate {
+                        db: db.clone(),
+                        collection: coll.clone(),
+                        pipeline: r#"[{"$out": "stolen"}]"#.into(),
+                        limit: 1,
+                    },
+                )
+                .await
+                .unwrap_err();
+                assert!(err.to_string().contains("not allowed"), "{err}");
+
+                let s = handle(
+                    &mut c,
+                    &p,
+                    Op::SampleSchema {
+                        db: db.clone(),
+                        collection: coll.clone(),
+                    },
+                )
+                .await
+                .unwrap();
+                let fields = s["fields"].as_array().unwrap();
+                assert_eq!(fields[0]["path"], "_id");
+                assert!(
+                    fields
+                        .iter()
+                        .any(|f| f["path"] == "hostname" && f["types"][0] == "string")
+                );
+                assert!(
+                    fields
+                        .iter()
+                        .any(|f| f["path"].as_str().unwrap().contains('.')),
+                    "nested paths sampled"
+                );
+
+                let ix = handle(
+                    &mut c,
+                    &p,
+                    Op::Indexes {
+                        db,
+                        collection: coll,
+                    },
+                )
+                .await
+                .unwrap();
+                assert!(ix.is_array());
+            },
+        )
         .await;
     }
 }

@@ -1,0 +1,49 @@
+import { useState } from "react";
+import { ChevronRight } from "lucide-react";
+import { cellText } from "./mongoFilter";
+
+const isLeafObject = (v: Record<string, unknown>) => "$oid" in v || "$date" in v || "$numberDecimal" in v || "$numberLong" in v;
+
+function Value({ v }: { v: unknown }) {
+  if (v === null) return <span className="jt-null">null</span>;
+  if (typeof v === "string") return <span className="jt-str">"{v}"</span>;
+  if (typeof v === "number") return <span className="jt-num">{v}</span>;
+  if (typeof v === "boolean") return <span className="jt-bool">{String(v)}</span>;
+  const o = v as Record<string, unknown>;
+  if ("$oid" in o) return <span className="jt-oid">ObjectId("{cellText(o)}")</span>;
+  if ("$date" in o) return <span className="jt-date">{cellText(o)}</span>;
+  return <span>{cellText(o)}</span>;
+}
+
+function Node({ name, v, depth }: { name: string; v: unknown; depth: number }) {
+  const container = v !== null && typeof v === "object" && !isLeafObject(v as Record<string, unknown>);
+  const [open, setOpen] = useState(depth < 1);
+  if (!container)
+    return (
+      <div className="jt-row" style={{ paddingLeft: depth * 16 + 18 }}>
+        <span className="jt-key">{name}</span>
+        <span className="jt-colon">:</span> <Value v={v} />
+      </div>
+    );
+  const entries = Array.isArray(v) ? v.map((x, i) => [String(i), x] as const) : Object.entries(v as Record<string, unknown>);
+  return (
+    <>
+      <div className="jt-row jt-branch" style={{ paddingLeft: depth * 16 }} onClick={() => setOpen((o) => !o)}>
+        <ChevronRight size={12} className={`chev ${open ? "open" : ""}`} />
+        <span className="jt-key">{name}</span>
+        <span className="jt-meta">{Array.isArray(v) ? `[${entries.length}]` : `{${entries.length}}`}</span>
+      </div>
+      {open && entries.map(([k, x]) => <Node key={k} name={k} v={x} depth={depth + 1} />)}
+    </>
+  );
+}
+
+export function JsonTree({ doc }: { doc: Record<string, unknown> }) {
+  return (
+    <div className="jt">
+      {Object.entries(doc).map(([k, v]) => (
+        <Node key={k} name={k} v={v} depth={0} />
+      ))}
+    </div>
+  );
+}

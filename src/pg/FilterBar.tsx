@@ -61,10 +61,12 @@ export function toApplied(rows: FilterRow[], any: boolean, raw: string): Applied
 interface Props {
   columns: GridColumn[];
   onApply: (f: AppliedFilters) => void;
+  /** Offer the raw SQL WHERE box (SQL engines only). */
+  allowRaw?: boolean;
 }
 
 /** TablePlus-style filter rows plus an optional raw WHERE. Values are sent as bound parameters. */
-export function FilterBar({ columns, onApply }: Props) {
+export function FilterBar({ columns, onApply, allowRaw = true }: Props) {
   const [rows, setRows] = useState<FilterRow[]>([]);
   const [any, setAny] = useState(false);
   const [raw, setRaw] = useState("");
@@ -147,9 +149,11 @@ export function FilterBar({ columns, onApply }: Props) {
         <button className="btn ghost sm" onClick={add} disabled={!columns.length}>
           {rows.length ? <Plus size={12} /> : <FilterIcon size={12} />} {rows.length ? "Add" : "Filter"}
         </button>
-        <button className={`btn ghost sm ${showRaw ? "on" : ""}`} onClick={() => setShowRaw((s) => !s)} title="Raw WHERE condition">
-          <Code2 size={12} /> WHERE
-        </button>
+        {allowRaw && (
+          <button className={`btn ghost sm ${showRaw ? "on" : ""}`} onClick={() => setShowRaw((s) => !s)} title="Raw WHERE condition">
+            <Code2 size={12} /> WHERE
+          </button>
+        )}
         <span className="spacer" />
         {active && (
           <>

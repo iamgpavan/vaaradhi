@@ -44,7 +44,12 @@ export type Op =
   | { op: "browse"; path: string[] }
   | { op: "query"; text: string }
   | { op: "preview"; schema: string; table: string }
-  | { op: "scan"; pattern: string; cursor: string }
+  | { op: "scan"; pattern: string; cursor: string; kind?: string }
+  | { op: "redisInfo" }
+  | { op: "redisSlowlog" }
+  | { op: "aggregate"; db: string; collection: string; pipeline: string; limit: number }
+  | { op: "sampleSchema"; db: string; collection: string }
+  | { op: "indexes"; db: string; collection: string }
   | { op: "getKey"; key: string }
   | { op: "find"; db: string; collection: string; filter: string; sort: string; limit: number }
   | { op: "databases" }

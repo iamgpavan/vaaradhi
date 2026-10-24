@@ -162,3 +162,215 @@ pub async fn find(
         .ok();
     Ok(json!({ "documents": docs, "total": total, "elapsedMs": elapsed }))
 }
+
+/// Stages that write. Rejected anywhere in a pipeline, so aggregation stays read-only.
+const WRITE_STAGES: &[&str] = &["$out", "$merge"];
+
+fn contains_write_stage(b: &Bson) -> bool {
+    match b {
+        Bson::Document(d) => d
+            .iter()
+            .any(|(k, v)| WRITE_STAGES.contains(&k.as_str()) || contains_write_stage(v)),
+        Bson::Array(a) => a.iter().any(contains_write_stage),
+        _ => false,
+    }
+}
+
+pub fn parse_pipeline(text: &str) -> AppResult<Vec<Document>> {
+    let bad = || AppError::Invalid("pipeline must be a JSON array of stage objects");
+    let json: Json = serde_json::from_str(text.trim()).map_err(|_| bad())?;
+    let Bson::Array(stages) = Bson::try_from(json).map_err(|_| bad())? else {
+        return Err(bad());
+    };
+    let mut out = Vec::with_capacity(stages.len());
+    for stage in stages {
+        if contains_write_stage(&stage) {
+            return Err(AppError::Invalid("$out and $merge are not allowed"));
+        }
+        match stage {
+            Bson::Document(d) if d.len() == 1 && d.keys().all(|k| k.starts_with('$')) => {
+                out.push(d)
+            }
+            _ => {
+                return Err(AppError::Invalid(
+                    "each stage must be one {\"$stage\": …} object",
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub async fn aggregate(
+    c: &Client,
+    db: &str,
+    collection: &str,
+    pipeline: &str,
+    limit: u32,
+) -> AppResult<Json> {
+    let mut stages = parse_pipeline(pipeline)?;
+    let limit = (limit as usize).clamp(1, MAX_ROWS) as i64;
+    stages.push(doc! { "$limit": limit });
+    let started = Instant::now();
+    let docs: Vec<Json> = c
+        .database(db)
+        .collection::<Document>(collection)
+        .aggregate(stages)
+        .max_time(std::time::Duration::from_secs(120))
+        .await
+        .map_err(mongo_err)?
+        .try_collect::<Vec<Document>>()
+        .await
+        .map_err(mongo_err)?
+        .into_iter()
+        .map(|d| Bson::Document(d).into_relaxed_extjson())
+        .collect();
+    Ok(json!({ "documents": docs, "elapsedMs": started.elapsed().as_millis() as u64 }))
+}
+
+fn type_name(b: &Bson) -> &'static str {
+    match b {
+        Bson::Double(_) | Bson::Int32(_) | Bson::Int64(_) | Bson::Decimal128(_) => "number",
+        Bson::String(_) => "string",
+        Bson::Boolean(_) => "bool",
+        Bson::ObjectId(_) => "objectId",
+        Bson::DateTime(_) | Bson::Timestamp(_) => "date",
+        Bson::Document(_) => "object",
+        Bson::Array(_) => "array",
+        Bson::Null | Bson::Undefined => "null",
+        Bson::Binary(_) => "binary",
+        _ => "other",
+    }
+}
+
+fn walk(
+    prefix: &str,
+    d: &Document,
+    depth: usize,
+    out: &mut std::collections::BTreeMap<String, std::collections::BTreeMap<&'static str, u32>>,
+) {
+    for (k, v) in d {
+        let path = if prefix.is_empty() {
+            k.clone()
+        } else {
+            format!("{prefix}.{k}")
+        };
+        *out.entry(path.clone())
+            .or_default()
+            .entry(type_name(v))
+            .or_default() += 1;
+        if let Bson::Document(inner) = v
+            && depth < 3
+        {
+            walk(&path, inner, depth + 1, out);
+        }
+    }
+}
+
+/// Infer fields and types from a random sample (powers the filter builder).
+pub async fn sample_schema(c: &Client, db: &str, collection: &str) -> AppResult<Json> {
+    let docs: Vec<Document> = c
+        .database(db)
+        .collection::<Document>(collection)
+        .aggregate([doc! { "$sample": { "size": 200 } }])
+        .max_time(std::time::Duration::from_secs(20))
+        .await
+        .map_err(mongo_err)?
+        .try_collect()
+        .await
+        .map_err(mongo_err)?;
+    let mut fields = std::collections::BTreeMap::new();
+    for d in &docs {
+        walk("", d, 0, &mut fields);
+    }
+    let total = docs.len().max(1) as f64;
+    let mut list: Vec<Json> = fields
+        .into_iter()
+        .map(|(path, types)| {
+            let seen: u32 = types.values().sum();
+            let mut ts: Vec<_> = types.into_iter().collect();
+            ts.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+            json!({
+                "path": path,
+                "types": ts.iter().map(|(t, _)| *t).collect::<Vec<_>>(),
+                "frequency": (seen as f64 / total * 100.0).round() / 100.0,
+            })
+        })
+        .collect();
+    list.sort_by(|a, b| {
+        let fa = a["frequency"].as_f64().unwrap_or(0.0);
+        let fb = b["frequency"].as_f64().unwrap_or(0.0);
+        let id_first = |v: &Json| v["path"] != "_id";
+        id_first(a).cmp(&id_first(b)).then(fb.total_cmp(&fa))
+    });
+    Ok(json!({ "sampled": docs.len(), "fields": list }))
+}
+
+pub async fn indexes(c: &Client, db: &str, collection: &str) -> AppResult<Json> {
+    let list: Vec<mongodb::IndexModel> = c
+        .database(db)
+        .collection::<Document>(collection)
+        .list_indexes()
+        .await
+        .map_err(mongo_err)?
+        .try_collect()
+        .await
+        .map_err(mongo_err)?;
+    Ok(Json::Array(
+        list.into_iter()
+            .map(|ix| {
+                let o = ix.options.unwrap_or_default();
+                json!({
+                    "name": o.name,
+                    "keys": Bson::Document(ix.keys).into_relaxed_extjson(),
+                    "unique": o.unique.unwrap_or(false),
+                    "sparse": o.sparse.unwrap_or(false),
+                    "ttlSeconds": o.expire_after.map(|d| d.as_secs()),
+                })
+            })
+            .collect(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_pipeline;
+
+    #[test]
+    fn pipeline_rejects_writes_anywhere() {
+        assert!(parse_pipeline(r#"[{"$match": {}}, {"$out": "x"}]"#).is_err());
+        assert!(parse_pipeline(r#"[{"$merge": {"into": "x"}}]"#).is_err());
+        assert!(parse_pipeline(r#"[{"$facet": {"a": [{"$out": "x"}]}}]"#).is_err());
+        assert!(
+            parse_pipeline(
+                r#"[{"$lookup": {"from": "y", "pipeline": [{"$merge": "z"}], "as": "j"}}]"#
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn pipeline_shape_is_validated() {
+        assert!(parse_pipeline(r#"{"$match": {}}"#).is_err());
+        assert!(parse_pipeline(r#"[{"$match": {}, "$limit": 1}]"#).is_err());
+        assert!(parse_pipeline(r#"[{"match": {}}]"#).is_err());
+        assert_eq!(
+            parse_pipeline(r#"[{"$match": {"a": 1}}, {"$count": "n"}]"#)
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn pipeline_accepts_extended_json() {
+        let p = parse_pipeline(r#"[{"$match": {"_id": {"$oid": "65f0c0ffee0000000000abcd"}}}]"#)
+            .unwrap();
+        assert!(
+            p[0].get_document("$match")
+                .unwrap()
+                .get_object_id("_id")
+                .is_ok()
+        );
+    }
+}

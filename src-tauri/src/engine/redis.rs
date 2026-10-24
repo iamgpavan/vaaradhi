@@ -242,12 +242,23 @@ pub struct KeyInfo {
     ttl: i64,
 }
 
-pub async fn scan(c: &mut Conn, pattern: &str, cursor: &str) -> AppResult<Json> {
+const KEY_TYPES: &[&str] = &["string", "list", "set", "zset", "hash", "stream"];
+
+pub async fn scan(
+    c: &mut Conn,
+    pattern: &str,
+    cursor: &str,
+    kind: Option<&str>,
+) -> AppResult<Json> {
     let pattern = if pattern.is_empty() { "*" } else { pattern };
-    let mut parts = ok(c
-        .call(&["SCAN", cursor, "MATCH", pattern, "COUNT", "500"])
-        .await?)?
-    .into_array();
+    let mut args = vec!["SCAN", cursor, "MATCH", pattern, "COUNT", "500"];
+    if let Some(k) = kind.filter(|k| !k.is_empty()) {
+        if !KEY_TYPES.contains(&k) {
+            return Err(AppError::Invalid("unknown Redis type"));
+        }
+        args.extend(["TYPE", k]); // Redis 6+
+    }
+    let mut parts = ok(c.call(&args).await?)?.into_array();
     if parts.len() != 2 {
         return Err(AppError::Connection("Redis: bad SCAN reply".into()));
     }
@@ -354,14 +365,95 @@ pub async fn get_key(c: &mut Conn, key: &str) -> AppResult<Json> {
                 .pipeline(&[
                     vec!["XREVRANGE", key, "+", "-", "COUNT", "200"],
                     vec!["XLEN", key],
+                    vec!["XINFO", "GROUPS", key],
                 ])
                 .await?;
-            (r[0].to_json(), r[1].to_json())
+            let groups = match &r[2] {
+                Resp::Array(Some(gs)) => Json::Array(gs.iter().map(flat_map).collect()),
+                _ => Json::Array(vec![]),
+            };
+            (
+                json!({ "entries": r[0].to_json(), "groups": groups }),
+                r[1].to_json(),
+            )
         }
         "none" => return Err(AppError::Invalid("key no longer exists")),
         _ => (Json::Null, Json::Null),
     };
-    Ok(json!({ "key": key, "type": kind, "ttl": ttl, "size": size, "value": value }))
+    // Managed Redis may disable MEMORY; treat it as optional.
+    let memory = match c.call(&["MEMORY", "USAGE", key]).await? {
+        Resp::Int(n) => Some(n),
+        _ => None,
+    };
+    Ok(
+        json!({ "key": key, "type": kind, "ttl": ttl, "size": size, "memory": memory, "value": value }),
+    )
+}
+
+/// `[k1, v1, k2, v2…]` reply → JSON object (XINFO, SLOWLOG-style replies).
+fn flat_map(r: &Resp) -> Json {
+    match r {
+        Resp::Array(Some(items)) => {
+            let mut m = serde_json::Map::new();
+            for pair in items.chunks(2) {
+                if let (Some(k), Some(v)) = (pair[0].text(), pair.get(1)) {
+                    m.insert(k, v.to_json());
+                }
+            }
+            Json::Object(m)
+        }
+        other => other.to_json(),
+    }
+}
+
+/// INFO, parsed into sections.
+pub async fn info(c: &mut Conn) -> AppResult<Json> {
+    let text = ok(c.call(&["INFO"]).await?)?.text().unwrap_or_default();
+    let mut sections = serde_json::Map::new();
+    let mut current = String::from("misc");
+    for line in text.lines() {
+        if let Some(name) = line.strip_prefix("# ") {
+            current = name.trim().to_lowercase();
+        } else if let Some((k, v)) = line.split_once(':') {
+            let entry = sections
+                .entry(current.clone())
+                .or_insert_with(|| Json::Object(Default::default()));
+            if let Json::Object(m) = entry {
+                m.insert(k.to_owned(), Json::String(v.trim().to_owned()));
+            }
+        }
+    }
+    Ok(Json::Object(sections))
+}
+
+/// Latest slow commands. Arguments are clipped; they can contain data.
+pub async fn slowlog(c: &mut Conn) -> AppResult<Json> {
+    let reply = ok(c.call(&["SLOWLOG", "GET", "64"]).await?)?;
+    let entries: Vec<Json> = reply
+        .into_array()
+        .into_iter()
+        .map(|e| {
+            let f = e.into_array();
+            let int = |i: usize| match f.get(i) {
+                Some(Resp::Int(n)) => *n,
+                _ => 0,
+            };
+            let args: Vec<String> = match f.get(3) {
+                Some(Resp::Array(Some(a))) => {
+                    a.iter().filter_map(Resp::text).map(clip).take(16).collect()
+                }
+                _ => vec![],
+            };
+            json!({
+                "id": int(0),
+                "at": int(1),
+                "micros": int(2),
+                "command": args.join(" "),
+                "client": f.get(4).and_then(Resp::text),
+            })
+        })
+        .collect();
+    Ok(Json::Array(entries))
 }
 
 /// Commands allowed on read-only connections.

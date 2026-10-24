@@ -20,6 +20,8 @@
 | MITM on DB connection | TLS `require` by default; `verify-full` available |
 | SQL injection via table filters | Values are bound parameters; columns validated against the catalog and quoted; table browsing always runs in `BEGIN READ ONLY` |
 | Raw `WHERE` / ad-hoc SQL on read-only connections | Single prepared statement (no smuggled statements) inside a read-only transaction; writes are rejected by Postgres. Side-effecting functions that are not writes (e.g. `pg_terminate_backend`) are limited only by the DB user's privileges — use least-privilege users for prod |
+| Writes through Mongo aggregation | `$out` / `$merge` rejected anywhere in the pipeline (including nested `$facet` / `$lookup`) before it is sent |
+| Redis commands that block or bypass state | `KEYS`, `MONITOR`, pub/sub, blocking pops and console `SELECT` are refused; read-only profiles use an allowlist |
 | Query text leaking to disk | Open tabs are remembered (database, table) but query text never is |
 | Accidental write / DROP on production | Prod forced read-only; write unlock is explicit and per session (planned) |
 | Malicious dependency | Lockfiles, cargo/npm audit in CI, Dependabot, minimal dependency set |

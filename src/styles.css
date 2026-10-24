@@ -645,3 +645,61 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .history-meta span { display: inline-flex; align-items: center; gap: 3px; }
 .saved-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .saved-body b { font-size: 12.5px; }
+
+/* ---------- Milestone D: Redis + Mongo depth ---------- */
+.redis-ws { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.redis-ws > .ws { flex: 1; }
+.key-tools { display: flex; align-items: center; gap: 6px; padding: 0 10px 8px; }
+.key-tools select { height: 26px; font-size: 12px; flex: 1; }
+.key-item.folder { font-family: "Inter Variable", system-ui; }
+.key-count { margin-left: auto; font: 500 10.5px "Inter Variable", system-ui; color: var(--muted); }
+.type-tag.t-stream { color: var(--env-uat); background: color-mix(in srgb, var(--env-uat) 12%, transparent); }
+.type-tag.t-number { color: #c2410c; background: color-mix(in srgb, #c2410c 12%, transparent); }
+.type-tag.t-objectId { color: var(--accent); background: var(--accent-soft); }
+.type-tag.t-object, .type-tag.t-array { color: var(--env-uat); background: color-mix(in srgb, var(--env-uat) 12%, transparent); }
+.type-tag.t-date { color: var(--env-stage); background: color-mix(in srgb, var(--env-stage) 12%, transparent); }
+.type-tag.t-bool { color: var(--ok); background: var(--ok-soft); }
+.type-tag + .type-tag { margin-left: 4px; }
+.stream { padding: 8px 14px 16px; }
+.section-label { margin: 12px 0 6px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.stat-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; margin-bottom: 8px; }
+.stat-card { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-subtle); }
+.stat-label { font-size: 11px; color: var(--muted); font-weight: 500; }
+.stat-value { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.info-section { border: 1px solid var(--line); border-radius: var(--radius-sm); margin-bottom: 6px; }
+.info-section summary { padding: 8px 12px; font-weight: 500; text-transform: capitalize; cursor: default; }
+.info-section[open] summary { border-bottom: 1px solid var(--line); }
+.pipeline-actions { display: flex; align-items: center; gap: 10px; padding: 10px 0; }
+
+.view-switch { display: flex; justify-content: flex-end; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+.seg.small button { text-transform: capitalize; }
+.tree-doc { padding: 8px 6px; }
+.jt { font: 12px/1.7 ui-monospace, "SF Mono", Menlo, monospace; user-select: text; }
+.jt-row { display: flex; align-items: center; gap: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jt-branch { cursor: default; }
+.jt-branch:hover { background: var(--bg-hover); border-radius: 4px; }
+.jt-key { color: var(--text-2); }
+.jt-colon { color: var(--muted); }
+.jt-meta { color: var(--muted); font-size: 11px; }
+.jt-str { color: #16a34a; }
+.jt-num { color: #c2410c; }
+.jt-bool { color: var(--accent); }
+.jt-null { color: var(--muted); font-style: italic; }
+.jt-oid, .jt-date { color: #0e7490; }
+@media (prefers-color-scheme: dark) {
+  .jt-str { color: #4ade80; }
+  .jt-num { color: #fb923c; }
+  .jt-oid, .jt-date { color: #67e8f9; }
+}
+
+.pipeline { flex-shrink: 0; max-height: 50%; overflow-y: auto; padding: 10px 12px 0; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.stage { border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg-subtle); }
+.stage.disabled { opacity: 0.55; }
+.stage.previewed { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.stage-head { display: flex; align-items: center; gap: 8px; padding: 6px 8px; }
+.stage-head select { height: 26px; width: auto; font: 12px ui-monospace, "SF Mono", Menlo, monospace; }
+.stage-num { width: 20px; height: 20px; border-radius: 10px; display: grid; place-items: center; font-size: 11px; font-weight: 600; color: var(--muted); background: var(--bg-active); }
+.stage-body { display: block; width: 100%; box-sizing: border-box; resize: vertical; border: 0; border-top: 1px solid var(--line); border-radius: 0 0 var(--radius-sm) var(--radius-sm); padding: 8px 10px; background: var(--bg); color: var(--text); font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; outline: none; }
+.freq { display: flex; align-items: center; gap: 8px; }
+.freq-bar { height: 6px; border-radius: 3px; background: var(--accent); min-width: 2px; max-width: 160px; }
+.freq span { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
