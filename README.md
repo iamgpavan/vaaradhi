@@ -27,16 +27,11 @@ npm run build
 cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
+Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · Adding an engine: [docs/ADDING_A_DATABASE.md](docs/ADDING_A_DATABASE.md)
+
 ## Roadmap
 
-| Phase | Scope |
-|---|---|
-| 0 | Hardened scaffold, Keychain secrets, connection profiles ✅ |
-| 1 | SSH tunnel (known_hosts, agent/key/password), test connection ✅ |
-| 2 | PostgreSQL schema tree + SQL editor, Redis key browser + console, MongoDB find ✅ |
-| 3 | Query tabs, syntax highlighting, CSV/JSON export, Mongo aggregate, row editing |
-| 4 | Safety: write unlock, query history, Touch ID on connect |
-| 5 | Signed + notarized builds, auto-update |
+See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Security
 

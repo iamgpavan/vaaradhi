@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Loader2, RotateCcw } from "lucide-react";
 import { ErrorBoundary } from "../ErrorBoundary";
 import type { SessionClient } from "../session";
+import { ENGINES } from "../types";
 import { DatabasePicker } from "./DatabasePicker";
 import { MongoWorkspace } from "./MongoWorkspace";
 import { RedisWorkspace } from "./RedisWorkspace";
@@ -18,8 +19,11 @@ export function Workspace({ client, active, onOpenInNewTab }: Props) {
   // Remount the engine view on switch so trees, keys and results reload.
   const viewKey = `${client.profileId}:${database ?? ""}`;
 
+  const { model, databases } = ENGINES[client.engine];
+  // Chosen by data model, not engine name (SQL engines use SqlConnection instead).
+  const View = model === "keyvalue" ? RedisWorkspace : MongoWorkspace;
   const picker =
-    client.engine !== "mongo" ? (
+    databases ? (
       <DatabasePicker
         client={client}
         current={database}
@@ -51,8 +55,7 @@ export function Workspace({ client, active, onOpenInNewTab }: Props) {
         </div>
       )}
       <ErrorBoundary scope="this tab" resetKey={viewKey}>
-        {client.engine === "redis" && <RedisWorkspace key={viewKey} client={client} header={picker} />}
-        {client.engine === "mongo" && <MongoWorkspace key={viewKey} client={client} />}
+        <View key={viewKey} client={client} header={picker} />
       </ErrorBoundary>
     </div>
   );

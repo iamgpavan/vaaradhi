@@ -52,6 +52,7 @@ export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDele
   }, [onClose]);
 
   // Any edit invalidates the last test result.
+  const form = ENGINE_INFO[p.engine].form;
   const set = <K extends keyof Profile>(k: K, v: Profile[K]) => {
     test.reset();
     setP((cur) => ({ ...cur, [k]: v }));
@@ -179,17 +180,17 @@ export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDele
                 <input className="port" type="number" value={p.port} onChange={(e) => set("port", Number(e.target.value))} min={1} max={65535} required aria-label="Port" />
               </div>
             </Row>
-            <Row label={p.engine === "redis" ? "DB index" : "Database"}>
+            <Row label={form.databaseLabel ?? "Database"}>
               <input
                 value={p.database ?? ""}
                 onChange={(e) => set("database", e.target.value || undefined)}
-                placeholder={p.engine === "mongo" ? "admin" : p.engine === "redis" ? "0" : p.engine === "postgres" ? "postgres" : "optional"}
-                inputMode={p.engine === "redis" ? "numeric" : undefined}
+                placeholder={form.databasePlaceholder}
+                inputMode={form.numericDatabase ? "numeric" : undefined}
                 spellCheck={false}
               />
             </Row>
             <Row label="User">
-              <input value={p.username ?? ""} onChange={(e) => set("username", e.target.value || undefined)} placeholder={p.engine === "redis" ? "default" : ""} spellCheck={false} />
+              <input value={p.username ?? ""} onChange={(e) => set("username", e.target.value || undefined)} placeholder={form.userPlaceholder ?? ""} spellCheck={false} />
             </Row>
             <Row label="Password">
               <input type="password" value={secrets.dbPassword ?? ""} onChange={(e) => setSecret("dbPassword", e.target.value)} placeholder={pwPlaceholder} />

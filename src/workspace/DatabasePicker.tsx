@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Database, Loader2, SquarePlus } from "lucide-react";
 import { asApiError } from "../api";
 import type { SessionClient } from "../session";
+import { databaseLabel } from "../types";
 import { Kbd } from "../ui";
 
 interface DbEntry {
@@ -30,7 +31,7 @@ export function DatabasePicker({ client, current, active, onSwitched, onOpenInNe
   const [error, setError] = useState<string>();
   const [cursor, setCursor] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
-  const isRedis = client.engine === "redis";
+  const show = (name: string) => databaseLabel(client.engine, name);
 
   useEffect(() => {
     if (!active) return;
@@ -63,8 +64,8 @@ export function DatabasePicker({ client, current, active, onSwitched, onOpenInNe
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return (list ?? []).filter((d) => !q || d.name.toLowerCase().includes(q) || (isRedis && `db${d.name}`.includes(q)));
-  }, [list, query, isRedis]);
+    return (list ?? []).filter((d) => !q || d.name.toLowerCase().includes(q) || show(d.name).toLowerCase().includes(q));
+  }, [list, query, client.engine]);
 
   const pick = async (name: string) => {
     if (name === current) return setOpen(false);
@@ -85,7 +86,7 @@ export function DatabasePicker({ client, current, active, onSwitched, onOpenInNe
     }
   };
 
-  const label = current == null ? "Database" : isRedis ? `db${current}` : current;
+  const label = current == null ? "Database" : show(current);
 
   return (
     <>
@@ -119,7 +120,7 @@ export function DatabasePicker({ client, current, active, onSwitched, onOpenInNe
                     else pick(shown[cursor].name);
                   }
                 }}
-                placeholder={isRedis ? "Switch Redis database…" : "Switch database…"}
+                placeholder="Switch database…"
                 spellCheck={false}
               />
               <span className="palette-hint">↵ switch · ⌥↵ new tab</span>
@@ -139,8 +140,8 @@ export function DatabasePicker({ client, current, active, onSwitched, onOpenInNe
                   onClick={() => pick(d.name)}
                 >
                   <Database size={13} className="muted" />
-                  <span className="palette-name">{isRedis ? `db${d.name}` : d.name}</span>
-                  {isRedis && <span className="palette-meta">{d.keys ? `${d.keys.toLocaleString()} keys` : "empty"}</span>}
+                  <span className="palette-name">{show(d.name)}</span>
+                  {d.keys !== undefined && <span className="palette-meta">{d.keys ? `${d.keys.toLocaleString()} keys` : "empty"}</span>}
                   {busy === d.name ? <Loader2 size={13} className="spin" /> : d.name === current && <Check size={13} className="palette-check" />}
                   <span
                     role="button"

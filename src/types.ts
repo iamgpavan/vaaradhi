@@ -55,15 +55,41 @@ export interface EngineInfo {
   databases: boolean;
   /** EXPLAIN syntax for the query tab. */
   explain?: { plain: string; analyze?: string };
+  /** Connection form hints for the database and user fields. */
+  form: { databaseLabel?: string; databasePlaceholder: string; numericDatabase?: boolean; userPlaceholder?: string };
+  /** Display form of a database name, e.g. Redis index 0 -> "db0". */
+  databaseName?: (name: string) => string;
 }
 
 export const ENGINES: Record<Engine, EngineInfo> = {
-  postgres: { label: "PostgreSQL", model: "sql", defaultPort: 5432, network: true, databases: true, explain: { plain: "EXPLAIN ", analyze: "EXPLAIN (ANALYZE, BUFFERS) " } },
-  mysql: { label: "MySQL", model: "sql", defaultPort: 3306, network: true, databases: false, explain: { plain: "EXPLAIN ", analyze: "EXPLAIN ANALYZE " } },
-  sqlite: { label: "SQLite", model: "sql", defaultPort: 0, network: false, databases: false, explain: { plain: "EXPLAIN QUERY PLAN " } },
-  redis: { label: "Redis", model: "keyvalue", defaultPort: 6379, network: true, databases: true },
-  mongo: { label: "MongoDB", model: "document", defaultPort: 27017, network: true, databases: false },
+  postgres: {
+    label: "PostgreSQL", model: "sql", defaultPort: 5432, network: true, databases: true,
+    explain: { plain: "EXPLAIN ", analyze: "EXPLAIN (ANALYZE, BUFFERS) " },
+    form: { databasePlaceholder: "postgres" },
+  },
+  mysql: {
+    label: "MySQL", model: "sql", defaultPort: 3306, network: true, databases: false,
+    explain: { plain: "EXPLAIN ", analyze: "EXPLAIN ANALYZE " },
+    form: { databasePlaceholder: "optional" },
+  },
+  sqlite: {
+    label: "SQLite", model: "sql", defaultPort: 0, network: false, databases: false,
+    explain: { plain: "EXPLAIN QUERY PLAN " },
+    form: { databasePlaceholder: "optional" },
+  },
+  redis: {
+    label: "Redis", model: "keyvalue", defaultPort: 6379, network: true, databases: true,
+    form: { databaseLabel: "DB index", databasePlaceholder: "0", numericDatabase: true, userPlaceholder: "default" },
+    databaseName: (n) => `db${n}`,
+  },
+  mongo: {
+    label: "MongoDB", model: "document", defaultPort: 27017, network: true, databases: false,
+    form: { databasePlaceholder: "admin" },
+  },
 };
+
+/** How a database is shown in tabs and pickers. */
+export const databaseLabel = (engine: Engine, name: string) => ENGINES[engine].databaseName?.(name) ?? name;
 
 export const DEFAULT_PORT = Object.fromEntries(Object.entries(ENGINES).map(([k, v]) => [k, v.defaultPort])) as Record<Engine, number>;
 export const ENGINE_LABEL = Object.fromEntries(Object.entries(ENGINES).map(([k, v]) => [k, v.label])) as Record<Engine, string>;

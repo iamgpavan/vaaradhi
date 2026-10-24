@@ -30,7 +30,7 @@ interface IndexInfo {
 
 type Target = { db: string; collection: string };
 
-export function MongoWorkspace({ client }: { client: SessionClient }) {
+export function MongoWorkspace({ client }: { client: SessionClient; header?: React.ReactNode }) {
   const [target, setTarget] = useState<Target>();
   const [treeFilter, setTreeFilter] = useState("");
 

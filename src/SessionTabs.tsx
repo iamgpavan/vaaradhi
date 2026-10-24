@@ -4,6 +4,7 @@ import { api, asApiError, type SessionInfo } from "./api";
 import { ErrorBoundary } from "./ErrorBoundary";
 import type { Summary } from "./pg/SqlConnection";
 import type { SessionClient } from "./session";
+import { databaseLabel } from "./types";
 import { Workspace } from "./workspace/Workspace";
 
 interface Tab {
@@ -122,7 +123,7 @@ export function SessionTabs({ profileId, initial, visible, makeClient, onSummary
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const label = (t: Tab) => (t.client.engine === "redis" ? `db${t.client.database ?? 0}` : t.client.database ?? "all databases");
+  const label = (t: Tab) => (t.client.database == null ? "all databases" : databaseLabel(t.client.engine, t.client.database));
 
   return (
     <div className="session-tabs">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ENGINES, DEFAULT_PORT } from "../types";
+import { ENGINES, DEFAULT_PORT, databaseLabel } from "../types";
 import { splitStatements } from "../pg/sql";
 
 describe("engine registry", () => {
@@ -17,6 +17,12 @@ describe("engine registry", () => {
       else expect(e.explain, name).toBeUndefined();
     }
     expect(ENGINES.sqlite.explain?.analyze).toBeUndefined();
+  });
+
+  it("database display names come from the registry, not engine checks", () => {
+    expect(databaseLabel("redis", "3")).toBe("db3");
+    expect(databaseLabel("postgres", "orders")).toBe("orders");
+    for (const [name, e] of Object.entries(ENGINES)) expect(e.form.databasePlaceholder, name).toBeTruthy();
   });
 });
 
