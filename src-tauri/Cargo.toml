@@ -34,6 +34,7 @@ mongodb = "3.9.1"
 window-vibrancy = "0.8.1"
 home = "0.5.12"
 futures-util = "0.3.34"
+async-trait = "0.1.92"
 aes-gcm = "0.10"
 rusqlite = { version = "0.40", features = ["bundled"] }
 mysql_async = { version = "0.37", default-features = false, features = ["default-rustls"] }

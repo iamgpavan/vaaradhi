@@ -1,8 +1,10 @@
-//! Database engines. Each engine exposes `connect`, `version`, `browse` and its
-//! own read operations. All functions run inside a single-threaded `LocalSet`
-//! owned by a session (see `session`), so futures need not be `Send`.
+//! Database engines. Each engine implements `driver::Driver`; `connect` is the
+//! only place that maps a profile's engine to its driver. Everything runs inside
+//! a single-threaded `LocalSet` owned by a session (see `session`), so futures
+//! need not be `Send`.
 
 pub mod danger;
+pub mod driver;
 pub mod mongo;
 pub mod mysql_db;
 pub mod pg;
@@ -11,6 +13,7 @@ pub mod redis;
 pub mod sqlgen;
 pub mod sqlite;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -19,9 +22,28 @@ use tokio::net::TcpStream;
 use zeroize::Zeroizing;
 
 use crate::error::{AppError, AppResult};
-use crate::profiles::{Profile, TlsMode};
+use crate::profiles::{Engine, Profile, TlsMode};
 use crate::tls;
 use crate::tunnel::{SshSecrets, Tunnel};
+
+/// Connect to the profile's database. `tunnel` is the server's shared SSH tunnel.
+pub async fn connect(
+    p: &Profile,
+    s: &Secrets,
+    tunnel: Option<Arc<Tunnel>>,
+) -> AppResult<Box<dyn driver::Driver>> {
+    if p.ssh.is_some() && tunnel.is_none() {
+        return Err(AppError::Invalid("SSH tunnel missing"));
+    }
+    let t = tunnel.as_deref();
+    Ok(match p.engine {
+        Engine::Postgres => Box::new(pg::PgDriver::connect(p, s, tunnel.clone()).await?),
+        Engine::Mysql => Box::new(mysql_db::MysqlDriver::connect(p, s, t).await?),
+        Engine::Sqlite => Box::new(sqlite::SqliteDriver::open(p).await?),
+        Engine::Redis => Box::new(redis::RedisDriver::connect(p, s, t).await?),
+        Engine::Mongo => Box::new(mongo::MongoDriver::connect(p, s, t).await?),
+    })
+}
 
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 /// Hard cap on rows/documents/items returned to the UI per call.

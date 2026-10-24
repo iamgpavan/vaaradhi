@@ -5,10 +5,12 @@
 
 use std::time::Instant;
 
+use async_trait::async_trait;
 use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Opts, OptsBuilder, Row, SslOpts, Value};
 use serde_json::{Value as Json, json};
 
+use super::driver::{Canceller, Driver, SqlOp, parse_op, to_json, unsupported};
 use super::sqlgen::{self, Column, Dialect, Flavor, Param, RowsQuery};
 use super::{MAX_ROWS, Node, Secrets, clip, conn_err};
 use crate::error::{AppError, AppResult};
@@ -464,6 +466,63 @@ pub async fn completions(c: &mut Conn) -> AppResult<Json> {
         }
     }
     Ok(Json::Array(tables))
+}
+
+pub struct MysqlDriver {
+    conn: Conn,
+    read_only: bool,
+    server: String,
+    database: Option<String>,
+    /// Held only to keep the tunneled port open.
+    _forward: Option<LocalForward>,
+}
+
+impl MysqlDriver {
+    pub async fn connect(p: &Profile, s: &Secrets, tunnel: Option<&Tunnel>) -> AppResult<Self> {
+        let (mut conn, forward) = connect(p, s, tunnel).await?;
+        let server = version(&mut conn).await?;
+        Ok(Self {
+            conn,
+            read_only: p.read_only,
+            server,
+            database: p.database.clone(),
+            _forward: forward,
+        })
+    }
+}
+
+#[async_trait(?Send)]
+impl Driver for MysqlDriver {
+    fn server(&self) -> &str {
+        &self.server
+    }
+
+    fn database(&self) -> Option<String> {
+        self.database.clone()
+    }
+
+    fn danger(&self, query: &str) -> Option<&'static str> {
+        super::danger::sql_danger(query)
+    }
+
+    /// An aborted reply leaves the wire protocol mid-packet.
+    fn canceller(&self) -> Canceller {
+        Canceller::Abort {
+            breaks_session: true,
+        }
+    }
+
+    async fn call(&mut self, op: Json) -> AppResult<Json> {
+        let c = &mut self.conn;
+        match parse_op(op)? {
+            SqlOp::Browse { path } => to_json(browse(c, &path).await?),
+            SqlOp::Query { text } => query(c, &text, self.read_only).await,
+            SqlOp::TableRows { query } => table_rows(c, &query).await,
+            SqlOp::TableStructure { schema, table } => structure(c, &schema, &table).await,
+            SqlOp::Completions => completions(c).await,
+            SqlOp::Databases => Err(unsupported()),
+        }
+    }
 }
 
 #[cfg(test)]

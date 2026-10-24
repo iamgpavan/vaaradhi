@@ -16,7 +16,7 @@ use crate::commands::{AppState, shared_tunnel};
 use crate::engine::Secrets;
 use crate::error::AppError;
 use crate::profiles::{Engine, Environment, Profile, ProfileStore, SshAuth, SshConfig, TlsMode};
-use crate::session::{self, Op, Request};
+use crate::session::{self, Request};
 use crate::tunnel::{self, SshSecrets};
 
 #[derive(Clone)]
@@ -134,10 +134,7 @@ fn secrets(password: &str) -> Secrets {
 async fn ping(tx: &session::SessionTx) -> serde_json::Value {
     let (reply, rx) = oneshot::channel();
     tx.send(Request {
-        op: Op::Query {
-            text: "PING".into(),
-            confirmed: false,
-        },
+        op: serde_json::json!({ "op": "query", "text": "PING" }).into(),
         secrets: None,
         reply,
     })

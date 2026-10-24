@@ -8,10 +8,10 @@ use tokio::sync::oneshot;
 
 use crate::engine::Secrets;
 use crate::profiles::{Engine, Environment, Profile, TlsMode};
-use crate::session::{self, Op, Request};
+use crate::session::{self, Request};
 use crate::tunnel::SshSecrets;
 
-fn fixture() -> std::path::PathBuf {
+pub(crate) fn fixture() -> std::path::PathBuf {
     let path = std::env::temp_dir().join(format!("vaaradhi-{}.db", uuid::Uuid::new_v4()));
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
@@ -26,7 +26,7 @@ fn fixture() -> std::path::PathBuf {
     path
 }
 
-fn profile(path: &std::path::Path, read_only: bool) -> Profile {
+pub(crate) fn profile(path: &std::path::Path, read_only: bool) -> Profile {
     Profile {
         id: None,
         name: "sqlite".into(),
@@ -45,7 +45,7 @@ fn profile(path: &std::path::Path, read_only: bool) -> Profile {
     }
 }
 
-fn secrets() -> Secrets {
+pub(crate) fn secrets() -> Secrets {
     Secrets {
         db_password: None,
         ssh: SshSecrets {
@@ -55,10 +55,13 @@ fn secrets() -> Secrets {
     }
 }
 
-async fn call(tx: &session::SessionTx, op: Op) -> crate::error::AppResult<serde_json::Value> {
+async fn call(
+    tx: &session::SessionTx,
+    op: serde_json::Value,
+) -> crate::error::AppResult<serde_json::Value> {
     let (reply, rx) = oneshot::channel();
     tx.send(Request {
-        op,
+        op: op.into(),
         secrets: None,
         reply,
     })
@@ -66,12 +69,16 @@ async fn call(tx: &session::SessionTx, op: Op) -> crate::error::AppResult<serde_
     rx.await.unwrap()
 }
 
-fn rows_op(extra: serde_json::Value) -> Op {
+fn q(text: &str, confirmed: bool) -> serde_json::Value {
+    json!({ "op": "query", "text": text, "confirmed": confirmed })
+}
+
+fn rows_op(extra: serde_json::Value) -> serde_json::Value {
     let mut v = json!({ "op": "tableRows", "schema": "main", "table": "users", "limit": 50 });
     v.as_object_mut()
         .unwrap()
         .extend(extra.as_object().unwrap().clone());
-    serde_json::from_value(v).unwrap()
+    v
 }
 
 fn names(v: &serde_json::Value) -> Vec<String> {
@@ -91,36 +98,15 @@ async fn sqlite_read_only_browse_filters_structure_and_cancel() {
     assert!(info.server.starts_with("SQLite"));
 
     // Tree.
-    let tables = call(
-        &tx,
-        Op::Browse {
-            path: vec!["main".into()],
-        },
-    )
-    .await
-    .unwrap();
+    let tables = call(&tx, json!({ "op": "browse", "path": ["main"] }))
+        .await
+        .unwrap();
     assert_eq!(tables.as_array().unwrap().len(), 2);
 
     // Writes are refused by SQLite itself (file opened read-only).
-    let err = call(
-        &tx,
-        Op::Query {
-            text: "DELETE FROM users".into(),
-            confirmed: false,
-        },
-    )
-    .await
-    .unwrap_err();
+    let err = call(&tx, q("DELETE FROM users", false)).await.unwrap_err();
     assert!(err.to_string().to_lowercase().contains("readonly"), "{err}");
-    let err = call(
-        &tx,
-        Op::Query {
-            text: "select 1; select 2".into(),
-            confirmed: false,
-        },
-    )
-    .await
-    .unwrap_err();
+    let err = call(&tx, q("select 1; select 2", false)).await.unwrap_err();
     assert!(err.to_string().contains("one statement"), "{err}");
 
     // Filters, all as bound parameters.
@@ -178,10 +164,7 @@ async fn sqlite_read_only_browse_filters_structure_and_cancel() {
     // Structure and completions.
     let s = call(
         &tx,
-        Op::TableStructure {
-            schema: "main".into(),
-            table: "orders".into(),
-        },
+        json!({ "op": "tableStructure", "schema": "main", "table": "orders" }),
     )
     .await
     .unwrap();
@@ -194,10 +177,7 @@ async fn sqlite_read_only_browse_filters_structure_and_cancel() {
     assert!(s["ddl"].as_str().unwrap().starts_with("CREATE TABLE"));
     let s = call(
         &tx,
-        Op::TableStructure {
-            schema: "main".into(),
-            table: "users".into(),
-        },
+        json!({ "op": "tableStructure", "schema": "main", "table": "users" }),
     )
     .await
     .unwrap();
@@ -208,7 +188,7 @@ async fn sqlite_read_only_browse_filters_structure_and_cancel() {
             .iter()
             .any(|i| i["name"] == "users_handle")
     );
-    let comp = call(&tx, Op::Completions).await.unwrap();
+    let comp = call(&tx, json!({ "op": "completions" })).await.unwrap();
     assert!(
         comp.as_array()
             .unwrap()
@@ -220,7 +200,7 @@ async fn sqlite_read_only_browse_filters_structure_and_cancel() {
     let slow = {
         let (reply, rx) = oneshot::channel();
         tx.send(Request {
-            op: Op::Query { text: "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c".into(), confirmed: false },
+            op: q("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c", false).into(),
             secrets: None,
             reply,
         })
@@ -228,22 +208,19 @@ async fn sqlite_read_only_browse_filters_structure_and_cancel() {
         rx
     };
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(call(&tx, Op::Cancel).await.unwrap()["cancelled"], true);
+    assert_eq!(
+        call(&tx, json!({ "op": "cancel" })).await.unwrap()["cancelled"],
+        true
+    );
     let err = tokio::time::timeout(Duration::from_secs(3), slow)
         .await
         .unwrap()
         .unwrap()
         .unwrap_err();
     assert!(matches!(err, crate::error::AppError::Cancelled), "{err}");
-    let ok = call(
-        &tx,
-        Op::Query {
-            text: "select count(*) from users".into(),
-            confirmed: false,
-        },
-    )
-    .await
-    .unwrap();
+    let ok = call(&tx, q("select count(*) from users", false))
+        .await
+        .unwrap();
     assert_eq!(ok["rows"][0][0], "5");
 }
 
@@ -252,10 +229,6 @@ async fn destructive_statements_need_confirmation_on_writable_connections() {
     let path = fixture();
     let (tx, ready) = session::spawn(profile(&path, false), secrets(), None).unwrap();
     ready.await.unwrap().unwrap();
-    let q = |text: &str, confirmed: bool| Op::Query {
-        text: text.into(),
-        confirmed,
-    };
 
     let err = call(&tx, q("DELETE FROM users", false)).await.unwrap_err();
     assert!(

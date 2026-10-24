@@ -1,15 +1,22 @@
 //! PostgreSQL.
 
+use std::sync::Arc;
 use std::time::Instant;
+
+use async_trait::async_trait;
 
 use futures_util::StreamExt;
 use serde::Serialize;
+use serde_json::{Value as Json, json};
 use tokio_postgres::config::SslMode;
 use tokio_postgres::tls::{MakeTlsConnect, TlsConnect};
 use tokio_postgres::{CancelToken, Client, Config, NoTls, SimpleQueryMessage};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
-use super::{BoxIo, MAX_ROWS, Node, Secrets, TIMEOUT, client_tls, clip, conn_err, raw};
+use super::driver::{Canceller, Driver, SqlOp, parse_op, to_json};
+use super::{
+    BoxIo, MAX_ROWS, Node, Secrets, TIMEOUT, client_tls, clip, conn_err, pg_table, raw, scrub,
+};
 use crate::error::{AppError, AppResult};
 use crate::profiles::{Profile, TlsMode};
 use crate::tunnel::Tunnel;
@@ -201,15 +208,6 @@ pub fn quote_ident(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }
 
-pub async fn preview(c: &Client, schema: &str, table: &str) -> AppResult<ResultSet> {
-    let sql = format!(
-        "SELECT * FROM {}.{} LIMIT 200",
-        quote_ident(schema),
-        quote_ident(table)
-    );
-    query(c, &sql, true).await
-}
-
 /// Run user SQL. In read-only mode the text must be a single statement and is
 /// wrapped in `BEGIN READ ONLY … ROLLBACK`, so it cannot escape the transaction.
 pub async fn query(c: &Client, sql: &str, read_only: bool) -> AppResult<ResultSet> {
@@ -367,6 +365,81 @@ pub fn statement_count(sql: &str) -> usize {
         i += 1;
     }
     count + usize::from(content)
+}
+
+pub struct PgDriver {
+    client: Client,
+    profile: Profile,
+    tunnel: Option<Arc<Tunnel>>,
+    server: String,
+    database: String,
+}
+
+impl PgDriver {
+    pub async fn connect(p: &Profile, s: &Secrets, tunnel: Option<Arc<Tunnel>>) -> AppResult<Self> {
+        let client = connect(p, s, tunnel.as_deref()).await?;
+        let server = version(&client).await?;
+        let database = current_database(&client).await?;
+        Ok(Self {
+            client,
+            profile: p.clone(),
+            tunnel,
+            server,
+            database,
+        })
+    }
+}
+
+#[async_trait(?Send)]
+impl Driver for PgDriver {
+    fn server(&self) -> &str {
+        &self.server
+    }
+
+    fn database(&self) -> Option<String> {
+        Some(self.database.clone())
+    }
+
+    fn danger(&self, query: &str) -> Option<&'static str> {
+        super::danger::sql_danger(query)
+    }
+
+    fn canceller(&self) -> Canceller {
+        let token = self.client.cancel_token();
+        let (profile, tunnel) = (self.profile.clone(), self.tunnel.clone());
+        Canceller::Server(Box::new(move || {
+            Box::pin(async move { cancel(&token, &profile, tunnel.as_deref()).await })
+        }))
+    }
+
+    async fn call(&mut self, op: Json) -> AppResult<Json> {
+        let c = &self.client;
+        match parse_op(op)? {
+            SqlOp::Browse { path } => to_json(browse(c, &path).await?),
+            SqlOp::Query { text } => to_json(query(c, &text, self.profile.read_only).await?),
+            SqlOp::TableRows { query } => pg_table::rows(c, &query).await,
+            SqlOp::TableStructure { schema, table } => {
+                pg_table::structure(c, &schema, &table).await
+            }
+            SqlOp::Completions => pg_table::completions(c).await,
+            SqlOp::Databases => databases(c).await,
+        }
+    }
+
+    /// A Postgres connection is bound to one database, so switching reconnects
+    /// over the same tunnel.
+    async fn use_database(&mut self, name: &str, secrets: Option<Secrets>) -> AppResult<Json> {
+        let secrets = secrets.ok_or(AppError::Invalid("credentials unavailable"))?;
+        let mut next = self.profile.clone();
+        next.database = Some(name.to_owned());
+        let client = connect(&next, &secrets, self.tunnel.as_deref())
+            .await
+            .map_err(|e| scrub(e, &secrets))?;
+        self.database = current_database(&client).await?;
+        self.client = client;
+        self.profile = next;
+        Ok(json!({ "database": self.database }))
+    }
 }
 
 #[cfg(test)]

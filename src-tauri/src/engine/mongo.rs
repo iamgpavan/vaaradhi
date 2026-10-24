@@ -2,12 +2,15 @@
 
 use std::time::Instant;
 
+use async_trait::async_trait;
 use futures_util::TryStreamExt;
 use mongodb::Client;
 use mongodb::bson::{Bson, Document, doc};
 use mongodb::options::{ClientOptions, Credential, ServerAddress, Tls, TlsOptions};
+use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
+use super::driver::{Canceller, Driver, parse_op, to_json};
 use super::{MAX_ROWS, Node, Secrets, TIMEOUT, conn_err};
 use crate::error::{AppError, AppResult};
 use crate::profiles::{Profile, TlsMode};
@@ -330,6 +333,100 @@ pub async fn indexes(c: &Client, db: &str, collection: &str) -> AppResult<Json> 
             })
             .collect(),
     ))
+}
+
+pub struct MongoDriver {
+    client: Client,
+    profile: Profile,
+    server: String,
+    /// Held only to keep the tunneled port open.
+    _forward: Option<LocalForward>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+enum MongoOp {
+    Browse {
+        path: Vec<String>,
+    },
+    Find {
+        db: String,
+        collection: String,
+        filter: String,
+        sort: String,
+        limit: u32,
+    },
+    Aggregate {
+        db: String,
+        collection: String,
+        pipeline: String,
+        limit: u32,
+    },
+    SampleSchema {
+        db: String,
+        collection: String,
+    },
+    Indexes {
+        db: String,
+        collection: String,
+    },
+}
+
+impl MongoDriver {
+    pub async fn connect(p: &Profile, s: &Secrets, tunnel: Option<&Tunnel>) -> AppResult<Self> {
+        let (client, forward) = connect(p, s, tunnel).await?;
+        let server = version(&client).await?;
+        Ok(Self {
+            client,
+            profile: p.clone(),
+            server,
+            _forward: forward,
+        })
+    }
+}
+
+#[async_trait(?Send)]
+impl Driver for MongoDriver {
+    fn server(&self) -> &str {
+        &self.server
+    }
+
+    fn database(&self) -> Option<String> {
+        self.profile.database.clone()
+    }
+
+    /// No free-form statements: every op is a find or a write-free pipeline.
+    fn danger(&self, _: &str) -> Option<&'static str> {
+        None
+    }
+
+    fn canceller(&self) -> Canceller {
+        Canceller::Abort {
+            breaks_session: false,
+        }
+    }
+
+    async fn call(&mut self, op: Json) -> AppResult<Json> {
+        let c = &self.client;
+        match parse_op(op)? {
+            MongoOp::Browse { path } => to_json(browse(c, &self.profile, &path).await?),
+            MongoOp::Find {
+                db,
+                collection,
+                filter,
+                sort,
+                limit,
+            } => find(c, &db, &collection, &filter, &sort, limit).await,
+            MongoOp::Aggregate {
+                db,
+                collection,
+                pipeline,
+                limit,
+            } => aggregate(c, &db, &collection, &pipeline, limit).await,
+            MongoOp::SampleSchema { db, collection } => sample_schema(c, &db, &collection).await,
+            MongoOp::Indexes { db, collection } => indexes(c, &db, &collection).await,
+        }
+    }
 }
 
 #[cfg(test)]

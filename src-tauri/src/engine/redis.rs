@@ -4,12 +4,14 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use rustls::pki_types::ServerName;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use zeroize::Zeroizing;
 
+use super::driver::{Canceller, Driver, parse_op};
 use super::{BoxIo, MAX_ROWS, Secrets, TIMEOUT, client_tls, clip, conn_err, raw};
 use crate::error::{AppError, AppResult};
 use crate::profiles::{Profile, TlsMode};
@@ -663,6 +665,93 @@ pub fn tokenize(s: &str) -> AppResult<Vec<String>> {
         out.push(cur);
     }
     Ok(out)
+}
+
+pub struct RedisDriver {
+    conn: Conn,
+    read_only: bool,
+    server: String,
+    db: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+enum RedisOp {
+    Scan {
+        pattern: String,
+        cursor: String,
+        #[serde(default)]
+        kind: Option<String>,
+    },
+    GetKey {
+        key: String,
+    },
+    Query {
+        text: String,
+    },
+    Databases,
+    RedisInfo,
+    RedisSlowlog,
+}
+
+impl RedisDriver {
+    pub async fn connect(p: &Profile, s: &Secrets, tunnel: Option<&Tunnel>) -> AppResult<Self> {
+        let mut conn = connect(p, s, tunnel).await?;
+        let server = version(&mut conn).await?;
+        Ok(Self {
+            conn,
+            read_only: p.read_only,
+            server,
+            db: p.database.clone().unwrap_or_else(|| "0".into()),
+        })
+    }
+}
+
+#[async_trait(?Send)]
+impl Driver for RedisDriver {
+    fn server(&self) -> &str {
+        &self.server
+    }
+
+    fn database(&self) -> Option<String> {
+        Some(self.db.clone())
+    }
+
+    fn danger(&self, query: &str) -> Option<&'static str> {
+        let cmd = tokenize(query).ok()?.first()?.to_ascii_uppercase();
+        super::danger::redis_danger(&cmd)
+    }
+
+    /// An aborted reply leaves the RESP stream mid-message.
+    fn canceller(&self) -> Canceller {
+        Canceller::Abort {
+            breaks_session: true,
+        }
+    }
+
+    async fn call(&mut self, op: Json) -> AppResult<Json> {
+        let c = &mut self.conn;
+        match parse_op(op)? {
+            RedisOp::Scan {
+                pattern,
+                cursor,
+                kind,
+            } => scan(c, &pattern, &cursor, kind.as_deref()).await,
+            RedisOp::GetKey { key } => get_key(c, &key).await,
+            RedisOp::Query { text } => {
+                Ok(json!({ "reply": command(c, &text, self.read_only).await? }))
+            }
+            RedisOp::Databases => databases(c, &self.db).await,
+            RedisOp::RedisInfo => info(c).await,
+            RedisOp::RedisSlowlog => slowlog(c).await,
+        }
+    }
+
+    async fn use_database(&mut self, name: &str, _: Option<Secrets>) -> AppResult<Json> {
+        select(&mut self.conn, name).await?;
+        self.db = name.to_owned();
+        Ok(json!({ "database": name }))
+    }
 }
 
 #[cfg(test)]

@@ -1,4 +1,6 @@
 mod commands;
+#[cfg(test)]
+mod contract_tests;
 mod engine;
 mod error;
 mod history;

@@ -1,13 +1,14 @@
 //! "Test connection": open the tunnel (if any), connect, read the server version.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 use serde::Serialize;
 
 use crate::engine::{self, Secrets, scrub};
 use crate::error::AppResult;
-use crate::profiles::{Engine, Profile, TlsMode};
+use crate::profiles::{Profile, TlsMode};
 use crate::tunnel::Tunnel;
 
 #[derive(Serialize)]
@@ -23,33 +24,14 @@ pub struct ProbeResult {
 pub async fn probe(p: &Profile, s: &Secrets, app_known_hosts: PathBuf) -> AppResult<ProbeResult> {
     let started = Instant::now();
     let tunnel = match &p.ssh {
-        Some(cfg) => Some(Tunnel::open(cfg, &s.ssh, app_known_hosts).await?),
+        Some(cfg) => Some(Arc::new(Tunnel::open(cfg, &s.ssh, app_known_hosts).await?)),
         None => None,
     };
-    let server = async {
-        match p.engine {
-            Engine::Postgres => {
-                engine::pg::version(&engine::pg::connect(p, s, tunnel.as_ref()).await?).await
-            }
-            Engine::Redis => {
-                engine::redis::version(&mut engine::redis::connect(p, s, tunnel.as_ref()).await?)
-                    .await
-            }
-            Engine::Mongo => {
-                let (client, _forward) = engine::mongo::connect(p, s, tunnel.as_ref()).await?;
-                engine::mongo::version(&client).await
-            }
-            Engine::Mysql => {
-                let (mut c, _forward) = engine::mysql_db::connect(p, s, tunnel.as_ref()).await?;
-                let v = engine::mysql_db::version(&mut c).await;
-                let _ = c.disconnect().await;
-                v
-            }
-            Engine::Sqlite => engine::sqlite::version(&engine::sqlite::open(p)?).await,
-        }
-    }
-    .await
-    .map_err(|e| scrub(e, s))?;
+    let server = engine::connect(p, s, tunnel.clone())
+        .await
+        .map_err(|e| scrub(e, s))?
+        .server()
+        .to_owned();
     Ok(ProbeResult {
         server,
         latency_ms: started.elapsed().as_millis() as u64,
@@ -63,7 +45,7 @@ pub async fn probe(p: &Profile, s: &Secrets, app_known_hosts: PathBuf) -> AppRes
 pub(crate) mod live {
     use super::*;
     use crate::error::AppError;
-    use crate::profiles::Environment;
+    use crate::profiles::{Engine, Environment};
     use crate::tls;
     use crate::tunnel::SshSecrets;
 

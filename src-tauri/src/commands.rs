@@ -252,12 +252,11 @@ pub async fn session_call(state: State<'_, AppState>, session_id: Uuid, op: Op) 
         // Unknown id = session already gone; "disconnected" makes the client reopen it.
         .ok_or_else(|| AppError::Disconnected("session not found".into()))?;
     // Reconnecting ops get secrets straight from the Keychain; the session never keeps them.
-    let secrets = match op {
-        Op::UseDatabase { .. } => {
-            let profile = find_profile(&state, profile_id)?;
-            Some(resolve_all(&profile, &SecretsInput::default())?)
-        }
-        _ => None,
+    let secrets = if op.reconnects() {
+        let profile = find_profile(&state, profile_id)?;
+        Some(resolve_all(&profile, &SecretsInput::default())?)
+    } else {
+        None
     };
     let (reply, rx) = oneshot::channel();
     let lost = || AppError::Disconnected("session ended".into());

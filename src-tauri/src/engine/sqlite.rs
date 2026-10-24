@@ -6,10 +6,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use async_trait::async_trait;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, InterruptHandle, OpenFlags, params_from_iter};
 use serde_json::{Value as Json, json};
 
+use super::driver::{Canceller, Driver, SqlOp, parse_op, to_json, unsupported};
 use super::sqlgen::{self, Column, Dialect, Flavor, Param, RowsQuery};
 use super::{MAX_ROWS, Node, clip};
 use crate::error::{AppError, AppResult};
@@ -318,4 +320,50 @@ pub async fn completions(c: &Conn) -> AppResult<Json> {
         Ok(Json::Array(tables))
     })
     .await
+}
+
+pub struct SqliteDriver {
+    conn: Conn,
+    server: String,
+}
+
+impl SqliteDriver {
+    pub async fn open(p: &Profile) -> AppResult<Self> {
+        let conn = open(p)?;
+        let server = version(&conn).await?;
+        Ok(Self { conn, server })
+    }
+}
+
+#[async_trait(?Send)]
+impl Driver for SqliteDriver {
+    fn server(&self) -> &str {
+        &self.server
+    }
+
+    fn database(&self) -> Option<String> {
+        Some("main".into())
+    }
+
+    fn danger(&self, query: &str) -> Option<&'static str> {
+        super::danger::sql_danger(query)
+    }
+
+    fn canceller(&self) -> Canceller {
+        let handle = self.conn.interrupt_handle();
+        Canceller::Interrupt(Box::new(move || handle.interrupt()))
+    }
+
+    /// Read-only is enforced by opening the file read-only (see `open`).
+    async fn call(&mut self, op: Json) -> AppResult<Json> {
+        let c = &self.conn;
+        match parse_op(op)? {
+            SqlOp::Browse { path } => to_json(browse(c, &path).await?),
+            SqlOp::Query { text } => query(c, &text).await,
+            SqlOp::TableRows { query } => table_rows(c, query).await,
+            SqlOp::TableStructure { schema, table } => structure(c, schema, table).await,
+            SqlOp::Completions => completions(c).await,
+            SqlOp::Databases => Err(unsupported()),
+        }
+    }
 }
