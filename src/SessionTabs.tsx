@@ -1,0 +1,168 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Loader2, Plus, X } from "lucide-react";
+import { api, asApiError, type SessionInfo } from "./api";
+import { ErrorBoundary } from "./ErrorBoundary";
+import type { Summary } from "./pg/PgConnection";
+import type { SessionClient } from "./session";
+import { Workspace } from "./workspace/Workspace";
+
+interface Tab {
+  id: string;
+  client: SessionClient;
+}
+
+const TABS_KEY = "vaaradhi.tabs.v1";
+const MAX_TABS = 8;
+let seq = 0;
+const nextId = () => `s${++seq}`;
+
+function loadDbs(pid: string): (string | null)[] {
+  try {
+    return JSON.parse(localStorage.getItem(TABS_KEY) ?? "{}")[pid] ?? [];
+  } catch {
+    return [];
+  }
+}
+function saveDbs(pid: string, tabs: Tab[]) {
+  try {
+    const all = JSON.parse(localStorage.getItem(TABS_KEY) ?? "{}");
+    all[pid] = tabs.map((t) => t.client.database ?? null);
+    localStorage.setItem(TABS_KEY, JSON.stringify(all));
+  } catch {
+    /* best-effort */
+  }
+}
+
+interface Props {
+  profileId: string;
+  initial: SessionClient;
+  visible: boolean;
+  makeClient: (info: SessionInfo) => SessionClient;
+  onSummary: (s: Summary) => void;
+}
+
+/** Redis / Mongo: one session per tab, each on its own database. */
+export function SessionTabs({ profileId, initial, visible, makeClient, onSummary }: Props) {
+  const [tabs, setTabs] = useState<Tab[]>([{ id: nextId(), client: initial }]);
+  const [active, setActive] = useState(tabs[0].id);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  const mounted = useRef(new Set<string>());
+  mounted.current.add(active);
+
+  const addTab = useCallback(
+    async (database?: string, activate = true) => {
+      if (tabsRef.current.length >= MAX_TABS) {
+        setError(`At most ${MAX_TABS} tabs per connection`);
+        return;
+      }
+      setBusy(true);
+      try {
+        const tab = { id: nextId(), client: makeClient(await api.openSession(profileId, database)) };
+        setTabs((t) => [...t, tab]);
+        if (activate) setActive(tab.id);
+      } catch (e) {
+        setError(asApiError(e).message);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [profileId, makeClient],
+  );
+
+  useEffect(() => {
+    const dbs = loadDbs(profileId);
+    let skipped = false;
+    for (const db of dbs.slice(0, MAX_TABS)) {
+      if (!skipped && db === (initial.database ?? null)) {
+        skipped = true;
+        continue;
+      }
+      void addTab(db ?? undefined, false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => saveDbs(profileId, tabs));
+  useEffect(() => () => tabsRef.current.forEach((t) => t.client.close()), []);
+
+  const status: SessionClient["status"] = tabs.some((t) => t.client.status === "lost") ? "lost" : tabs.some((t) => t.client.status === "reconnecting") ? "reconnecting" : "ok";
+  useEffect(() => onSummary({ count: tabs.length, status }), [tabs.length, status, onSummary]);
+
+  const closeTab = (id: string) => {
+    const idx = tabs.findIndex((t) => t.id === id);
+    if (idx < 0 || tabs.length === 1) return; // keep at least one; Disconnect closes the connection
+    tabs[idx].client.close();
+    const rest = tabs.filter((t) => t.id !== id);
+    mounted.current.delete(id);
+    setTabs(rest);
+    if (active === id) setActive(rest[Math.max(0, idx - 1)].id);
+  };
+
+  useEffect(() => {
+    if (!visible) return;
+    const onKey = (e: KeyboardEvent) => {
+      const i = tabs.findIndex((t) => t.id === active);
+      if (e.metaKey && e.key === "t") {
+        e.preventDefault();
+        addTab(tabs[i]?.client.database);
+      } else if (e.metaKey && e.key === "w") {
+        e.preventDefault();
+        closeTab(active);
+      } else if (e.ctrlKey && e.key === "Tab" && tabs.length > 1) {
+        e.preventDefault();
+        setActive(tabs[(i + (e.shiftKey ? -1 : 1) + tabs.length) % tabs.length].id);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  const label = (t: Tab) => (t.client.engine === "redis" ? `db${t.client.database ?? 0}` : t.client.database ?? "all databases");
+
+  return (
+    <div className="session-tabs">
+      <div className="tabbar" role="tablist">
+        {tabs.map((t) => (
+          <div
+            key={t.id}
+            role="tab"
+            aria-selected={t.id === active}
+            className={`tab ${t.id === active ? "active" : ""}`}
+            onMouseDown={(e) => (e.button === 1 ? closeTab(t.id) : setActive(t.id))}
+          >
+            <span className={`tab-dot ${t.client.status}`} />
+            <span className="tab-label">{label(t)}</span>
+            {tabs.length > 1 && (
+              <button className="tab-close" aria-label="Close tab" onMouseDown={(e) => e.stopPropagation()} onClick={() => closeTab(t.id)}>
+                <X size={11} />
+              </button>
+            )}
+          </div>
+        ))}
+        <button className="tab-new" onClick={() => addTab(tabs.find((t) => t.id === active)?.client.database)} title="New tab (⌘T)" disabled={busy}>
+          {busy ? <Loader2 size={13} className="spin" /> : <Plus size={13} />}
+        </button>
+      </div>
+      {error && (
+        <div className="status error page-inset">
+          {error}
+          <button className="icon-btn sm" onClick={() => setError(undefined)} aria-label="Dismiss">
+            <X size={12} />
+          </button>
+        </div>
+      )}
+      {tabs.map((t) =>
+        mounted.current.has(t.id) ? (
+          <div key={t.id} className="tab-body" hidden={t.id !== active}>
+            <ErrorBoundary scope="this tab">
+              <Workspace client={t.client} active={visible && t.id === active} onOpenInNewTab={(db) => addTab(db)} />
+            </ErrorBoundary>
+          </div>
+        ) : null,
+      )}
+    </div>
+  );
+}

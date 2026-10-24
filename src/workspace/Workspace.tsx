@@ -4,7 +4,6 @@ import { ErrorBoundary } from "../ErrorBoundary";
 import type { SessionClient } from "../session";
 import { DatabasePicker } from "./DatabasePicker";
 import { MongoWorkspace } from "./MongoWorkspace";
-import { PgWorkspace } from "./PgWorkspace";
 import { RedisWorkspace } from "./RedisWorkspace";
 
 interface Props {
@@ -52,7 +51,6 @@ export function Workspace({ client, active, onOpenInNewTab }: Props) {
         </div>
       )}
       <ErrorBoundary scope="this tab" resetKey={viewKey}>
-        {client.engine === "postgres" && <PgWorkspace key={viewKey} client={client} active={active} header={picker} />}
         {client.engine === "redis" && <RedisWorkspace key={viewKey} client={client} header={picker} />}
         {client.engine === "mongo" && <MongoWorkspace key={viewKey} client={client} />}
       </ErrorBoundary>

@@ -49,7 +49,19 @@ export type Op =
   | { op: "find"; db: string; collection: string; filter: string; sort: string; limit: number }
   | { op: "databases" }
   | { op: "useDatabase"; name: string }
-  | { op: "cancel" };
+  | { op: "cancel" }
+  | {
+      op: "tableRows";
+      schema: string;
+      table: string;
+      filters: { column: string; op: string; value?: string; values?: string[] }[];
+      any: boolean;
+      raw?: string;
+      sort: { column: string; desc: boolean }[];
+      limit: number;
+      offset: number;
+    }
+  | { op: "tableStructure"; schema: string; table: string };
 
 export function asApiError(e: unknown): ApiError {
   if (e && typeof e === "object" && "code" in e && "message" in e) return e as ApiError;

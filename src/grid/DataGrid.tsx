@@ -1,0 +1,130 @@
+import { useMemo, useRef, useState, type MouseEvent } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { ArrowDown, ArrowUp } from "lucide-react";
+
+export interface GridColumn {
+  name: string;
+  type?: string;
+}
+
+export interface SortKey {
+  column: string;
+  desc: boolean;
+}
+
+interface Props {
+  columns: GridColumn[];
+  rows: (string | null)[][];
+  /** Row number of the first row (for pagination). */
+  offset?: number;
+  sort?: SortKey[];
+  onSort?: (next: SortKey[]) => void;
+  selected?: number;
+  onSelect?: (index: number) => void;
+}
+
+const ROW_H = 28;
+
+function defaultWidth(c: GridColumn) {
+  const t = (c.type ?? "").toLowerCase();
+  if (/^(smallint|integer|bigint|int|serial|oid|boolean|real|double)/.test(t)) return 110;
+  if (/timestamp|date|time/.test(t)) return 190;
+  if (/uuid/.test(t)) return 290;
+  if (/json/.test(t)) return 300;
+  return Math.min(Math.max(c.name.length * 8 + 40, 140), 260);
+}
+
+/** Virtualised, sortable, resizable grid. Renders only visible rows. */
+export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selected, onSelect }: Props) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [widths, setWidths] = useState<Record<string, number>>({});
+  const colWidths = useMemo(() => columns.map((c) => widths[c.name] ?? defaultWidth(c)), [columns, widths]);
+  const numWidth = Math.max(44, String(offset + rows.length).length * 8 + 20);
+  const total = numWidth + colWidths.reduce((a, b) => a + b, 0);
+
+  const virt = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_H,
+    overscan: 12,
+  });
+
+  const clickHeader = (e: MouseEvent, name: string) => {
+    if (!onSort) return;
+    const cur = sort.find((s) => s.column === name);
+    // none → asc → desc → none. Shift adds a secondary sort.
+    const nextFor = cur ? (cur.desc ? null : { column: name, desc: true }) : { column: name, desc: false };
+    if (e.shiftKey) {
+      const rest = sort.filter((s) => s.column !== name);
+      onSort(nextFor ? [...rest, nextFor] : rest);
+    } else {
+      onSort(nextFor ? [nextFor] : []);
+    }
+  };
+
+  const startResize = (e: MouseEvent, name: string, start: number) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const x0 = e.clientX;
+    const move = (ev: globalThis.MouseEvent) => setWidths((w) => ({ ...w, [name]: Math.max(60, start + ev.clientX - x0) }));
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+
+  return (
+    <div className="dg" ref={scrollRef}>
+      <div className="dg-inner" style={{ width: total, height: virt.getTotalSize() + ROW_H }}>
+        <div className="dg-head" style={{ width: total }}>
+          <div className="dg-cell dg-num" style={{ width: numWidth }} />
+          {columns.map((c, i) => {
+            const s = sort.findIndex((k) => k.column === c.name);
+            return (
+              <div
+                key={c.name + i}
+                className={`dg-cell dg-th ${onSort ? "sortable" : ""}`}
+                style={{ width: colWidths[i] }}
+                onClick={(e) => clickHeader(e, c.name)}
+                title={c.type ? `${c.name} · ${c.type}` : c.name}
+              >
+                <span className="dg-th-name">{c.name}</span>
+                {c.type && <span className="dg-th-type">{c.type}</span>}
+                {s >= 0 && (
+                  <span className="dg-sort">
+                    {sort[s].desc ? <ArrowDown size={11} /> : <ArrowUp size={11} />}
+                    {sort.length > 1 && <sub>{s + 1}</sub>}
+                  </span>
+                )}
+                <span className="dg-resize" onMouseDown={(e) => startResize(e, c.name, colWidths[i])} onClick={(e) => e.stopPropagation()} />
+              </div>
+            );
+          })}
+        </div>
+        {virt.getVirtualItems().map((v) => {
+          const row = rows[v.index];
+          return (
+            <div
+              key={v.key}
+              className={`dg-row ${selected === v.index ? "selected" : ""}`}
+              style={{ transform: `translateY(${v.start + ROW_H}px)`, width: total }}
+              onClick={() => onSelect?.(v.index)}
+            >
+              <div className="dg-cell dg-num" style={{ width: numWidth }}>
+                {offset + v.index + 1}
+              </div>
+              {row.map((val, i) => (
+                <div key={i} className={`dg-cell ${val == null ? "null" : ""}`} style={{ width: colWidths[i] }}>
+                  {val ?? "NULL"}
+                </div>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+      {rows.length === 0 && <div className="dg-empty">No rows</div>}
+    </div>
+  );
+}

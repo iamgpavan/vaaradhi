@@ -4,6 +4,7 @@
 
 pub mod mongo;
 pub mod pg;
+pub mod pg_table;
 pub mod redis;
 
 use std::time::Duration;

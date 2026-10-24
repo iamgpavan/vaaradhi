@@ -53,6 +53,14 @@ pub enum Op {
         name: String,
     },
     Cancel,
+    TableRows {
+        #[serde(flatten)]
+        query: engine::pg_table::RowsQuery,
+    },
+    TableStructure {
+        schema: String,
+        table: String,
+    },
 }
 
 pub struct Request {
@@ -339,6 +347,10 @@ async fn handle(conn: &mut Conn, p: &Profile, op: Op) -> AppResult<Json> {
             },
         ) => engine::mongo::find(c, &db, &collection, &filter, &sort, limit).await,
         (Conn::Pg(c), Op::Databases) => engine::pg::databases(c).await,
+        (Conn::Pg(c), Op::TableRows { query }) => engine::pg_table::rows(c, &query).await,
+        (Conn::Pg(c), Op::TableStructure { schema, table }) => {
+            engine::pg_table::structure(c, &schema, &table).await
+        }
         (Conn::Redis(c), Op::Databases) => {
             let current = p.database.as_deref().unwrap_or("0");
             engine::redis::databases(c, current).await
@@ -607,5 +619,69 @@ mod live {
         .unwrap()
         .unwrap();
         assert_eq!(ok["rows"][0][0], "1");
+    }
+
+    fn rows_op(extra: serde_json::Value) -> Op {
+        let mut v =
+            serde_json::json!({ "op": "tableRows", "schema": "pg_catalog", "table": "pg_type" });
+        v.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn postgres_table_rows_filters_sort_and_safety() {
+        let p = local(
+            Engine::Postgres,
+            5432,
+            std::env::var("USER").ok(),
+            Some("postgres"),
+        );
+        with(p, |mut c, p| async move {
+            // Sort + limit + estimated total.
+            let r = handle(&mut c, &p, rows_op(serde_json::json!({ "limit": 5, "sort": [{ "column": "typname", "desc": true }] }))).await.unwrap();
+            let names: Vec<&str> = r["rows"].as_array().unwrap().iter().map(|row| row[1].as_str().unwrap()).collect();
+            assert_eq!(names.len(), 5);
+            assert!(names.windows(2).all(|w| w[0] >= w[1]), "{names:?}");
+            assert!(r["total"].as_i64().unwrap() > 100);
+
+            // Typed comparison through a bound parameter.
+            let r = handle(&mut c, &p, rows_op(serde_json::json!({ "limit": 10, "filters": [{ "column": "typname", "op": "eq", "value": "int4" }] }))).await.unwrap();
+            assert_eq!(r["rows"].as_array().unwrap().len(), 1);
+            assert_eq!(r["total"], 1);
+
+            // IN and OR.
+            let r = handle(&mut c, &p, rows_op(serde_json::json!({ "limit": 10, "filters": [{ "column": "typname", "op": "in", "values": ["int4", "int8"] }] }))).await.unwrap();
+            assert_eq!(r["rows"].as_array().unwrap().len(), 2);
+            let r = handle(&mut c, &p, rows_op(serde_json::json!({ "limit": 10, "any": true, "filters": [
+                { "column": "typname", "op": "eq", "value": "int4" }, { "column": "typname", "op": "eq", "value": "bool" }] }))).await.unwrap();
+            assert_eq!(r["rows"].as_array().unwrap().len(), 2);
+
+            // Injection attempt via value matches nothing (it is data, not SQL).
+            let r = handle(&mut c, &p, rows_op(serde_json::json!({ "limit": 10, "filters": [{ "column": "typname", "op": "eq", "value": "int4' OR '1'='1" }] }))).await.unwrap();
+            assert_eq!(r["rows"].as_array().unwrap().len(), 0);
+
+            // Raw WHERE cannot write, and cannot smuggle a second statement.
+            let err = handle(&mut c, &p, rows_op(serde_json::json!({ "limit": 1, "raw": "lo_create(0) > 0" }))).await.unwrap_err();
+            assert!(err.to_string().contains("read-only"), "{err}");
+            let err = handle(&mut c, &p, rows_op(serde_json::json!({ "limit": 1, "raw": "true; select 1" }))).await.unwrap_err();
+            assert!(!err.to_string().is_empty());
+
+            // Unknown column rejected before reaching the server.
+            let err = handle(&mut c, &p, rows_op(serde_json::json!({ "limit": 1, "sort": [{ "column": "nope" }] }))).await.unwrap_err();
+            assert!(err.to_string().contains("unknown column"), "{err}");
+
+            // Structure.
+            let s = handle(&mut c, &p, Op::TableStructure { schema: "pg_catalog".into(), table: "pg_type".into() }).await.unwrap();
+            assert!(s["columns"].as_array().unwrap().iter().any(|c| c["name"] == "typname"));
+            assert!(!s["indexes"].as_array().unwrap().is_empty());
+
+            // Session still healthy after all the errors above.
+            let ok = handle(&mut c, &p, Op::Query { text: "select 1".into() }).await.unwrap();
+            assert_eq!(ok["rows"][0][0], "1");
+        })
+        .await;
     }
 }

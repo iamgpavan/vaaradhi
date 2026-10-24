@@ -17,10 +17,12 @@ interface Props {
   active: boolean;
   onSwitched: (database: string) => void;
   onOpenInNewTab: (database: string) => void;
+  /** If set, picking only reports the choice; the session itself is not switched. */
+  onPick?: (database: string) => void | Promise<void>;
 }
 
 /** TablePlus-style database switcher (⌘K). */
-export function DatabasePicker({ client, current, active, onSwitched, onOpenInNewTab }: Props) {
+export function DatabasePicker({ client, current, active, onSwitched, onOpenInNewTab, onPick }: Props) {
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<DbEntry[]>();
   const [query, setQuery] = useState("");
@@ -69,8 +71,12 @@ export function DatabasePicker({ client, current, active, onSwitched, onOpenInNe
     setBusy(name);
     setError(undefined);
     try {
-      const r = await client.call<{ database: string }>({ op: "useDatabase", name });
-      onSwitched(r.database);
+      if (onPick) {
+        await onPick(name);
+      } else {
+        const r = await client.call<{ database: string }>({ op: "useDatabase", name });
+        onSwitched(r.database);
+      }
       setOpen(false);
     } catch (e) {
       setError(asApiError(e).message);

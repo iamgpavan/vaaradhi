@@ -58,7 +58,7 @@ where
     Ok(client)
 }
 
-fn pg_err(e: tokio_postgres::Error) -> AppError {
+pub(super) fn pg_err(e: tokio_postgres::Error) -> AppError {
     if e.is_closed() {
         return AppError::Disconnected("PostgreSQL connection closed".into());
     }

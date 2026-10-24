@@ -1,40 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { api, asApiError, type SessionInfo } from "./api";
 import { ConnectionSheet } from "./ConnectionSheet";
-import { ConnectionView, type Tab } from "./ConnectionView";
+import { ConnectionView } from "./ConnectionView";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Home } from "./Home";
+import type { Summary } from "./pg/PgConnection";
 import { Rail } from "./Rail";
 import { SessionClient } from "./session";
 import type { Profile } from "./types";
 
-const MAX_TABS = 8;
-const TABS_KEY = "vaaradhi.tabs.v1";
-
 interface OpenConn {
-  tabs: Tab[];
-  active: string;
+  initial: SessionClient;
+  summary: Summary;
 }
-
-// Remembered tabs: profile id → databases. No secrets, no results.
-function loadRemembered(): Record<string, (string | null)[]> {
-  try {
-    return JSON.parse(localStorage.getItem(TABS_KEY) ?? "{}");
-  } catch {
-    return {};
-  }
-}
-function saveRemembered(map: Record<string, (string | null)[]>) {
-  try {
-    localStorage.setItem(TABS_KEY, JSON.stringify(map));
-  } catch {
-    /* storage unavailable: remembering tabs is best-effort */
-  }
-}
-
-let tabSeq = 0;
-const newTabId = () => `t${++tabSeq}`;
 
 export default function App() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -43,11 +22,7 @@ export default function App() {
   const [order, setOrder] = useState<string[]>([]);
   const [sheet, setSheet] = useState<{ profile?: Profile } | null>(null);
   const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState<string>();
   const [, setTick] = useState(0);
-  const connsRef = useRef(conns);
-  connsRef.current = conns;
-
   const rerender = useCallback(() => setTick((t) => t + 1), []);
 
   const refresh = () =>
@@ -57,78 +32,35 @@ export default function App() {
       .catch((e) => setError(asApiError(e).message));
   useEffect(() => void refresh(), []);
 
-  // Persist which databases each connection had open.
-  useEffect(() => {
-    const map = loadRemembered();
-    for (const [pid, c] of Object.entries(conns)) map[pid] = c.tabs.map((t) => t.client.database ?? null);
-    saveRemembered(map);
-  }, [conns]);
-
-  const makeClient = useCallback((info: SessionInfo, pid: string) => new SessionClient(info, pid, rerender), [rerender]);
-
-  const addTab = useCallback(
-    async (pid: string, database?: string) => {
-      const existing = connsRef.current[pid];
-      if (existing && existing.tabs.length >= MAX_TABS) {
-        setError(`At most ${MAX_TABS} tabs per connection`);
-        return;
-      }
-      setBusy(pid);
-      try {
-        const client = makeClient(await api.openSession(pid, database), pid);
-        const tab = { id: newTabId(), client };
-        setConns((cur) => ({
-          ...cur,
-          [pid]: { tabs: [...(cur[pid]?.tabs ?? []), tab], active: tab.id },
-        }));
-        setOrder((o) => (o.includes(pid) ? o : [...o, pid]));
-        setView(pid);
-      } catch (e) {
-        setError(asApiError(e).message);
-      } finally {
-        setBusy(undefined);
-      }
-    },
-    [makeClient],
-  );
-
-  // First connect (from Detail): adopt that session, then restore remembered tabs.
-  const onConnected = (p: Profile, info: SessionInfo) => {
-    const pid = p.id!;
-    const tab = { id: newTabId(), client: makeClient(info, pid) };
-    setConns((cur) => ({ ...cur, [pid]: { tabs: [tab], active: tab.id } }));
-    setOrder((o) => (o.includes(pid) ? o : [...o, pid]));
-    setView(pid);
-    const remembered = (loadRemembered()[pid] ?? []).slice(0, MAX_TABS);
-    const first = info.database ?? null;
-    let skippedFirst = false;
-    for (const db of remembered) {
-      if (!skippedFirst && db === first) {
-        skippedFirst = true;
-        continue;
-      }
-      void addTab(pid, db ?? undefined);
+  // Stable per profile so child effects don't re-run every render.
+  const makers = useMemo(() => new Map<string, (info: SessionInfo) => SessionClient>(), []);
+  const makerFor = (pid: string) => {
+    let m = makers.get(pid);
+    if (!m) {
+      m = (info: SessionInfo) => new SessionClient(info, pid, rerender);
+      makers.set(pid, m);
     }
+    return m;
+  };
+  const summaryHandlers = useMemo(() => new Map<string, (s: Summary) => void>(), []);
+  const summaryFor = (pid: string) => {
+    let h = summaryHandlers.get(pid);
+    if (!h) {
+      h = (s: Summary) => setConns((cur) => (cur[pid] ? { ...cur, [pid]: { ...cur[pid], summary: s } } : cur));
+      summaryHandlers.set(pid, h);
+    }
+    return h;
   };
 
-  const closeTab = useCallback((pid: string, tabId: string) => {
-    const c = connsRef.current[pid];
-    if (!c) return;
-    c.tabs.find((t) => t.id === tabId)?.client.close();
-    const tabs = c.tabs.filter((t) => t.id !== tabId);
-    if (tabs.length === 0) {
-      setConns(({ [pid]: _, ...rest }) => rest);
-      setOrder((o) => o.filter((x) => x !== pid));
-      setView((v) => (v === pid ? "home" : v));
-      return;
-    }
-    const idx = c.tabs.findIndex((t) => t.id === tabId);
-    const active = c.active === tabId ? tabs[Math.max(0, idx - 1)].id : c.active;
-    setConns((cur) => ({ ...cur, [pid]: { tabs, active } }));
-  }, []);
+  const onConnected = (p: Profile, info: SessionInfo) => {
+    const pid = p.id!;
+    setConns((cur) => ({ ...cur, [pid]: { initial: makerFor(pid)(info), summary: { count: 1, status: "ok" } } }));
+    setOrder((o) => (o.includes(pid) ? o : [...o, pid]));
+    setView(pid);
+  };
 
+  // Unmounting the ConnectionView closes all of its sessions.
   const disconnect = useCallback((pid: string) => {
-    connsRef.current[pid]?.tabs.forEach((t) => t.client.close());
     setConns(({ [pid]: _, ...rest }) => rest);
     setOrder((o) => o.filter((x) => x !== pid));
     setView((v) => (v === pid ? "home" : v));
@@ -160,15 +92,7 @@ export default function App() {
   const connected = useMemo(() => new Set(Object.keys(conns)), [conns]);
   const railItems = order
     .filter((pid) => byId.has(pid) && conns[pid])
-    .map((pid) => {
-      const c = conns[pid];
-      const status: SessionClient["status"] = c.tabs.some((t) => t.client.status === "lost")
-        ? "lost"
-        : c.tabs.some((t) => t.client.status === "reconnecting")
-          ? "reconnecting"
-          : "ok";
-      return { profile: byId.get(pid)!, tabs: c.tabs.length, status };
-    });
+    .map((pid) => ({ profile: byId.get(pid)!, tabs: conns[pid].summary.count, status: conns[pid].summary.status }));
 
   const toggleFavorite = async (p: Profile) => {
     try {
@@ -212,13 +136,10 @@ export default function App() {
             <ErrorBoundary key={pid} scope="this connection">
               <ConnectionView
                 profile={profile}
-                tabs={c.tabs}
-                activeTab={c.active}
+                initial={c.initial}
                 visible={view === pid}
-                busy={busy === pid}
-                onSelectTab={(id) => setConns((cur) => ({ ...cur, [pid]: { ...cur[pid], active: id } }))}
-                onNewTab={(db) => addTab(pid, db)}
-                onCloseTab={(id) => closeTab(pid, id)}
+                makeClient={makerFor(pid)}
+                onSummary={summaryFor(pid)}
                 onDisconnect={() => disconnect(pid)}
               />
             </ErrorBoundary>
