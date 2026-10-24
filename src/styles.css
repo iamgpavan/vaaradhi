@@ -441,7 +441,7 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 
 /* ---------- Milestone A: rail, home, tabs ---------- */
 [hidden] { display: none !important; }
-.app { display: grid; grid-template-columns: 76px 1fr; height: 100%; }
+.app { display: grid; grid-template-columns: 80px 1fr; height: 100%; }
 .app > .main { position: relative; }
 
 .rail { display: flex; flex-direction: column; align-items: center; gap: 6px; padding-bottom: 12px; background: var(--sidebar); min-height: 0; }
