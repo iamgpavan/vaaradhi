@@ -40,6 +40,7 @@ describe("Redis INFO view", () => {
     const root = view!.container;
 
     // commandstats is a table sorted by calls, busiest first.
+    fireEvent.click([...root.querySelectorAll(".info-card-head")].find((b) => b.textContent?.startsWith("commandstats"))!);
     const cmds = [...root.querySelectorAll(".info-table.packed tbody tr td:first-child")].map((td) => td.textContent);
     expect(cmds).toEqual(["set", "get"]);
 
@@ -55,5 +56,22 @@ describe("Redis INFO view", () => {
     const changed = root.querySelector("tr.changed")!;
     expect(changed.textContent).toContain("total_commands_processed");
     expect(changed.querySelector(".info-delta")!.textContent).toBe("+30");
+  });
+
+  it("opens and closes a section when its header is clicked", async () => {
+    let view: ReturnType<typeof render> | undefined;
+    await act(async () => {
+      view = render(<RedisInfo client={fakeClient([first])} />);
+    });
+    // commandstats starts closed (only server, memory and stats open by default).
+    const head = [...view!.container.querySelectorAll<HTMLButtonElement>(".info-card-head")].find((b) => b.textContent?.startsWith("commandstats"))!;
+    const card = head.closest(".info-card")!;
+    expect(head.getAttribute("aria-expanded")).toBe("false");
+    expect(card.querySelector("table")).toBeNull();
+    fireEvent.click(head);
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(card.querySelector("table.packed")).not.toBeNull();
+    fireEvent.click(head);
+    expect(card.querySelector("table")).toBeNull();
   });
 });

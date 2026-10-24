@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, ChevronsDownUp, ChevronsUpDown, Copy, Loader2, RefreshCw, Search, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy, Loader2, RefreshCw, Search, X } from "lucide-react";
 import { asApiError } from "../api";
 import { fmtBytes } from "../pg/StructureView";
 import type { SessionClient } from "../session";
@@ -106,7 +106,7 @@ export function RedisInfo({ client }: { client: SessionClient }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<Set<string>>(new Set(["server", "memory", "stats"]));
   const [copied, setCopied] = useState<string>();
-  const refs = useRef<Record<string, HTMLDetailsElement | null>>({});
+  const refs = useRef<Record<string, HTMLElement | null>>({});
   const current = useRef<Info>(undefined);
 
   const load = useCallback(() => {
@@ -200,29 +200,33 @@ export function RedisInfo({ client }: { client: SessionClient }) {
 
       <div className="info-grid">
         {sections.map((s) => (
-          <details
+          // A plain button, not <details>: WebKit does not reliably toggle a
+          // React-controlled <details> whose <summary> is a flex container.
+          <section
             key={s.name}
             ref={(el) => {
               refs.current[s.name] = el;
             }}
-            className={`info-card ${PACKED[s.name] ? "wide" : ""}`}
-            open={!!q || open.has(s.name)}
-            onToggle={(e) => {
-              if (q) return;
-              const isOpen = (e.currentTarget as HTMLDetailsElement).open;
-              setOpen((o) => {
-                const n = new Set(o);
-                if (isOpen) n.add(s.name);
-                else n.delete(s.name);
-                return n;
-              });
-            }}
+            className={`info-card ${PACKED[s.name] ? "wide" : ""} ${!!q || open.has(s.name) ? "open" : ""}`}
           >
-            <summary>
+            <button
+              className="info-card-head"
+              aria-expanded={!!q || open.has(s.name)}
+              disabled={!!q}
+              onClick={() =>
+                setOpen((o) => {
+                  const n = new Set(o);
+                  if (n.has(s.name)) n.delete(s.name);
+                  else n.add(s.name);
+                  return n;
+                })
+              }
+            >
+              <ChevronRight size={13} className="info-caret" />
               {s.name}
               <span className="muted small">{s.rows.length} fields</span>
-            </summary>
-            {PACKED[s.name] ? (
+            </button>
+            {(!!q || open.has(s.name)) && (PACKED[s.name] ? (
               <PackedTable spec={PACKED[s.name]} rows={s.rows} q={q} />
             ) : (
               <table className="info-table">
@@ -254,8 +258,8 @@ export function RedisInfo({ client }: { client: SessionClient }) {
                   })}
                 </tbody>
               </table>
-            )}
-          </details>
+            ))}
+          </section>
         ))}
       </div>
     </div>
