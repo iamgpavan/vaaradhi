@@ -30,16 +30,32 @@ jobs:
       - name: Rust tests
         working-directory: src-tauri
         run: cargo test --locked
-      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
+      # Unset secrets arrive as empty strings, which the bundler treats as "sign with an
+      # empty certificate". Export the Apple variables only when they are really set.
+      - name: Enable signing when Apple secrets exist
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Optional — set these repository secrets to sign and notarise:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$APPLE_CERTIFICATE" ]; then
+            for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+              {
+                echo "$v<<__VAARADHI_EOF__"
+                printenv "$v"
+                echo "__VAARADHI_EOF__"
+              } >> "$GITHUB_ENV"
+            done
+            echo "Signing and notarisation enabled."
+          else
+            echo "No Apple secrets: building unsigned."
+          fi
+      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: Vaaradhi ${{ github.ref_name }}
