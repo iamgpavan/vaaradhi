@@ -8,7 +8,7 @@
 - Production connections locked read-only
 - No telemetry
 
-> Status: early development (v0.1). macOS first.
+> Status: beta (v0.1). macOS 12+. Install: [docs/INSTALL.md](docs/INSTALL.md) · Releasing: [docs/RELEASING.md](docs/RELEASING.md)
 
 ## Develop
 

@@ -1,0 +1,54 @@
+# Releasing
+
+## Cut a release
+
+1. Bump `version` in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`.
+2. Commit, then tag and push:
+   ```bash
+   git tag v0.1.0-beta.1 && git push origin v0.1.0-beta.1
+   ```
+3. The **Release** workflow runs the tests, builds a universal `.dmg` and attaches it to a
+   **draft** GitHub release. Review it, add notes and the SHA-256 checksum, then publish.
+
+Tags containing `-` (e.g. `-beta.1`) are marked as pre-releases.
+
+## Signing and notarisation (one-time setup)
+
+Needs an Apple Developer Program membership (owned by the organisation, not a person).
+
+1. Create a **Developer ID Application** certificate and export it as `.p12`.
+2. Create an app-specific password for the Apple ID used to notarise.
+3. Add repository secrets (Settings → Secrets → Actions):
+
+| Secret | Value |
+|---|---|
+| `APPLE_CERTIFICATE` | base64 of the `.p12` (`base64 -i cert.p12 \| pbcopy`) |
+| `APPLE_CERTIFICATE_PASSWORD` | `.p12` export password |
+| `APPLE_SIGNING_IDENTITY` | e.g. `Developer ID Application: Org Name (TEAMID)` |
+| `APPLE_ID` | Apple ID email used for notarisation |
+| `APPLE_PASSWORD` | the app-specific password |
+| `APPLE_TEAM_ID` | 10-character team ID |
+
+With these present the workflow signs with the hardened runtime and notarises
+automatically; Gatekeeper then opens the app without warnings.
+
+## Local builds
+
+```bash
+npm run tauri build                                   # host architecture
+npm run tauri build -- --target universal-apple-darwin  # needs both rust targets
+```
+
+Output: `src-tauri/target/release/bundle/{macos,dmg}/`. Local builds are not notarised.
+
+## Auto-update (not enabled yet)
+
+Tauri's updater downloads `latest.json` and the update anonymously, so it cannot read
+releases from a **private** repository. Enable it once the repo is public (or releases are
+hosted elsewhere):
+
+1. `npx tauri signer generate -w ~/.tauri/vaaradhi.key` — keep the private key out of git;
+   store it and its password as `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets.
+2. Add `tauri-plugin-updater`, put the **public** key and the release endpoint in
+   `tauri.conf.json` (`plugins.updater`), and set `createUpdaterArtifacts: true` in `bundle`.
+3. Updates are then verified against that key before installation.
