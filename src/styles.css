@@ -703,3 +703,8 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .freq { display: flex; align-items: center; gap: 8px; }
 .freq-bar { height: 6px; border-radius: 3px; background: var(--accent); min-width: 2px; max-width: 160px; }
 .freq span { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* ---------- Milestone E: more engines ---------- */
+.engine-picker { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.engine-mysql { background: linear-gradient(150deg, color-mix(in srgb, #00758f 85%, #fff), #00758f); }
+.engine-sqlite { background: linear-gradient(150deg, color-mix(in srgb, #0f80cc 85%, #fff), #0f80cc); }

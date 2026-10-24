@@ -13,6 +13,7 @@ interface Structure {
   sizeBytes: number;
   comment: string | null;
   viewDefinition: string | null;
+  ddl?: string | null;
 }
 
 const fmtBytes = (n: number) => {
@@ -48,7 +49,7 @@ export function StructureView({ client, schema, table }: { client: SessionClient
     <div className="structure">
       <div className="structure-meta muted">
         {s.estimatedRows >= 0 && <span>~{s.estimatedRows.toLocaleString()} rows</span>}
-        <span>{fmtBytes(s.sizeBytes)}</span>
+        {s.sizeBytes > 0 && <span>{fmtBytes(s.sizeBytes)}</span>}
         {s.comment && <span>“{s.comment}”</span>}
       </div>
 
@@ -120,6 +121,13 @@ export function StructureView({ client, schema, table }: { client: SessionClient
               </li>
             ))}
           </ul>
+        </>
+      )}
+
+      {s.ddl && (
+        <>
+          <h4>Definition</h4>
+          <pre className="code-block bordered">{s.ddl}</pre>
         </>
       )}
 

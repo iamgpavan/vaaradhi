@@ -1,7 +1,7 @@
 # Vaaradhi (వారధి)
 
 *Vaaradhi* is Telugu for **bridge**. A minimal, security-first desktop client for
-**PostgreSQL**, **Redis** and **MongoDB**, with built-in SSH tunnels.
+**PostgreSQL**, **MySQL / MariaDB**, **SQLite**, **Redis** and **MongoDB**, with built-in SSH tunnels.
 
 - Unlimited connections and tabs
 - Credentials in the macOS Keychain, never on disk

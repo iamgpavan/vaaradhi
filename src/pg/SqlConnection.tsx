@@ -3,6 +3,7 @@ import { Code2, Plus, Search, Table2, X } from "lucide-react";
 import { api, asApiError, type SessionInfo, type TreeNode } from "../api";
 import { ErrorBoundary } from "../ErrorBoundary";
 import type { SessionClient } from "../session";
+import { ENGINES } from "../types";
 import { Tree } from "../Tree";
 import { DatabasePicker } from "../workspace/DatabasePicker";
 import { QueryDoc } from "./QueryDoc";
@@ -51,9 +52,11 @@ interface Props {
   onSummary: (s: Summary) => void;
 }
 
-/** Postgres: sidebar tree for one database + document tabs (tables, queries) across databases. */
-export function PgConnection({ profileId, initial, visible, makeClient, onSummary }: Props) {
-  const initialDb = initial.database ?? "postgres";
+/** Any SQL engine: sidebar tree for one database + document tabs (tables, queries) across databases. */
+export function SqlConnection({ profileId, initial, visible, makeClient, onSummary }: Props) {
+  const caps = ENGINES[initial.engine];
+  // Engines without a database picker keep everything on one session (key "").
+  const initialDb = caps.databases ? (initial.database ?? "postgres") : "";
   const [clients, setClients] = useState<Record<string, SessionClient>>({ [initialDb]: initial });
   const [sideDb, setSideDb] = useState(initialDb);
   const [docs, setDocs] = useState<Doc[]>([{ id: nextId(), db: initialDb, kind: "query", title: "Query 1", sql: "SELECT now();" }]);
@@ -175,7 +178,7 @@ export function PgConnection({ profileId, initial, visible, makeClient, onSummar
     <div className="pgc">
       <aside className="ws-side">
         <div className="ws-side-head">
-          {sideClient && (
+          {sideClient && caps.databases && (
             <DatabasePicker
               client={sideClient}
               current={sideDb}

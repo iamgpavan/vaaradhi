@@ -1,11 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { KeyRound, Lock, Network, Plug, Trash2, X } from "lucide-react";
+import { FileBox, KeyRound, Lock, Network, Plug, Trash2, X } from "lucide-react";
 import { api, asApiError } from "./api";
 import { TestStatus, useConnectionTest } from "./TestStatus";
 import { EngineIcon } from "./ui";
 import {
   DEFAULT_PORT,
   ENGINE_LABEL,
+  ENGINES as ENGINE_INFO,
   type Engine,
   type Environment,
   type Profile,
@@ -13,7 +14,7 @@ import {
   type SshAuth,
 } from "./types";
 
-const ENGINES: Engine[] = ["postgres", "redis", "mongo"];
+const ENGINES = Object.keys(ENGINE_INFO) as Engine[];
 const ENVS: Environment[] = ["local", "dev", "uat", "stage", "prod"];
 
 const blank: Profile = {
@@ -118,7 +119,7 @@ export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDele
                 className={`engine-option ${p.engine === en ? "on" : ""}`}
                 onClick={() => {
                   test.reset();
-                  setP((cur) => ({ ...cur, engine: en, port: DEFAULT_PORT[en] }));
+                  setP((cur) => ({ ...cur, engine: en, port: DEFAULT_PORT[en], ...(ENGINE_INFO[en].network ? {} : { tls: "disable" as const, ssh: undefined }) }));
                 }}
               >
                 <EngineIcon engine={en} />
@@ -139,7 +140,7 @@ export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDele
                 ))}
               </datalist>
             </Row>
-                        <Row label="Environment">
+            <Row label="Environment">
               <div className="seg">
                 {ENVS.map((env) => (
                   <button type="button" key={env} className={`${p.environment === env ? "on" : ""} env-${env}`} onClick={() => set("environment", env)}>
@@ -156,6 +157,21 @@ export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDele
             )}
           </Section>
 
+          {!ENGINE_INFO[p.engine].network ? (
+            <Section icon={<FileBox size={13} />} title="Database file">
+              <Row label="File">
+                <input value={p.path ?? ""} onChange={(e) => set("path", e.target.value || undefined)} placeholder="~/data/app.db" required spellCheck={false} />
+              </Row>
+              <Row label="">
+                <label className="toggle">
+                  <input type="checkbox" checked={isProd || p.readOnly} disabled={isProd} onChange={(e) => set("readOnly", e.target.checked)} />
+                  <span className="switch" />
+                  Read-only (opens the file read-only; SQLite refuses every write)
+                </label>
+              </Row>
+            </Section>
+          ) : (
+          <>
           <Section icon={<Plug size={13} />} title="Server">
             <Row label="Host">
               <div className="inline">
@@ -167,7 +183,7 @@ export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDele
               <input
                 value={p.database ?? ""}
                 onChange={(e) => set("database", e.target.value || undefined)}
-                placeholder={p.engine === "mongo" ? "admin" : p.engine === "redis" ? "0" : "postgres"}
+                placeholder={p.engine === "mongo" ? "admin" : p.engine === "redis" ? "0" : p.engine === "postgres" ? "postgres" : "optional"}
                 inputMode={p.engine === "redis" ? "numeric" : undefined}
                 spellCheck={false}
               />
@@ -256,13 +272,15 @@ export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDele
               </>
             )}
           </Section>
+          </>
+          )}
 
           <TestStatus state={test.state} onRetry={runTest} />
           {error && <div className="status error">{error}</div>}
         </div>
 
         <footer className="sheet-foot">
-          <button type="button" className="btn" onClick={runTest} disabled={test.state.kind === "running" || !p.host}>
+          <button type="button" className="btn" onClick={runTest} disabled={test.state.kind === "running" || (ENGINE_INFO[p.engine].network ? !p.host : !p.path)}>
             Test connection
           </button>
           {editing && (

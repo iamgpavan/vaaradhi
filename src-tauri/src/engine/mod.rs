@@ -3,9 +3,12 @@
 //! owned by a session (see `session`), so futures need not be `Send`.
 
 pub mod mongo;
+pub mod mysql_db;
 pub mod pg;
 pub mod pg_table;
 pub mod redis;
+pub mod sqlgen;
+pub mod sqlite;
 
 use std::time::Duration;
 

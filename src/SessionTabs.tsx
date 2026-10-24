@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Plus, X } from "lucide-react";
 import { api, asApiError, type SessionInfo } from "./api";
 import { ErrorBoundary } from "./ErrorBoundary";
-import type { Summary } from "./pg/PgConnection";
+import type { Summary } from "./pg/SqlConnection";
 import type { SessionClient } from "./session";
 import { Workspace } from "./workspace/Workspace";
 

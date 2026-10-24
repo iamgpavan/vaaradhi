@@ -8,85 +8,20 @@
 
 use std::time::Instant;
 
-use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use tokio_postgres::Client;
 use tokio_postgres::types::ToSql;
 
 use super::pg::{pg_err, quote_ident};
+use super::sqlgen::{self, Column, Dialect, Param, RowsQuery};
 use super::{MAX_ROWS, clip};
 use crate::error::{AppError, AppResult};
 
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub enum FilterOp {
-    Eq,
-    Ne,
-    Gt,
-    Gte,
-    Lt,
-    Lte,
-    Contains,
-    NotContains,
-    StartsWith,
-    EndsWith,
-    In,
-    NotIn,
-    IsNull,
-    NotNull,
-    Between,
+trait AsSql {
+    fn as_sql(&self) -> &(dyn ToSql + Sync);
 }
 
-#[derive(Deserialize, Debug)]
-pub struct Filter {
-    pub column: String,
-    pub op: FilterOp,
-    #[serde(default)]
-    pub value: Option<String>,
-    #[serde(default)]
-    pub values: Vec<String>,
-}
-
-#[derive(Deserialize, Debug)]
-pub struct Sort {
-    pub column: String,
-    #[serde(default)]
-    pub desc: bool,
-}
-
-#[derive(Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct RowsQuery {
-    pub schema: String,
-    pub table: String,
-    #[serde(default)]
-    pub filters: Vec<Filter>,
-    /// OR the filters together instead of AND.
-    #[serde(default)]
-    pub any: bool,
-    /// Optional raw `WHERE` fragment, ANDed with the filters.
-    #[serde(default)]
-    pub raw: Option<String>,
-    #[serde(default)]
-    pub sort: Vec<Sort>,
-    pub limit: u32,
-    #[serde(default)]
-    pub offset: u64,
-}
-
-#[derive(Serialize, Clone)]
-pub struct Column {
-    pub name: String,
-    #[serde(rename = "type")]
-    pub ty: String,
-}
-
-enum Param {
-    One(String),
-    Many(Vec<String>),
-}
-
-impl Param {
+impl AsSql for Param {
     fn as_sql(&self) -> &(dyn ToSql + Sync) {
         match self {
             Param::One(s) => s,
@@ -122,114 +57,35 @@ pub async fn columns(c: &Client, schema: &str, table: &str) -> AppResult<Vec<Col
         .collect())
 }
 
-/// Build `WHERE …` and `ORDER BY …` with bound parameters, validating every column.
+struct PgDialect;
+
+impl Dialect for PgDialect {
+    fn quote(&self, ident: &str) -> String {
+        quote_ident(ident)
+    }
+    fn placeholder(&self, n: usize) -> String {
+        format!("${n}")
+    }
+    fn typed(&self, p: &str, ty: &str) -> String {
+        format!("{p}::text::{ty}")
+    }
+    fn as_text(&self, ident: &str) -> String {
+        format!("{ident}::text")
+    }
+    fn contains(&self, text: &str, p: &str) -> String {
+        format!("strpos(lower({text}), lower({p})) > 0")
+    }
+    fn array_in(&self) -> bool {
+        true
+    }
+    // Postgres substr() does not count from the end for negative starts.
+    fn ends_with(&self, text: &str, a: &str, b: &str) -> String {
+        format!("right(lower({text}), length({a})) = lower({b})")
+    }
+}
+
 fn build_clauses(q: &RowsQuery, cols: &[Column]) -> AppResult<(String, String, Vec<Param>)> {
-    let find = |name: &str| {
-        cols.iter()
-            .find(|c| c.name == name)
-            .ok_or(AppError::Invalid("unknown column"))
-    };
-    let mut params: Vec<Param> = Vec::new();
-    let mut push = |p: Param| {
-        params.push(p);
-        format!("${}", params.len())
-    };
-
-    let mut conds = Vec::new();
-    for f in &q.filters {
-        let col = find(&f.column)?;
-        let id = quote_ident(&col.name);
-        let ty = &col.ty;
-        let value = || {
-            f.value
-                .clone()
-                .ok_or(AppError::Invalid("filter needs a value"))
-        };
-        let cond = match f.op {
-            FilterOp::IsNull => format!("{id} IS NULL"),
-            FilterOp::NotNull => format!("{id} IS NOT NULL"),
-            FilterOp::Contains => format!(
-                "strpos(lower({id}::text), lower({})) > 0",
-                push(Param::One(value()?))
-            ),
-            FilterOp::NotContains => {
-                format!(
-                    "strpos(lower({id}::text), lower({})) = 0",
-                    push(Param::One(value()?))
-                )
-            }
-            FilterOp::StartsWith => {
-                format!(
-                    "starts_with(lower({id}::text), lower({}))",
-                    push(Param::One(value()?))
-                )
-            }
-            FilterOp::EndsWith => {
-                let p = push(Param::One(value()?));
-                format!("right(lower({id}::text), length({p})) = lower({p})")
-            }
-            FilterOp::In | FilterOp::NotIn => {
-                if f.values.is_empty() {
-                    return Err(AppError::Invalid("IN filter needs at least one value"));
-                }
-                let p = push(Param::Many(f.values.clone()));
-                let neg = if f.op == FilterOp::NotIn { "NOT " } else { "" };
-                format!("{neg}({id} = ANY({p}::text[]::{ty}[]))")
-            }
-            FilterOp::Between => {
-                let [lo, hi] = f.values.as_slice() else {
-                    return Err(AppError::Invalid("BETWEEN needs two values"));
-                };
-                let a = push(Param::One(lo.clone()));
-                let b = push(Param::One(hi.clone()));
-                format!("{id} BETWEEN {a}::text::{ty} AND {b}::text::{ty}")
-            }
-            op => {
-                let sym = match op {
-                    FilterOp::Eq => "=",
-                    FilterOp::Ne => "<>",
-                    FilterOp::Gt => ">",
-                    FilterOp::Gte => ">=",
-                    FilterOp::Lt => "<",
-                    _ => "<=",
-                };
-                format!("{id} {sym} {}::text::{ty}", push(Param::One(value()?)))
-            }
-        };
-        conds.push(cond);
-    }
-
-    let mut where_parts = Vec::new();
-    if !conds.is_empty() {
-        let joined = conds.join(if q.any { " OR " } else { " AND " });
-        where_parts.push(format!("({joined})"));
-    }
-    if let Some(raw) = q.raw.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
-        // One prepared statement can't smuggle a second one; writes fail in READ ONLY.
-        where_parts.push(format!("({raw})"));
-    }
-    let where_sql = if where_parts.is_empty() {
-        String::new()
-    } else {
-        format!(" WHERE {}", where_parts.join(" AND "))
-    };
-
-    let mut order = Vec::new();
-    for s in &q.sort {
-        let col = find(&s.column)?;
-        let dir = if s.desc {
-            "DESC NULLS LAST"
-        } else {
-            "ASC NULLS FIRST"
-        };
-        order.push(format!("{} {dir}", quote_ident(&col.name)));
-    }
-    let order_sql = if order.is_empty() {
-        String::new()
-    } else {
-        format!(" ORDER BY {}", order.join(", "))
-    };
-    Ok((where_sql, order_sql, params))
+    sqlgen::build_clauses(q, cols, &PgDialect)
 }
 
 async fn in_read_only<T>(
@@ -446,6 +302,7 @@ pub async fn completions(c: &Client) -> AppResult<Json> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::sqlgen::{Filter, FilterOp, Sort};
 
     fn cols() -> Vec<Column> {
         ["id", "name", "weird\"col"]
@@ -524,7 +381,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(w, " WHERE (\"weird\"\"col\" IS NOT NULL)");
-        assert_eq!(o, " ORDER BY \"weird\"\"col\" DESC NULLS LAST");
+        assert_eq!(o, " ORDER BY \"weird\"\"col\" DESC");
     }
 
     #[test]

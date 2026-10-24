@@ -73,7 +73,7 @@ pub enum Op {
     Cancel,
     TableRows {
         #[serde(flatten)]
-        query: engine::pg_table::RowsQuery,
+        query: engine::sqlgen::RowsQuery,
     },
     TableStructure {
         schema: String,
@@ -101,6 +101,8 @@ enum Conn {
     Redis(engine::redis::Conn),
     /// The forward is only held, to keep the tunneled port open.
     Mongo(mongodb::Client, #[allow(dead_code)] Option<LocalForward>),
+    Mysql(mysql_async::Conn, #[allow(dead_code)] Option<LocalForward>),
+    Sqlite(engine::sqlite::Conn),
 }
 
 /// Shared by the session's tasks. Lives on one thread, so `Rc`/`RefCell` suffice.
@@ -120,6 +122,7 @@ struct InFlight {
     reply: Reply,
     abort: AbortHandle,
     pg_cancel: Option<tokio_postgres::CancelToken>,
+    sqlite_interrupt: Option<Arc<rusqlite::InterruptHandle>>,
 }
 
 /// Spawn a session thread. Resolves with the server version once connected.
@@ -207,6 +210,10 @@ async fn run(
         Conn::Pg(c) => Some(c.cancel_token()),
         _ => None,
     };
+    let sqlite_interrupt = match &*conn {
+        Conn::Sqlite(c) => Some(c.interrupt_handle()),
+        _ => None,
+    };
     let mut profile = sh.profile.borrow().clone();
     let work = async {
         match op {
@@ -226,6 +233,7 @@ async fn run(
         reply: reply.clone(),
         abort,
         pg_cancel,
+        sqlite_interrupt,
     });
     let res = match tokio::time::timeout(OP_TIMEOUT, work).await {
         Err(_) => Err(AppError::Timeout),
@@ -256,14 +264,21 @@ async fn cancel(sh: &Shared) -> AppResult<Json> {
             reply: inflight.reply,
             abort: inflight.abort,
             pg_cancel: None,
+            sqlite_interrupt: None,
         });
+        return Ok(json!({ "cancelled": true }));
+    }
+    // SQLite stops the running statement itself; the connection stays usable.
+    if let Some(handle) = &inflight.sqlite_interrupt {
+        handle.interrupt();
         return Ok(json!({ "cancelled": true }));
     }
     if let Some(tx) = inflight.reply.borrow_mut().take() {
         let _ = tx.send(Err(AppError::Cancelled));
     }
     inflight.abort.abort();
-    if sh.profile.borrow().engine == Engine::Redis {
+    // Mid-reply protocol state is unknown after an abort; the UI will reconnect.
+    if matches!(sh.profile.borrow().engine, Engine::Redis | Engine::Mysql) {
         sh.broken.set(true);
     }
     Ok(json!({ "cancelled": true }))
@@ -289,6 +304,16 @@ async fn open(p: &Profile, s: &Secrets, tunnel: Option<&Tunnel>) -> AppResult<(C
             let v = engine::mongo::version(&c).await?;
             (Conn::Mongo(c, fwd), v)
         }
+        Engine::Mysql => {
+            let (mut c, fwd) = engine::mysql_db::connect(p, s, tunnel).await?;
+            let v = engine::mysql_db::version(&mut c).await?;
+            (Conn::Mysql(c, fwd), v)
+        }
+        Engine::Sqlite => {
+            let c = engine::sqlite::open(p)?;
+            let v = engine::sqlite::version(&c).await?;
+            (Conn::Sqlite(c), v)
+        }
     };
     Ok((conn, server))
 }
@@ -297,7 +322,8 @@ async fn current_database(conn: &mut Conn, p: &Profile) -> Option<String> {
     match conn {
         Conn::Pg(c) => engine::pg::current_database(c).await.ok(),
         Conn::Redis(_) => Some(p.database.clone().unwrap_or_else(|| "0".into())),
-        Conn::Mongo(..) => p.database.clone(),
+        Conn::Mongo(..) | Conn::Mysql(..) => p.database.clone(),
+        Conn::Sqlite(_) => Some("main".into()),
     }
 }
 
@@ -328,7 +354,9 @@ async fn use_database(
             profile.database = Some(name.clone());
             Ok(json!({ "database": name }))
         }
-        Conn::Mongo(..) => Err(AppError::Invalid("pick a database in the sidebar")),
+        Conn::Mongo(..) | Conn::Mysql(..) | Conn::Sqlite(_) => {
+            Err(AppError::Invalid("pick a database in the sidebar"))
+        }
     }
 }
 
@@ -397,6 +425,26 @@ async fn handle(conn: &mut Conn, p: &Profile, op: Op) -> AppResult<Json> {
             let current = p.database.as_deref().unwrap_or("0");
             engine::redis::databases(c, current).await
         }
+        (Conn::Mysql(c, _), Op::Browse { path }) => {
+            to_json(engine::mysql_db::browse(c, &path).await?)
+        }
+        (Conn::Mysql(c, _), Op::Query { text }) => {
+            engine::mysql_db::query(c, &text, p.read_only).await
+        }
+        (Conn::Mysql(c, _), Op::TableRows { query }) => {
+            engine::mysql_db::table_rows(c, &query).await
+        }
+        (Conn::Mysql(c, _), Op::TableStructure { schema, table }) => {
+            engine::mysql_db::structure(c, &schema, &table).await
+        }
+        (Conn::Mysql(c, _), Op::Completions) => engine::mysql_db::completions(c).await,
+        (Conn::Sqlite(c), Op::Browse { path }) => to_json(engine::sqlite::browse(c, &path).await?),
+        (Conn::Sqlite(c), Op::Query { text }) => engine::sqlite::query(c, &text).await,
+        (Conn::Sqlite(c), Op::TableRows { query }) => engine::sqlite::table_rows(c, query).await,
+        (Conn::Sqlite(c), Op::TableStructure { schema, table }) => {
+            engine::sqlite::structure(c, schema, table).await
+        }
+        (Conn::Sqlite(c), Op::Completions) => engine::sqlite::completions(c).await,
         _ => Err(AppError::Invalid(
             "operation not supported for this database",
         )),

@@ -5,7 +5,7 @@ import { ConnectionSheet } from "./ConnectionSheet";
 import { ConnectionView } from "./ConnectionView";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Home } from "./Home";
-import type { Summary } from "./pg/PgConnection";
+import type { Summary } from "./pg/SqlConnection";
 import { Rail } from "./Rail";
 import { SessionClient } from "./session";
 import type { Profile } from "./types";

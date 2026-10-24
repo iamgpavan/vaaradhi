@@ -1,7 +1,7 @@
-import { Database, Layers, Zap } from "lucide-react";
+import { Database, DatabaseZap, FileBox, Layers, Zap } from "lucide-react";
 import type { Engine, Environment } from "./types";
 
-const ENGINE_ICON = { postgres: Database, redis: Zap, mongo: Layers } as const;
+const ENGINE_ICON = { postgres: Database, mysql: DatabaseZap, sqlite: FileBox, redis: Zap, mongo: Layers } as const;
 
 export function EngineIcon({ engine, size = "md" }: { engine: Engine; size?: "sm" | "md" | "lg" }) {
   const Icon = ENGINE_ICON[engine];

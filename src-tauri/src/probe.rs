@@ -39,6 +39,13 @@ pub async fn probe(p: &Profile, s: &Secrets, app_known_hosts: PathBuf) -> AppRes
                 let (client, _forward) = engine::mongo::connect(p, s, tunnel.as_ref()).await?;
                 engine::mongo::version(&client).await
             }
+            Engine::Mysql => {
+                let (mut c, _forward) = engine::mysql_db::connect(p, s, tunnel.as_ref()).await?;
+                let v = engine::mysql_db::version(&mut c).await;
+                let _ = c.disconnect().await;
+                v
+            }
+            Engine::Sqlite => engine::sqlite::version(&engine::sqlite::open(p)?).await,
         }
     }
     .await
@@ -75,6 +82,7 @@ pub(crate) mod live {
             ssh: None,
             group: None,
             favorite: false,
+            path: None,
         }
     }
 

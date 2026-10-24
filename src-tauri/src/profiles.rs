@@ -16,6 +16,8 @@ use crate::error::{AppError, AppResult};
 #[serde(rename_all = "lowercase")]
 pub enum Engine {
     Postgres,
+    Mysql,
+    Sqlite,
     Redis,
     Mongo,
 }
@@ -75,6 +77,9 @@ pub struct Profile {
     pub read_only: bool,
     #[serde(default)]
     pub ssh: Option<SshConfig>,
+    /// Database file (SQLite only).
+    #[serde(default)]
+    pub path: Option<String>,
     /// Free-form folder on the home screen, e.g. "Analytics".
     #[serde(default)]
     pub group: Option<String>,
@@ -102,7 +107,16 @@ impl Profile {
         if self.name.is_empty() || self.name.len() > 64 {
             return Err(AppError::Invalid("name must be 1-64 characters"));
         }
-        if self.host.is_empty() || self.port == 0 {
+        if self.engine == Engine::Sqlite {
+            // Local file: no network, no tunnel, no TLS.
+            let path = self.path.as_deref().map(str::trim).unwrap_or_default();
+            if path.is_empty() {
+                return Err(AppError::Invalid("SQLite needs a database file"));
+            }
+            self.path = Some(path.to_owned());
+            self.ssh = None;
+            self.tls = TlsMode::Disable;
+        } else if self.host.is_empty() || self.port == 0 {
             return Err(AppError::Invalid("host and port are required"));
         }
         if let Some(ssh) = &self.ssh
@@ -210,6 +224,7 @@ mod tests {
             ssh: None,
             group: None,
             favorite: false,
+            path: None,
         }
     }
 
@@ -234,6 +249,29 @@ mod tests {
         let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&dir), 0o700);
         assert_eq!(mode(&dir.join("profiles.json")), 0o600);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sqlite_needs_a_file_and_never_tunnels() {
+        let (s, dir) = store();
+        let mut p = sample(Environment::Dev);
+        p.engine = Engine::Sqlite;
+        p.host = String::new();
+        p.port = 0;
+        assert!(s.upsert(p.clone()).is_err(), "path required");
+        p.path = Some("  ~/data/app.db ".into());
+        p.ssh = Some(SshConfig {
+            host: "bastion".into(),
+            port: 22,
+            username: "u".into(),
+            auth: SshAuth::Agent,
+        });
+        p.tls = TlsMode::Require;
+        let saved = s.upsert(p).unwrap();
+        assert_eq!(saved.path.as_deref(), Some("~/data/app.db"));
+        assert!(saved.ssh.is_none());
+        assert!(matches!(saved.tls, TlsMode::Disable));
         fs::remove_dir_all(dir).unwrap();
     }
 

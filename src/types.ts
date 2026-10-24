@@ -1,4 +1,4 @@
-export type Engine = "postgres" | "redis" | "mongo";
+export type Engine = "postgres" | "mysql" | "sqlite" | "redis" | "mongo";
 export type Environment = "local" | "dev" | "uat" | "stage" | "prod";
 export type TlsMode = "disable" | "require" | "verify-full";
 
@@ -28,6 +28,8 @@ export interface Profile {
   ssh?: SshConfig;
   group?: string;
   favorite?: boolean;
+  /** Database file (SQLite). */
+  path?: string;
 }
 
 /** Write-only. The backend never returns secrets. */
@@ -37,14 +39,31 @@ export interface SecretsInput {
   sshKeyPassphrase?: string;
 }
 
-export const DEFAULT_PORT: Record<Engine, number> = {
-  postgres: 5432,
-  redis: 6379,
-  mongo: 27017,
+export type DataModel = "sql" | "keyvalue" | "document";
+
+/**
+ * What each engine supports. The UI is driven by these capabilities, never by
+ * engine names, so adding an engine means adding a row here plus a backend driver.
+ */
+export interface EngineInfo {
+  label: string;
+  model: DataModel;
+  defaultPort: number;
+  /** Network server (host/port/TLS/SSH) vs. local file. */
+  network: boolean;
+  /** Several databases per server, switched with the picker. */
+  databases: boolean;
+  /** EXPLAIN syntax for the query tab. */
+  explain?: { plain: string; analyze?: string };
+}
+
+export const ENGINES: Record<Engine, EngineInfo> = {
+  postgres: { label: "PostgreSQL", model: "sql", defaultPort: 5432, network: true, databases: true, explain: { plain: "EXPLAIN ", analyze: "EXPLAIN (ANALYZE, BUFFERS) " } },
+  mysql: { label: "MySQL", model: "sql", defaultPort: 3306, network: true, databases: false, explain: { plain: "EXPLAIN ", analyze: "EXPLAIN ANALYZE " } },
+  sqlite: { label: "SQLite", model: "sql", defaultPort: 0, network: false, databases: false, explain: { plain: "EXPLAIN QUERY PLAN " } },
+  redis: { label: "Redis", model: "keyvalue", defaultPort: 6379, network: true, databases: true },
+  mongo: { label: "MongoDB", model: "document", defaultPort: 27017, network: true, databases: false },
 };
 
-export const ENGINE_LABEL: Record<Engine, string> = {
-  postgres: "PostgreSQL",
-  redis: "Redis",
-  mongo: "MongoDB",
-};
+export const DEFAULT_PORT = Object.fromEntries(Object.entries(ENGINES).map(([k, v]) => [k, v.defaultPort])) as Record<Engine, number>;
+export const ENGINE_LABEL = Object.fromEntries(Object.entries(ENGINES).map(([k, v]) => [k, v.label])) as Record<Engine, string>;

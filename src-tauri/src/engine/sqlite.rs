@@ -1,0 +1,321 @@
+//! SQLite (local files). Read-only profiles open the file with SQLITE_OPEN_READ_ONLY,
+//! so SQLite itself rejects every write. Work runs on a blocking thread so `cancel`
+//! can interrupt it.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use rusqlite::types::ValueRef;
+use rusqlite::{Connection, InterruptHandle, OpenFlags, params_from_iter};
+use serde_json::{Value as Json, json};
+
+use super::sqlgen::{self, Column, Dialect, Flavor, Param, RowsQuery};
+use super::{MAX_ROWS, Node, clip};
+use crate::error::{AppError, AppResult};
+use crate::profiles::Profile;
+use crate::tunnel::expand_home;
+
+pub struct Conn {
+    db: Arc<Mutex<Connection>>,
+    interrupt: Arc<InterruptHandle>,
+}
+
+impl Conn {
+    /// Thread-safe handle that aborts the running statement.
+    pub fn interrupt_handle(&self) -> Arc<InterruptHandle> {
+        self.interrupt.clone()
+    }
+
+    /// Run blocking work on the connection off the session's async thread.
+    async fn run<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Connection) -> AppResult<T> + Send + 'static,
+    ) -> AppResult<T> {
+        let db = self.db.clone();
+        tokio::task::spawn_blocking(move || {
+            let guard = db.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            f(&guard)
+        })
+        .await
+        .map_err(|_| AppError::Disconnected("SQLite worker stopped".into()))?
+    }
+}
+
+fn err(e: rusqlite::Error) -> AppError {
+    if let rusqlite::Error::SqliteFailure(f, _) = &e
+        && f.code == rusqlite::ErrorCode::OperationInterrupted
+    {
+        return AppError::Cancelled;
+    }
+    AppError::Connection(format!("SQLite: {e}"))
+}
+
+pub fn open(p: &Profile) -> AppResult<Conn> {
+    let raw = p
+        .path
+        .as_deref()
+        .ok_or(AppError::Invalid("SQLite needs a database file"))?;
+    let path: PathBuf = expand_home(std::path::Path::new(raw));
+    let meta =
+        std::fs::metadata(&path).map_err(|_| AppError::Invalid("database file not found"))?;
+    if !meta.is_file() {
+        return Err(AppError::Invalid("database path is not a file"));
+    }
+    // Never create files; never follow URI parameters from the path.
+    let mode = if p.read_only {
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+    } else {
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+    };
+    let db =
+        Connection::open_with_flags(&path, mode | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(err)?;
+    db.busy_timeout(Duration::from_secs(5)).map_err(err)?;
+    if p.read_only {
+        db.pragma_update(None, "query_only", true).map_err(err)?;
+    }
+    let interrupt = Arc::new(db.get_interrupt_handle());
+    Ok(Conn {
+        db: Arc::new(Mutex::new(db)),
+        interrupt,
+    })
+}
+
+fn text(v: ValueRef<'_>) -> Option<String> {
+    match v {
+        ValueRef::Null => None,
+        ValueRef::Integer(i) => Some(i.to_string()),
+        ValueRef::Real(f) => Some(f.to_string()),
+        ValueRef::Text(t) => Some(clip(String::from_utf8_lossy(t).into_owned())),
+        ValueRef::Blob(b) => Some(format!(
+            "\\x{}",
+            b.iter()
+                .take(4096)
+                .map(|x| format!("{x:02x}"))
+                .collect::<String>()
+        )),
+    }
+}
+
+pub fn quote(ident: &str) -> String {
+    format!("\"{}\"", ident.replace('"', "\"\""))
+}
+
+pub async fn version(c: &Conn) -> AppResult<String> {
+    c.run(|db| {
+        let v: String = db
+            .query_row("SELECT sqlite_version()", [], |r| r.get(0))
+            .map_err(err)?;
+        Ok(format!("SQLite {v}"))
+    })
+    .await
+}
+
+pub async fn browse(c: &Conn, path: &[String]) -> AppResult<Vec<Node>> {
+    let path = path.to_vec();
+    c.run(move |db| {
+        let nodes = match path.as_slice() {
+            [] => {
+                let mut st = db.prepare("SELECT name FROM pragma_database_list ORDER BY seq").map_err(err)?;
+                st.query_map([], |r| r.get::<_, String>(0))
+                    .map_err(err)?
+                    .filter_map(Result::ok)
+                    .map(|name| Node { name, kind: "schema", detail: None, leaf: false })
+                    .collect()
+            }
+            [schema] => {
+                let sql = format!(
+                    "SELECT name, type FROM {}.sqlite_schema WHERE type IN ('table','view') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name",
+                    quote(schema)
+                );
+                let mut st = db.prepare(&sql).map_err(err)?;
+                st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                    .map_err(err)?
+                    .filter_map(Result::ok)
+                    .map(|(name, ty)| Node { name, kind: if ty == "view" { "view" } else { "table" }, detail: None, leaf: false })
+                    .collect()
+            }
+            [schema, table] => columns(db, schema, table)?
+                .into_iter()
+                .map(|c| Node { name: c.name, kind: "column", detail: Some(c.ty), leaf: true })
+                .collect(),
+            _ => Vec::new(),
+        };
+        Ok(nodes)
+    })
+    .await
+}
+
+fn columns(db: &Connection, schema: &str, table: &str) -> AppResult<Vec<Column>> {
+    let mut st = db
+        .prepare("SELECT name, type FROM pragma_table_info(?1, ?2) ORDER BY cid")
+        .map_err(err)?;
+    let cols: Vec<Column> = st
+        .query_map([table, schema], |r| {
+            let ty: String = r.get(1)?;
+            Ok(Column {
+                name: r.get(0)?,
+                ty: if ty.is_empty() { "any".into() } else { ty },
+            })
+        })
+        .map_err(err)?
+        .filter_map(Result::ok)
+        .collect();
+    if cols.is_empty() {
+        return Err(AppError::Invalid("table not found or has no columns"));
+    }
+    Ok(cols)
+}
+
+/// Run one statement; at most MAX_ROWS rows are returned.
+pub async fn query(c: &Conn, sql: &str) -> AppResult<Json> {
+    match sqlgen::statement_count(sql, Flavor::Sqlite) {
+        0 => return Err(AppError::Invalid("nothing to run")),
+        1 => {}
+        _ => return Err(AppError::Invalid("SQLite runs one statement at a time")),
+    }
+    let sql = sql.to_owned();
+    c.run(move |db| {
+        let started = Instant::now();
+        let mut st = db.prepare(&sql).map_err(err)?;
+        let columns: Vec<String> = st.column_names().into_iter().map(str::to_owned).collect();
+        if columns.is_empty() {
+            let n = st.execute([]).map_err(err)?;
+            return Ok(json!({ "columns": [], "rows": [], "rowCount": 0, "truncated": false, "affected": n, "elapsedMs": started.elapsed().as_millis() as u64 }));
+        }
+        let mut rows = st.query([]).map_err(err)?;
+        let (mut out, mut count) = (Vec::new(), 0u64);
+        while let Some(r) = rows.next().map_err(err)? {
+            count += 1;
+            if out.len() < MAX_ROWS {
+                out.push((0..columns.len()).map(|i| r.get_ref(i).map(text).unwrap_or(None)).collect::<Vec<_>>());
+            } else if count > 100_000 {
+                break; // stop counting huge results
+            }
+        }
+        Ok(json!({
+            "columns": columns, "rows": out, "rowCount": count, "truncated": count as usize > out.len(),
+            "affected": null, "elapsedMs": started.elapsed().as_millis() as u64,
+        }))
+    })
+    .await
+}
+
+struct SqliteDialect;
+
+impl Dialect for SqliteDialect {
+    fn quote(&self, ident: &str) -> String {
+        quote(ident)
+    }
+    fn placeholder(&self, n: usize) -> String {
+        format!("?{n}")
+    }
+    fn as_text(&self, ident: &str) -> String {
+        format!("CAST({ident} AS TEXT)")
+    }
+    fn contains(&self, text: &str, p: &str) -> String {
+        format!("instr(lower({text}), lower({p})) > 0")
+    }
+}
+
+pub async fn table_rows(c: &Conn, q: RowsQuery) -> AppResult<Json> {
+    c.run(move |db| {
+        let started = Instant::now();
+        let cols = columns(db, &q.schema, &q.table)?;
+        let (where_sql, order_sql, params) = sqlgen::build_clauses(&q, &cols, &SqliteDialect)?;
+        let values: Vec<String> = params
+            .into_iter()
+            .map(|p| match p {
+                Param::One(v) => v,
+                Param::Many(_) => unreachable!("SQLite binds lists element-wise"),
+            })
+            .collect();
+        let table = format!("{}.{}", quote(&q.schema), quote(&q.table));
+        let limit = (q.limit as usize).clamp(1, MAX_ROWS);
+        let select = cols.iter().map(|c| quote(&c.name)).collect::<Vec<_>>().join(", ");
+        let sql = format!("SELECT {select} FROM {table}{where_sql}{order_sql} LIMIT {limit} OFFSET {}", q.offset);
+        let mut st = db.prepare(&sql).map_err(err)?;
+        let rows: Vec<Vec<Option<String>>> = st
+            .query_map(params_from_iter(values.iter()), |r| Ok((0..cols.len()).map(|i| r.get_ref(i).map(text).unwrap_or(None)).collect()))
+            .map_err(err)?
+            .collect::<Result<_, _>>()
+            .map_err(err)?;
+        let elapsed = started.elapsed().as_millis() as u64;
+        let total: Option<i64> = db
+            .query_row(&format!("SELECT count(*) FROM {table}{where_sql}"), params_from_iter(values.iter()), |r| r.get(0))
+            .ok();
+        Ok(json!({ "columns": cols, "rows": rows, "total": total, "estimated": false, "elapsedMs": elapsed }))
+    })
+    .await
+}
+
+pub async fn structure(c: &Conn, schema: String, table: String) -> AppResult<Json> {
+    c.run(move |db| {
+        let s = quote(&schema);
+        let mut st = db.prepare("SELECT name, type, \"notnull\", dflt_value, pk FROM pragma_table_info(?1, ?2) ORDER BY cid").map_err(err)?;
+        let columns: Vec<Json> = st
+            .query_map([&table, &schema], |r| {
+                Ok(json!({
+                    "name": r.get::<_, String>(0)?, "type": r.get::<_, String>(1)?,
+                    "nullable": r.get::<_, i64>(2)? == 0, "default": r.get::<_, Option<String>>(3)?,
+                    "primaryKey": r.get::<_, i64>(4)? > 0, "comment": null,
+                }))
+            })
+            .map_err(err)?
+            .collect::<Result<_, _>>()
+            .map_err(err)?;
+        let mut st = db
+            .prepare(&format!("SELECT name, coalesce(sql, ''), type FROM {s}.sqlite_schema WHERE tbl_name = ?1 ORDER BY type, name"))
+            .map_err(err)?;
+        let objects: Vec<(String, String, String)> = st
+            .query_map([&table], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(err)?
+            .collect::<Result<_, _>>()
+            .map_err(err)?;
+        let ddl = objects.iter().filter(|o| o.2 == "table" || o.2 == "view").map(|o| o.1.clone()).next();
+        let indexes: Vec<Json> = objects
+            .iter()
+            .filter(|o| o.2 == "index")
+            .map(|o| json!({ "name": o.0, "definition": if o.1.is_empty() { "(automatic)".to_owned() } else { o.1.clone() }, "unique": o.1.to_uppercase().contains("UNIQUE"), "primary": false }))
+            .collect();
+        let mut st = db.prepare("SELECT \"table\", \"from\", \"to\" FROM pragma_foreign_key_list(?1, ?2)").map_err(err)?;
+        let constraints: Vec<Json> = st
+            .query_map([&table, &schema], |r| {
+                let (t, from, to): (String, String, Option<String>) = (r.get(0)?, r.get(1)?, r.get(2)?);
+                Ok(json!({ "name": format!("fk_{from}"), "kind": "foreign key", "definition": format!("FOREIGN KEY ({from}) REFERENCES {t}({})", to.unwrap_or_default()) }))
+            })
+            .map_err(err)?
+            .collect::<Result<_, _>>()
+            .map_err(err)?;
+        let kind = objects.iter().find(|o| o.0 == table).map_or("r", |o| if o.2 == "view" { "v" } else { "r" });
+        Ok(json!({
+            "columns": columns, "indexes": indexes, "constraints": constraints, "referencedBy": [],
+            "kind": kind, "estimatedRows": -1, "sizeBytes": 0, "comment": null,
+            "viewDefinition": null, "ddl": ddl,
+        }))
+    })
+    .await
+}
+
+pub async fn completions(c: &Conn) -> AppResult<Json> {
+    c.run(|db| {
+        let mut st = db
+            .prepare(
+                "SELECT m.name, p.name FROM sqlite_schema m JOIN pragma_table_info(m.name) p
+                 WHERE m.type IN ('table','view') AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY m.name, p.cid LIMIT 50000",
+            )
+            .map_err(err)?;
+        let mut tables: Vec<Json> = Vec::new();
+        for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(err)? {
+            let (t, col) = row.map_err(err)?;
+            if tables.last().is_none_or(|x| x["name"] != t) {
+                tables.push(json!({ "schema": "main", "name": t, "columns": [] }));
+            }
+            if let Some(cols) = tables.last_mut().and_then(|x| x["columns"].as_array_mut()) {
+                cols.push(json!(col));
+            }
+        }
+        Ok(Json::Array(tables))
+    })
+    .await
+}

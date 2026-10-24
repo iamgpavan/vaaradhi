@@ -73,9 +73,9 @@ export function tokenize(sql: string): Token[] {
         i++;
       }
       push("string", start, i);
-    } else if (c === '"') {
+    } else if (c === '"' || c === "`") {
       i++;
-      while (i < n && sql[i] !== '"') i++;
+      while (i < n && sql[i] !== c) i++;
       i = Math.min(n, i + 1);
       push("quoted", start, i);
     } else if (c === "$" && (i === 0 || !identPart(sql[i - 1]))) {

@@ -9,7 +9,7 @@ Each milestone ships independently with tests; the app stays usable throughout.
 | B | Table tab: virtualised grid, server-side sort + pagination, filter bar, Structure view, row inspector | ✅ |
 | C | Query tab: syntax-highlighting editor + schema autocomplete, run current/all, explain, cancel, multi-result, history + saved queries | ✅ |
 | D | Non-relational depth: Redis namespace tree, TTL, INFO/slowlog, streams; Mongo table/JSON/tree views, aggregation builder, schema sampling, indexes | ✅ |
-| E | Driver interface (capability-driven UI), then Tier 2 engines: Kafka, MySQL, SQLite, SQL Server, ClickHouse, Elasticsearch/OpenSearch, DynamoDB, Cassandra | next |
+| E | Driver interface (capability-driven UI), then Tier 2 engines: Kafka, MySQL, SQLite, SQL Server, ClickHouse, Elasticsearch/OpenSearch, DynamoDB, Cassandra | in progress: driver interface ✅, SQLite ✅, MySQL/MariaDB ✅ (unit-tested; live test pending a server); next Kafka |
 | F | Security: dangerous-query guard, optional Touch ID write unlock, Touch ID for prod secrets, encrypted history, pinned CI actions + cargo-deny, idle lock | interleaved |
 | G | Signed + notarised builds, signed auto-update, internal beta | |
 

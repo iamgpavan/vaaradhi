@@ -1,0 +1,510 @@
+//! MySQL / MariaDB. Through SSH the driver dials a local forward (it cannot take a
+//! custom stream). Read-only profiles: session set READ ONLY, every run wrapped in
+//! `START TRANSACTION READ ONLY … ROLLBACK`, one statement per run, and statements
+//! that could change session/transaction state or run DDL are refused outright.
+
+use std::time::Instant;
+
+use mysql_async::prelude::Queryable;
+use mysql_async::{Conn, Opts, OptsBuilder, Row, SslOpts, Value};
+use serde_json::{Value as Json, json};
+
+use super::sqlgen::{self, Column, Dialect, Flavor, Param, RowsQuery};
+use super::{MAX_ROWS, Node, Secrets, clip, conn_err};
+use crate::error::{AppError, AppResult};
+use crate::profiles::{Profile, TlsMode};
+use crate::tunnel::{LocalForward, Tunnel};
+
+const SYSTEM_SCHEMAS: &str = "('information_schema','mysql','performance_schema','sys')";
+
+/// First keywords never allowed on a read-only connection.
+const READ_ONLY_DENY: &[&str] = &[
+    "SET",
+    "START",
+    "BEGIN",
+    "COMMIT",
+    "ROLLBACK",
+    "XA",
+    "LOCK",
+    "UNLOCK",
+    "SAVEPOINT",
+    "RELEASE",
+    "CREATE",
+    "ALTER",
+    "DROP",
+    "TRUNCATE",
+    "RENAME",
+    "GRANT",
+    "REVOKE",
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "REPLACE",
+    "LOAD",
+    "CALL",
+    "DO",
+    "HANDLER",
+    "INSTALL",
+    "UNINSTALL",
+    "FLUSH",
+    "RESET",
+    "KILL",
+    "SHUTDOWN",
+    "PREPARE",
+    "EXECUTE",
+    "DEALLOCATE",
+    "OPTIMIZE",
+    "REPAIR",
+    "ANALYZE",
+    "CHANGE",
+    "PURGE",
+];
+
+pub fn read_only_allowed(sql: &str) -> AppResult<()> {
+    let kw = sqlgen::first_keyword(sql);
+    if READ_ONLY_DENY.contains(&kw.as_str()) {
+        return Err(AppError::Connection(format!(
+            "{kw} is not allowed on a read-only connection"
+        )));
+    }
+    Ok(())
+}
+
+fn my_err(e: mysql_async::Error) -> AppError {
+    match &e {
+        mysql_async::Error::Server(s) => AppError::Connection(s.message.clone()),
+        mysql_async::Error::Io(_) | mysql_async::Error::Driver(_) => {
+            AppError::Disconnected(format!("MySQL: {e}"))
+        }
+        _ => conn_err("MySQL", e),
+    }
+}
+
+pub async fn connect(
+    p: &Profile,
+    s: &Secrets,
+    tunnel: Option<&Tunnel>,
+) -> AppResult<(Conn, Option<LocalForward>)> {
+    let tunneled = tunnel.is_some();
+    let (host, port, forward) = match tunnel {
+        Some(t) => {
+            let (port, fwd) = t.forward_local(&p.host, p.port).await?;
+            ("127.0.0.1".to_owned(), port, Some(fwd))
+        }
+        None => (p.host.clone(), p.port, None),
+    };
+    let ssl = match p.tls {
+        TlsMode::Disable => None,
+        // Via a tunnel the driver sees 127.0.0.1, so the hostname cannot match.
+        TlsMode::VerifyFull => {
+            Some(SslOpts::default().with_danger_skip_domain_validation(tunneled))
+        }
+        TlsMode::Require => Some(
+            SslOpts::default()
+                .with_danger_accept_invalid_certs(true)
+                .with_danger_skip_domain_validation(true),
+        ),
+    };
+    let opts = OptsBuilder::default()
+        .ip_or_hostname(host)
+        .tcp_port(port)
+        .user(p.username.clone().or(Some("root".into())))
+        .pass(s.db_password.as_ref().map(|pw| pw.to_string()))
+        .db_name(p.database.clone())
+        .prefer_socket(false)
+        .ssl_opts(ssl);
+    let mut conn = tokio::time::timeout(super::TIMEOUT, Conn::new(Opts::from(opts)))
+        .await
+        .map_err(|_| AppError::Timeout)?
+        .map_err(|e| match e {
+            mysql_async::Error::Server(s) => AppError::Connection(s.message),
+            e => conn_err("MySQL", e),
+        })?;
+    // Best effort: MariaDB names this max_statement_time.
+    let _ = conn
+        .query_drop("SET SESSION max_execution_time = 120000")
+        .await;
+    if p.read_only {
+        conn.query_drop("SET SESSION TRANSACTION READ ONLY")
+            .await
+            .map_err(my_err)?;
+    }
+    Ok((conn, forward))
+}
+
+fn text(v: &Value) -> Option<String> {
+    Some(match v {
+        Value::NULL => return None,
+        Value::Bytes(b) => clip(String::from_utf8_lossy(b).into_owned()),
+        Value::Int(i) => i.to_string(),
+        Value::UInt(u) => u.to_string(),
+        Value::Float(f) => f.to_string(),
+        Value::Double(d) => d.to_string(),
+        Value::Date(y, mo, d, h, mi, s, us) => {
+            if *us > 0 {
+                format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}.{us:06}")
+            } else {
+                format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}")
+            }
+        }
+        Value::Time(neg, days, h, mi, s, _) => format!(
+            "{}{:02}:{mi:02}:{s:02}",
+            if *neg { "-" } else { "" },
+            *days * 24 + u32::from(*h)
+        ),
+    })
+}
+
+fn row_text(r: &Row, n: usize) -> Vec<Option<String>> {
+    (0..n).map(|i| r.as_ref(i).and_then(text)).collect()
+}
+
+pub async fn version(c: &mut Conn) -> AppResult<String> {
+    let v: Option<String> = c.query_first("SELECT VERSION()").await.map_err(my_err)?;
+    let v = v.unwrap_or_default();
+    Ok(if v.to_lowercase().contains("mariadb") {
+        format!("MariaDB {v}")
+    } else {
+        format!("MySQL {v}")
+    })
+}
+
+pub async fn browse(c: &mut Conn, path: &[String]) -> AppResult<Vec<Node>> {
+    match path {
+        [] => {
+            let names: Vec<String> = c
+                .query(format!(
+                    "SELECT schema_name FROM information_schema.schemata WHERE schema_name NOT IN {SYSTEM_SCHEMAS} ORDER BY 1"
+                ))
+                .await
+                .map_err(my_err)?;
+            Ok(names
+                .into_iter()
+                .map(|name| Node {
+                    name,
+                    kind: "schema",
+                    detail: None,
+                    leaf: false,
+                })
+                .collect())
+        }
+        [schema] => {
+            let rows: Vec<(String, String)> = c
+                .exec(
+                    "SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = ? ORDER BY 1",
+                    (schema,),
+                )
+                .await
+                .map_err(my_err)?;
+            Ok(rows
+                .into_iter()
+                .map(|(name, ty)| Node {
+                    name,
+                    kind: if ty.contains("VIEW") { "view" } else { "table" },
+                    detail: None,
+                    leaf: false,
+                })
+                .collect())
+        }
+        [schema, table] => Ok(columns(c, schema, table)
+            .await?
+            .into_iter()
+            .map(|c| Node {
+                name: c.name,
+                kind: "column",
+                detail: Some(c.ty),
+                leaf: true,
+            })
+            .collect()),
+        _ => Ok(Vec::new()),
+    }
+}
+
+async fn columns(c: &mut Conn, schema: &str, table: &str) -> AppResult<Vec<Column>> {
+    let rows: Vec<(String, String)> = c
+        .exec(
+            "SELECT column_name, column_type FROM information_schema.columns WHERE table_schema = ? AND table_name = ? ORDER BY ordinal_position",
+            (schema, table),
+        )
+        .await
+        .map_err(my_err)?;
+    if rows.is_empty() {
+        return Err(AppError::Invalid("table not found or has no columns"));
+    }
+    Ok(rows
+        .into_iter()
+        .map(|(name, ty)| Column { name, ty })
+        .collect())
+}
+
+/// Run `f` inside `START TRANSACTION READ ONLY … ROLLBACK`.
+async fn in_read_only<T>(
+    c: &mut Conn,
+    f: impl AsyncFnOnce(&mut Conn) -> AppResult<T>,
+) -> AppResult<T> {
+    c.query_drop("START TRANSACTION READ ONLY")
+        .await
+        .map_err(my_err)?;
+    let res = f(c).await;
+    let _ = c.query_drop("ROLLBACK").await;
+    res
+}
+
+pub async fn query(c: &mut Conn, sql: &str, read_only: bool) -> AppResult<Json> {
+    match sqlgen::statement_count(sql, Flavor::MySql) {
+        0 => return Err(AppError::Invalid("nothing to run")),
+        1 => {}
+        _ => return Err(AppError::Invalid("MySQL runs one statement at a time")),
+    }
+    let started = Instant::now();
+    let run = async |c: &mut Conn| -> AppResult<Json> {
+        let mut result = c.query_iter(sql).await.map_err(my_err)?;
+        let columns: Vec<String> = result
+            .columns_ref()
+            .iter()
+            .map(|col| col.name_str().into_owned())
+            .collect();
+        let (mut rows, mut count) = (Vec::new(), 0u64);
+        while let Some(r) = result.next().await.map_err(my_err)? {
+            count += 1;
+            if rows.len() < MAX_ROWS {
+                rows.push(row_text(&r, columns.len()));
+            }
+        }
+        let affected = result.affected_rows();
+        result.drop_result().await.map_err(my_err)?;
+        Ok(json!({
+            "columns": columns, "rows": rows, "rowCount": count, "truncated": count as usize > rows.len(),
+            "affected": if columns.is_empty() { Some(affected) } else { None },
+            "elapsedMs": started.elapsed().as_millis() as u64,
+        }))
+    };
+    if read_only {
+        read_only_allowed(sql)?;
+        // Re-assert in case anything changed it, then isolate the run.
+        c.query_drop("SET SESSION TRANSACTION READ ONLY")
+            .await
+            .map_err(my_err)?;
+        in_read_only(c, run).await
+    } else {
+        run(c).await
+    }
+}
+
+pub fn quote(ident: &str) -> String {
+    format!("`{}`", ident.replace('`', "``"))
+}
+
+struct MySqlDialect;
+
+impl Dialect for MySqlDialect {
+    fn quote(&self, ident: &str) -> String {
+        quote(ident)
+    }
+    fn placeholder(&self, _: usize) -> String {
+        "?".into()
+    }
+    fn as_text(&self, ident: &str) -> String {
+        format!("CAST({ident} AS CHAR)")
+    }
+    fn contains(&self, text: &str, p: &str) -> String {
+        format!("LOCATE(LOWER({p}), LOWER({text})) > 0")
+    }
+    fn length(&self) -> &'static str {
+        "CHAR_LENGTH"
+    }
+}
+
+pub async fn table_rows(c: &mut Conn, q: &RowsQuery) -> AppResult<Json> {
+    let started = Instant::now();
+    in_read_only(c, async |c: &mut Conn| {
+        let cols = columns(c, &q.schema, &q.table).await?;
+        let (where_sql, order_sql, params) = sqlgen::build_clauses(q, &cols, &MySqlDialect)?;
+        let values: Vec<Value> = params
+            .into_iter()
+            .map(|p| match p {
+                Param::One(v) => Value::from(v),
+                Param::Many(_) => unreachable!("MySQL binds lists element-wise"),
+            })
+            .collect();
+        let table = format!("{}.{}", quote(&q.schema), quote(&q.table));
+        let limit = (q.limit as usize).clamp(1, MAX_ROWS);
+        let select = cols
+            .iter()
+            .map(|c| quote(&c.name))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT {select} FROM {table}{where_sql}{order_sql} LIMIT {limit} OFFSET {}",
+            q.offset
+        );
+        let data: Vec<Row> = c.exec(sql, values.clone()).await.map_err(my_err)?;
+        let rows: Vec<Vec<Option<String>>> = data.iter().map(|r| row_text(r, cols.len())).collect();
+        let elapsed = started.elapsed().as_millis() as u64;
+        let (total, estimated) = if where_sql.is_empty() {
+            let est: Option<Option<u64>> = c
+                .exec_first(
+                    "SELECT table_rows FROM information_schema.tables WHERE table_schema = ? AND table_name = ?",
+                    (&q.schema, &q.table),
+                )
+                .await
+                .map_err(my_err)?;
+            (est.flatten().map(|n| n as i64), true)
+        } else {
+            let n: Option<i64> = c
+                .exec_first(
+                    format!("SELECT /*+ MAX_EXECUTION_TIME(3000) */ count(*) FROM {table}{where_sql}"),
+                    values,
+                )
+                .await
+                .ok()
+                .flatten();
+            (n, false)
+        };
+        Ok(json!({ "columns": cols, "rows": rows, "total": total, "estimated": estimated, "elapsedMs": elapsed }))
+    })
+    .await
+}
+
+pub async fn structure(c: &mut Conn, schema: &str, table: &str) -> AppResult<Json> {
+    type ColRow = (String, String, String, Option<String>, String, String);
+    let cols: Vec<ColRow> = c
+        .exec(
+            "SELECT column_name, column_type, is_nullable, column_default, column_key, column_comment
+             FROM information_schema.columns WHERE table_schema = ? AND table_name = ? ORDER BY ordinal_position",
+            (schema, table),
+        )
+        .await
+        .map_err(my_err)?;
+    let indexes: Vec<(String, i64, String)> = c
+        .exec(
+            "SELECT index_name, MIN(non_unique), GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ', ')
+             FROM information_schema.statistics WHERE table_schema = ? AND table_name = ? GROUP BY index_name ORDER BY index_name",
+            (schema, table),
+        )
+        .await
+        .map_err(my_err)?;
+    let fks: Vec<(String, String, String, String)> = c
+        .exec(
+            "SELECT constraint_name, column_name, referenced_table_name, referenced_column_name
+             FROM information_schema.key_column_usage
+             WHERE table_schema = ? AND table_name = ? AND referenced_table_name IS NOT NULL ORDER BY constraint_name",
+            (schema, table),
+        )
+        .await
+        .map_err(my_err)?;
+    let referenced_by: Vec<(String, String, String)> = c
+        .exec(
+            "SELECT CONCAT(table_schema, '.', table_name), constraint_name, column_name
+             FROM information_schema.key_column_usage WHERE referenced_table_schema = ? AND referenced_table_name = ? ORDER BY 1, 2",
+            (schema, table),
+        )
+        .await
+        .map_err(my_err)?;
+    type InfoRow = (String, Option<u64>, Option<u64>, Option<u64>, String);
+    let info: Option<InfoRow> = c
+        .exec_first(
+            "SELECT table_type, table_rows, data_length, index_length, table_comment FROM information_schema.tables WHERE table_schema = ? AND table_name = ?",
+            (schema, table),
+        )
+        .await
+        .map_err(my_err)?;
+    let (ty, rows, data, idx, comment) = info.ok_or(AppError::Invalid("table not found"))?;
+    let ddl_row: Option<Row> = c
+        .query_first(format!(
+            "SHOW CREATE TABLE {}.{}",
+            quote(schema),
+            quote(table)
+        ))
+        .await
+        .ok()
+        .flatten();
+    let ddl = ddl_row.and_then(|r| r.as_ref(1).and_then(text));
+    Ok(json!({
+        "columns": cols.iter().map(|(n, t, nullable, d, key, cm)| json!({
+            "name": n, "type": t, "nullable": nullable == "YES", "default": d,
+            "primaryKey": key == "PRI", "comment": if cm.is_empty() { None } else { Some(cm) },
+        })).collect::<Vec<_>>(),
+        "indexes": indexes.iter().map(|(n, non_unique, cols)| json!({
+            "name": n, "definition": format!("({cols})"), "unique": *non_unique == 0, "primary": n == "PRIMARY",
+        })).collect::<Vec<_>>(),
+        "constraints": fks.iter().map(|(n, col, rt, rc)| json!({
+            "name": n, "kind": "foreign key", "definition": format!("FOREIGN KEY ({col}) REFERENCES {rt}({rc})"),
+        })).collect::<Vec<_>>(),
+        "referencedBy": referenced_by.iter().map(|(t, n, col)| json!({
+            "table": t, "name": n, "definition": format!("via {col}"),
+        })).collect::<Vec<_>>(),
+        "kind": if ty.contains("VIEW") { "v" } else { "r" },
+        "estimatedRows": rows.map_or(-1, |n| n as i64),
+        "sizeBytes": data.unwrap_or(0) + idx.unwrap_or(0),
+        "comment": if comment.is_empty() { None } else { Some(comment) },
+        "viewDefinition": null,
+        "ddl": ddl,
+    }))
+}
+
+pub async fn completions(c: &mut Conn) -> AppResult<Json> {
+    let rows: Vec<(String, String, String)> = c
+        .query(format!(
+            "SELECT table_schema, table_name, column_name FROM information_schema.columns
+             WHERE table_schema NOT IN {SYSTEM_SCHEMAS} ORDER BY table_schema, table_name, ordinal_position LIMIT 50000"
+        ))
+        .await
+        .map_err(my_err)?;
+    let mut tables: Vec<Json> = Vec::new();
+    for (schema, table, col) in rows {
+        if tables
+            .last()
+            .is_none_or(|t| t["schema"] != schema || t["name"] != table)
+        {
+            tables.push(json!({ "schema": schema, "name": table, "columns": [] }));
+        }
+        if let Some(cols) = tables.last_mut().and_then(|t| t["columns"].as_array_mut()) {
+            cols.push(json!(col));
+        }
+    }
+    Ok(Json::Array(tables))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_only_denies_state_changes_and_ddl() {
+        for sql in [
+            "SET SESSION TRANSACTION READ WRITE",
+            " -- c\n commit",
+            "create table t (x int)",
+            "/* x */ drop table t",
+            "call p()",
+            "LOAD DATA INFILE 'x' INTO TABLE t",
+        ] {
+            assert!(read_only_allowed(sql).is_err(), "{sql}");
+        }
+        for sql in [
+            "select 1",
+            "SHOW TABLES",
+            "explain select 1",
+            "with x as (select 1) select * from x",
+            "(select 1)",
+        ] {
+            assert!(read_only_allowed(sql).is_ok(), "{sql}");
+        }
+    }
+
+    #[test]
+    fn renders_binary_protocol_values() {
+        assert_eq!(text(&Value::NULL), None);
+        assert_eq!(text(&Value::Int(-3)).unwrap(), "-3");
+        assert_eq!(
+            text(&Value::Date(2026, 1, 2, 3, 4, 5, 0)).unwrap(),
+            "2026-01-02 03:04:05"
+        );
+        assert_eq!(
+            text(&Value::Time(true, 1, 2, 3, 4, 0)).unwrap(),
+            "-26:03:04"
+        );
+        assert_eq!(quote("we`ird"), "`we``ird`");
+    }
+}

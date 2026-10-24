@@ -64,7 +64,11 @@ export function Detail({ profile: p, onEdit, onConnected }: Props) {
       )}
 
       <div className="facts">
-        <Fact icon={<Plug size={14} />} label="Server" value={`${p.host}:${p.port}`} mono />
+        {p.path ? (
+          <Fact icon={<Plug size={14} />} label="File" value={p.path} mono />
+        ) : (
+          <Fact icon={<Plug size={14} />} label="Server" value={`${p.host}:${p.port}`} mono />
+        )}
         {p.database && <Fact label="Database" value={p.database} mono />}
         {p.username && <Fact label="User" value={p.username} mono />}
         <Fact

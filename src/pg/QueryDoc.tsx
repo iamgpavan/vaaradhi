@@ -4,6 +4,7 @@ import { api, asApiError, type HistoryEntry, type ResultSet, type SavedQuery } f
 import { DataGrid } from "../grid/DataGrid";
 import { Inspector } from "../grid/Inspector";
 import type { SessionClient } from "../session";
+import { ENGINES } from "../types";
 import { Kbd } from "../ui";
 import { SqlEditor, type SchemaTable, type SqlEditorHandle } from "./SqlEditor";
 import { splitStatements } from "./sql";
@@ -52,6 +53,7 @@ export function QueryDoc({ client, active, sql, onSqlChange }: Props) {
   const [selected, setSelected] = useState<number>();
   const [schema, setSchema] = useState<SchemaTable[]>([]);
   const [analyze, setAnalyze] = useState(false);
+  const explainSyntax = ENGINES[client.engine].explain;
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [historySearch, setHistorySearch] = useState("");
   const [saved, setSaved] = useState<SavedQuery[]>([]);
@@ -81,7 +83,9 @@ export function QueryDoc({ client, active, sql, onSqlChange }: Props) {
     setRuns([]);
     for (const stmt of statements) {
       if (cancelled.current) break;
-      const text = plan ? `EXPLAIN ${analyze && client.readOnly ? "(ANALYZE, BUFFERS) " : ""}${stmt}` : stmt;
+      const ex = explainSyntax;
+      const prefix = ex ? (analyze && client.readOnly && ex.analyze ? ex.analyze : ex.plain) : "";
+      const text = plan ? `${prefix}${stmt}` : stmt;
       const started = performance.now();
       let run: Run;
       try {
@@ -185,11 +189,13 @@ export function QueryDoc({ client, active, sql, onSqlChange }: Props) {
           ) : (
             <>
               {client.readOnly && <span className="muted small">Read-only</span>}
-              <label className="toggle small" title={client.readOnly ? "EXPLAIN ANALYZE executes the query" : "Only on read-only connections, because ANALYZE executes the query"}>
-                <input type="checkbox" checked={analyze && client.readOnly} disabled={!client.readOnly} onChange={(e) => setAnalyze(e.target.checked)} />
-                <span className="switch" />
-                Analyze
-              </label>
+              {explainSyntax?.analyze && (
+                <label className="toggle small" title={client.readOnly ? "EXPLAIN ANALYZE executes the query" : "Only on read-only connections, because ANALYZE executes the query"}>
+                  <input type="checkbox" checked={analyze && client.readOnly} disabled={!client.readOnly} onChange={(e) => setAnalyze(e.target.checked)} />
+                  <span className="switch" />
+                  Analyze
+                </label>
+              )}
               <span className="spacer" />
               <button className="btn ghost sm" onClick={() => setSaving(sql.split("\n")[0].slice(0, 60) || "Untitled")} title="Save query (⌘S)">
                 <Bookmark size={12} /> Save
@@ -242,7 +248,7 @@ export function QueryDoc({ client, active, sql, onSqlChange }: Props) {
           {panel.kind === "result" &&
             (!current ? (
               <div className="result-empty muted">{running ? "Running…" : "Run a query to see results"}</div>
-            ) : current.plan && current.result ? (
+            ) : current.plan && current.result && current.result.columns.length === 1 ? (
               <pre className="code-block plan">{current.result.rows.map((r) => r[0]).join("\n")}</pre>
             ) : current.result ? (
               <DataGrid columns={currentCols} rows={current.result.rows} selected={selected} onSelect={setSelected} />

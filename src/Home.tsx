@@ -108,7 +108,7 @@ export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, 
                   <EngineIcon engine={p.engine} size="sm" />
                   <span className="conn-name">{p.name}</span>
                   {connected.has(p.id!) && <span className="live-dot ok" title="Connected" />}
-                  <span className="home-host muted mono">{p.ssh ? `${p.ssh.host} → ` : ""}{p.host}</span>
+                  <span className="home-host muted mono">{p.path ?? `${p.ssh ? `${p.ssh.host} → ` : ""}${p.host}`}</span>
                   <EnvBadge env={p.environment} />
                 </div>
               ))}

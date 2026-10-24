@@ -7,6 +7,8 @@ mod profiles;
 mod secrets;
 mod session;
 #[cfg(test)]
+mod sqlite_tests;
+#[cfg(test)]
 mod ssh_tests;
 mod tls;
 mod tunnel;
