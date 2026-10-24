@@ -1,22 +1,16 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { Background, Controls, Handle, MarkerType, MiniMap, Position, ReactFlow, useStore, type Edge, type Node, type NodeProps } from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
 import { Eye, KeyRound, Link2, Loader2, RefreshCw, Table2, X } from "lucide-react";
 import { asApiError, type TreeNode } from "../../api";
 import type { SessionClient } from "../../session";
-import { LARGE, MAX_COLUMNS, buildGraph, layout, tableId, type Box, type SchemaGraph } from "./graph";
+import { Canvas } from "./Canvas";
+import { LARGE, MAX_COLUMNS, buildGraph, layout, tableId, type Box, type Layout, type Link, type SchemaGraph } from "./graph";
 
-type TableData = { box: Box };
-type TableFlowNode = Node<TableData, "table">;
-
-/** Columns are drawn only when zoomed in enough to read them. */
-function TableNode({ data: { box } }: NodeProps<TableFlowNode>) {
-  const detail = useStore((s) => s.transform[2] >= 0.45);
+/** One table. Columns only when zoomed in enough to read them. */
+function renderBox(box: Box, detail: boolean) {
   const t = box.table;
   const more = t.columns.length - MAX_COLUMNS;
   return (
     <div className={`erd-node ${box.external ? "external" : ""} ${detail ? "" : "far"}`} style={{ width: box.width, height: box.height }}>
-      <Handle type="target" position={Position.Left} />
       <div className="erd-head" title={`${t.schema}.${t.name}`}>
         {t.kind === "view" ? <Eye size={12} /> : <Table2 size={12} />}
         <span className="erd-name">{t.name}</span>
@@ -37,12 +31,11 @@ function TableNode({ data: { box } }: NodeProps<TableFlowNode>) {
           {more > 0 && <li className="muted">+{more} more</li>}
         </ul>
       )}
-      <Handle type="source" position={Position.Right} />
     </div>
   );
 }
 
-const nodeTypes = { table: TableNode };
+const describe = (l: Link) => `${l.edge.fromTable}(${l.edge.fromColumns.join(", ")}) → ${l.edge.toTable}(${l.edge.toColumns.join(", ")})`;
 
 interface Props {
   client: SessionClient;
@@ -60,7 +53,7 @@ export default function DiagramDoc({ client, onOpenTable }: Props) {
   const [focusText, setFocusText] = useState("");
   const [hops, setHops] = useState(1);
   const [showAll, setShowAll] = useState(false);
-  const [positions, setPositions] = useState<Map<string, { x: number; y: number }>>();
+  const [laid, setLaid] = useState<Layout>();
   const [selected, setSelected] = useState<string>();
   const [reload, setReload] = useState(0);
   const listId = useId();
@@ -96,36 +89,15 @@ export default function DiagramDoc({ client, onOpenTable }: Props) {
   useEffect(() => {
     if (!built) return;
     let live = true;
-    setPositions(undefined);
+    setLaid(undefined);
+    setSelected(focus);
     layout(built.boxes, built.links)
-      .then((p) => live && setPositions(p))
+      .then((l) => live && setLaid(l))
       .catch((e) => live && setError(`Layout failed: ${e instanceof Error ? e.message : e}`));
     return () => {
       live = false;
     };
-  }, [built]);
-
-  const nodes: TableFlowNode[] = useMemo(
-    () => (built && positions ? built.boxes.map((box) => ({ id: box.id, type: "table", position: positions.get(box.id) ?? { x: 0, y: 0 }, data: { box }, width: box.width, height: box.height })) : []),
-    [built, positions],
-  );
-  const edges: Edge[] = useMemo(
-    () =>
-      (built?.links ?? []).map((l) => {
-        const hot = selected !== undefined && (l.source === selected || l.target === selected);
-        return {
-          id: l.id,
-          source: l.source,
-          target: l.target,
-          type: "smoothstep",
-          className: hot ? "erd-edge hot" : "erd-edge",
-          zIndex: hot ? 1 : 0,
-          markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14 },
-          ariaLabel: `${l.edge.fromTable}(${l.edge.fromColumns.join(", ")}) references ${l.edge.toTable}(${l.edge.toColumns.join(", ")})`,
-        };
-      }),
-    [built, selected],
-  );
+  }, [built, focus]);
 
   const tableNames = useMemo(() => graph?.tables.map((t) => tableId(t.schema, t.name)) ?? [], [graph]);
   const applyFocus = useCallback(
@@ -140,13 +112,13 @@ export default function DiagramDoc({ client, onOpenTable }: Props) {
     setFocus(undefined);
     setFocusText("");
   };
+  const open = useCallback((b: Box) => onOpenTable(b.table.schema, b.table.name), [onOpenTable]);
 
   return (
     <div className="diagram">
       <div className="diagram-bar">
         {schemas.length > 1 && (
           <select
-            className="diagram-schema"
             value={schema}
             onChange={(e) => {
               setSchema(e.target.value);
@@ -201,45 +173,19 @@ export default function DiagramDoc({ client, onOpenTable }: Props) {
         <div className="result-empty muted">No tables in this schema.</div>
       ) : !built ? (
         <div className="result-empty muted diagram-large">
-          <p>
-            This schema has {graph.tables.length.toLocaleString()} tables. Pick a table above to see it with its neighbours.
-          </p>
+          <p>This schema has {graph.tables.length.toLocaleString()} tables. Pick a table above to see it with its neighbours.</p>
           <button className="btn sm" onClick={() => setShowAll(true)}>
             Show all anyway
           </button>
         </div>
-      ) : !positions ? (
+      ) : !laid ? (
         <div className="result-empty muted">
           <Loader2 size={14} className="spin" /> Laying out {built.boxes.length} tables…
         </div>
       ) : (
-        <ReactFlow
-          key={`${schema}|${focus}|${hops}|${showAll}`}
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={nodeTypes}
-          fitView
-          fitViewOptions={{ padding: 0.1, maxZoom: 1 }}
-          minZoom={0.05}
-          maxZoom={2}
-          onlyRenderVisibleElements
-          nodesConnectable={false}
-          edgesFocusable={false}
-          deleteKeyCode={null}
-          onNodeClick={(_, n) => setSelected(n.id)}
-          onNodeDoubleClick={(_, n) => {
-            const t = (n.data as TableData).box.table;
-            onOpenTable(t.schema, t.name);
-          }}
-          onPaneClick={() => setSelected(undefined)}
-          proOptions={{ hideAttribution: true }}
-        >
-          <Background gap={24} size={1} />
-          <Controls showInteractive={false} />
-          <MiniMap pannable zoomable nodeStrokeWidth={2} />
-        </ReactFlow>
+        <Canvas layout={laid} boxes={built.boxes} links={built.links} selected={selected} onSelect={setSelected} onOpen={open} renderBox={renderBox} describe={describe} />
       )}
-      <div className="diagram-hint muted small">Click a table to highlight its relationships · double-click to open it</div>
+      {laid && <div className="diagram-hint muted small">Click a table to highlight its links · double-click to open · ⌘ + scroll or pinch to zoom</div>}
     </div>
   );
 }

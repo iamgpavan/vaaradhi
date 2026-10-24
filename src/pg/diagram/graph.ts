@@ -1,4 +1,4 @@
-import ELK from "elkjs/lib/elk-api";
+import ELK, { type ElkNode } from "elkjs/lib/elk-api";
 import elkWorkerUrl from "elkjs/lib/elk-worker.min.js?url";
 
 /** What the `schemaGraph` op returns. */
@@ -98,35 +98,65 @@ export function buildGraph(g: SchemaGraph, focus?: string, hops = 1): { boxes: B
   return { boxes, links: keep ? links.filter((l) => keep.has(l.source) && keep.has(l.target)) : links };
 }
 
+export interface Point {
+  x: number;
+  y: number;
+}
+export interface Layout {
+  pos: Map<string, Point>;
+  /** Orthogonal route per link id, from the source box to the target box. */
+  routes: Map<string, Point[]>;
+  width: number;
+  height: number;
+}
+
 let elk: InstanceType<typeof ELK> | undefined;
-const cache = new Map<string, Map<string, { x: number; y: number }>>();
+const cache = new Map<string, Layout>();
 
 /**
- * Positions for every box, computed off the main thread and cached by the
+ * Positions and edge routes, computed off the main thread and cached by the
  * graph's shape, so reopening an unchanged diagram is instant.
+ *
+ * ELK must stay in its worker: its compiled code assigns methods onto plain
+ * objects, which throws under Tauri's frozen prototypes (applied to the page,
+ * not to workers). Never import `elk.bundled` on the main thread.
  */
-export async function layout(boxes: Box[], links: Link[]): Promise<Map<string, { x: number; y: number }>> {
+export async function layout(boxes: Box[], links: Link[]): Promise<Layout> {
   const key = boxes.map((b) => `${b.id}:${b.height}`).join("|") + "#" + links.map((l) => l.id).join("|");
   const hit = cache.get(key);
   if (hit) return hit;
   elk ??= new ELK({ workerUrl: elkWorkerUrl });
   const ids = new Set(boxes.map((b) => b.id));
-  const res = await elk.layout({
+  const input: ElkNode = {
     id: "root",
     layoutOptions: {
       "elk.algorithm": "layered",
       "elk.direction": "RIGHT",
+      "elk.edgeRouting": "ORTHOGONAL",
       "elk.layered.spacing.nodeNodeBetweenLayers": "90",
+      "elk.layered.spacing.edgeNodeBetweenLayers": "24",
       "elk.spacing.nodeNode": "36",
       "elk.spacing.componentComponent": "60",
       "elk.layered.nodePlacement.strategy": "BRANDES_KOEPF",
       "elk.aspectRatio": "1.6",
+      "elk.padding": "[top=40,left=40,bottom=40,right=40]",
     },
     children: boxes.map((b) => ({ id: b.id, width: b.width, height: b.height })),
-    // Self-references don't affect placement.
+    // Self-references are drawn as loops by the canvas, not routed.
     edges: links.filter((l) => l.source !== l.target && ids.has(l.source) && ids.has(l.target)).map((l) => ({ id: l.id, sources: [l.source], targets: [l.target] })),
-  });
-  const pos = new Map((res.children ?? []).map((c) => [c.id, { x: c.x ?? 0, y: c.y ?? 0 }]));
-  cache.set(key, pos);
-  return pos;
+  };
+  const res = await elk.layout(input);
+  const out: Layout = {
+    pos: new Map((res.children ?? []).map((c) => [c.id, { x: c.x ?? 0, y: c.y ?? 0 }])),
+    routes: new Map(
+      (res.edges ?? []).map((e) => {
+        const s = e.sections?.[0];
+        return [e.id, s ? [s.startPoint, ...(s.bendPoints ?? []), s.endPoint] : []];
+      }),
+    ),
+    width: res.width ?? 0,
+    height: res.height ?? 0,
+  };
+  cache.set(key, out);
+  return out;
 }
