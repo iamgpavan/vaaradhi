@@ -161,13 +161,15 @@ function StackedBars({ rows, chart }: { rows: (string | null)[][]; chart: NonNul
   const max = Math.max(...totals, 1);
   return (
     <div className="hbars">
-      <div className="hbars-legend">
-        {chart.series.map((name, k) => (
-          <span key={name}>
-            <i className={`hbars-swatch s${k}`} /> {name}
-          </span>
-        ))}
-      </div>
+      {chart.series.length > 1 && (
+        <div className="hbars-legend">
+          {chart.series.map((name, k) => (
+            <span key={name}>
+              <i className={`hbars-swatch s${k}`} /> {name}
+            </span>
+          ))}
+        </div>
+      )}
       {rows.map((r, i) => {
         const label = chart.label.map((c) => r[c]).join(".");
         return (

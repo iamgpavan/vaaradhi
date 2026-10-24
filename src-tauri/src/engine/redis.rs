@@ -27,7 +27,7 @@ pub enum Resp {
 }
 
 impl Resp {
-    fn text(&self) -> Option<String> {
+    pub(super) fn text(&self) -> Option<String> {
         match self {
             Resp::Simple(s) => Some(s.clone()),
             Resp::Bulk(Some(b)) => Some(String::from_utf8_lossy(b).into_owned()),
@@ -36,7 +36,7 @@ impl Resp {
         }
     }
 
-    fn into_array(self) -> Vec<Resp> {
+    pub(super) fn into_array(self) -> Vec<Resp> {
         match self {
             Resp::Array(Some(v)) => v,
             _ => Vec::new(),
@@ -202,7 +202,7 @@ impl Conn {
     }
 
     /// Send many commands, then read all replies (one round trip).
-    async fn pipeline(&mut self, cmds: &[Vec<&str>]) -> AppResult<Vec<Resp>> {
+    pub(super) async fn pipeline(&mut self, cmds: &[Vec<&str>]) -> AppResult<Vec<Resp>> {
         for c in cmds {
             self.send(c).await?;
         }
@@ -215,7 +215,7 @@ impl Conn {
     }
 }
 
-fn ok(r: Resp) -> AppResult<Resp> {
+pub(super) fn ok(r: Resp) -> AppResult<Resp> {
     match r {
         Resp::Error(e) => Err(AppError::Connection(e)),
         r => Ok(r),
@@ -692,6 +692,7 @@ enum RedisOp {
     Databases,
     RedisInfo,
     RedisSlowlog,
+    Overview,
 }
 
 impl RedisDriver {
@@ -744,6 +745,7 @@ impl Driver for RedisDriver {
             RedisOp::Databases => databases(c, &self.db).await,
             RedisOp::RedisInfo => info(c).await,
             RedisOp::RedisSlowlog => slowlog(c).await,
+            RedisOp::Overview => super::redis_overview::overview(c).await,
         }
     }
 

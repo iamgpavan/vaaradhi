@@ -314,3 +314,35 @@ async fn mongo_overview_and_inferred_relationships() {
         std::panic::resume_unwind(p);
     }
 }
+
+#[tokio::test]
+#[ignore]
+async fn redis_overview_works_read_only() {
+    let mut p = local(Engine::Redis, 6379, None, None);
+    p.read_only = true;
+    let tx = open(p).await;
+    let r = call(&tx, &json!({ "op": "overview" })).await.unwrap();
+    let s = r["sections"].as_array().unwrap();
+    let titles: Vec<&str> = s.iter().map(|x| x["title"].as_str().unwrap()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Server",
+            "Keyspace",
+            "Key namespaces",
+            "Biggest keys",
+            "Slow commands"
+        ]
+    );
+    for sec in s {
+        assert!(sec.get("error").is_none(), "{sec}");
+    }
+    assert_eq!(s[0]["facts"][0][0], "Version");
+    let ns = &s[2];
+    if let Some(chart) = ns.get("chart") {
+        assert_eq!(
+            chart["values"].as_array().unwrap().len(),
+            ns["rows"].as_array().unwrap().len()
+        );
+    }
+}

@@ -3,6 +3,7 @@ import { ChevronRight, Clock, Folder, HardDrive, ListTree, Loader2, RefreshCw, R
 import { asApiError } from "../api";
 import { queryWithConfirm, useConfirm } from "../Confirm";
 import { JsonTree } from "../mongo/JsonTree";
+import { OverviewDoc } from "../pg/OverviewDoc";
 import type { SessionClient } from "../session";
 import { streamFields } from "./streamFields";
 
@@ -59,7 +60,7 @@ const fmtBytes = (n: number) => {
 };
 
 export function RedisWorkspace({ client, header }: { client: SessionClient; header?: React.ReactNode }) {
-  const [mode, setMode] = useState<"keys" | "server" | "slowlog">("keys");
+  const [mode, setMode] = useState<"keys" | "overview" | "info" | "slowlog">("keys");
   return (
     <div className="redis-ws">
       <div className="doc-toolbar">
@@ -67,8 +68,11 @@ export function RedisWorkspace({ client, header }: { client: SessionClient; head
           <button className={mode === "keys" ? "on" : ""} onClick={() => setMode("keys")}>
             Keys
           </button>
-          <button className={mode === "server" ? "on" : ""} onClick={() => setMode("server")}>
-            Server
+          <button className={mode === "overview" ? "on" : ""} onClick={() => setMode("overview")}>
+            Overview
+          </button>
+          <button className={mode === "info" ? "on" : ""} onClick={() => setMode("info")}>
+            INFO
           </button>
           <button className={mode === "slowlog" ? "on" : ""} onClick={() => setMode("slowlog")}>
             Slow log
@@ -76,7 +80,8 @@ export function RedisWorkspace({ client, header }: { client: SessionClient; head
         </div>
       </div>
       {mode === "keys" && <Keys client={client} header={header} />}
-      {mode === "server" && <ServerInfo client={client} />}
+      {mode === "overview" && <OverviewDoc client={client} />}
+      {mode === "info" && <ServerInfo client={client} />}
       {mode === "slowlog" && <Slowlog client={client} />}
     </div>
   );
@@ -408,61 +413,8 @@ function ServerInfo({ client }: { client: SessionClient }) {
         <Loader2 size={14} className="spin" />
       </div>
     );
-  const s = info.server ?? {};
-  const m = info.memory ?? {};
-  const st = info.stats ?? {};
-  const hits = Number(st.keyspace_hits ?? 0);
-  const misses = Number(st.keyspace_misses ?? 0);
-  const ratio = hits + misses ? `${((hits / (hits + misses)) * 100).toFixed(1)}%` : "—";
-  const uptime = Number(s.uptime_in_seconds ?? 0);
-  const cards: [string, string][] = [
-    ["Version", s.redis_version ?? s.valkey_version ?? "?"],
-    ["Mode", `${s.redis_mode ?? "standalone"} · ${info.replication?.role ?? "?"}`],
-    ["Uptime", uptime > 86400 ? `${Math.floor(uptime / 86400)} days` : `${Math.floor(uptime / 3600)} h`],
-    ["Memory", `${m.used_memory_human ?? "?"} / peak ${m.used_memory_peak_human ?? "?"}`],
-    ["Clients", info.clients?.connected_clients ?? "?"],
-    ["Ops / sec", st.instantaneous_ops_per_sec ?? "?"],
-    ["Hit ratio", ratio],
-    ["Evicted keys", st.evicted_keys ?? "0"],
-  ];
-  const keyspace = Object.entries(info.keyspace ?? {});
   return (
     <div className="structure">
-      <div className="stat-cards">
-        {cards.map(([label, value]) => (
-          <div key={label} className="stat-card">
-            <span className="stat-label">{label}</span>
-            <span className="stat-value">{value}</span>
-          </div>
-        ))}
-      </div>
-      {keyspace.length > 0 && (
-        <>
-          <h4>Keyspace</h4>
-          <table className="grid kv structure-table">
-            <thead>
-              <tr>
-                <th>Database</th>
-                <th>Keys</th>
-                <th>With expiry</th>
-              </tr>
-            </thead>
-            <tbody>
-              {keyspace.map(([db, v]) => {
-                const f = Object.fromEntries(v.split(",").map((p) => p.split("=")));
-                return (
-                  <tr key={db}>
-                    <td>{db}</td>
-                    <td>{Number(f.keys ?? 0).toLocaleString()}</td>
-                    <td>{Number(f.expires ?? 0).toLocaleString()}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </>
-      )}
-      <h4>All sections</h4>
       {Object.entries(info).map(([section, fields]) => (
         <details key={section} className="info-section">
           <summary>{section}</summary>
