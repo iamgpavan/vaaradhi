@@ -15,6 +15,8 @@ Each milestone ships independently with tests; the app stays usable throughout.
 | R | Architecture: `Driver` interface, single engine registry (backend + UI), shared driver contract tests, architecture + "adding a database" docs | ✅ |
 | V | Glass appearance (default) with Solid toggle in the rail; follows macOS Reduce transparency | ✅ |
 | U | UI polish from screenshot review: unified title bar + slim rail, two-pane home, SQL tree/tabs/grid sizing, Redis/Mongo single tab row, stream + JSON rendering, collapsible console | next |
+| O | Overview tab per connection: generic `overview` driver op returning sections (key/value, tables, gauges) rendered by one UI. Cheap queries only, refresh on demand (no tight polling); sections the user lacks rights for show "not permitted". Postgres + Redis first (version, uptime, size, connections vs max, largest tables / memory, long-running queries / slowlog), then Mongo, MySQL, SQLite. Includes database-wide index list with size and usage (unused/duplicate index hints). Later: last-seen snapshot (no secrets) on Home. Snapshot, not monitoring — no history charts or alerts | planned |
+| S | Schema (ER) diagram for SQL engines: bulk `schema_graph` op (tables, columns, FKs in 2–3 catalog queries per schema, cached per database); `elkjs` layout in a web worker, cached; `@xyflow/react` rendering only visible nodes, columns shown only when zoomed in; focus mode (table + 1–2 hops) or per-schema view for >150 tables; click to open table; SVG/PNG export. Mongo relationship inference from sampling later | planned |
 
 ## Layout target
 
