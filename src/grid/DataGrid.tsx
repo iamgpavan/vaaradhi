@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type MouseEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp } from "lucide-react";
+import { columnWidth, MIN_COL, shortType } from "./columns";
 
 export interface GridColumn {
   name: string;
@@ -25,20 +26,13 @@ interface Props {
 
 const ROW_H = 28;
 
-function defaultWidth(c: GridColumn) {
-  const t = (c.type ?? "").toLowerCase();
-  if (/^(smallint|integer|bigint|int|serial|oid|boolean|real|double)/.test(t)) return 110;
-  if (/timestamp|date|time/.test(t)) return 190;
-  if (/uuid/.test(t)) return 290;
-  if (/json/.test(t)) return 300;
-  return Math.min(Math.max(c.name.length * 8 + 40, 140), 260);
-}
-
 /** Virtualised, sortable, resizable grid. Renders only visible rows. */
 export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selected, onSelect }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [widths, setWidths] = useState<Record<string, number>>({});
-  const colWidths = useMemo(() => columns.map((c) => widths[c.name] ?? defaultWidth(c)), [columns, widths]);
+  // Sized from header and content; a manual resize overrides, double-click the edge to refit.
+  const autoWidths = useMemo(() => columns.map((c, i) => columnWidth(c.name, c.type, rows.slice(0, 50).map((r) => r[i]))), [columns, rows]);
+  const colWidths = columns.map((c, i) => widths[c.name] ?? autoWidths[i]);
   const numWidth = Math.max(44, String(offset + rows.length).length * 8 + 20);
   const total = numWidth + colWidths.reduce((a, b) => a + b, 0);
 
@@ -66,7 +60,7 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
     e.preventDefault();
     e.stopPropagation();
     const x0 = e.clientX;
-    const move = (ev: globalThis.MouseEvent) => setWidths((w) => ({ ...w, [name]: Math.max(60, start + ev.clientX - x0) }));
+    const move = (ev: globalThis.MouseEvent) => setWidths((w) => ({ ...w, [name]: Math.max(MIN_COL, start + ev.clientX - x0) }));
     const up = () => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
@@ -91,14 +85,20 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
                 title={c.type ? `${c.name} · ${c.type}` : c.name}
               >
                 <span className="dg-th-name">{c.name}</span>
-                {c.type && <span className="dg-th-type">{c.type}</span>}
+                {c.type && <span className="dg-th-type">{shortType(c.type)}</span>}
                 {s >= 0 && (
                   <span className="dg-sort">
                     {sort[s].desc ? <ArrowDown size={11} /> : <ArrowUp size={11} />}
                     {sort.length > 1 && <sub>{s + 1}</sub>}
                   </span>
                 )}
-                <span className="dg-resize" onMouseDown={(e) => startResize(e, c.name, colWidths[i])} onClick={(e) => e.stopPropagation()} />
+                <span
+                  className="dg-resize"
+                  onMouseDown={(e) => startResize(e, c.name, colWidths[i])}
+                  onClick={(e) => e.stopPropagation()}
+                  onDoubleClick={() => setWidths(({ [c.name]: _, ...rest }) => rest)}
+                  title="Drag to resize, double-click to fit"
+                />
               </div>
             );
           })}

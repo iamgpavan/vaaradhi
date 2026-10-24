@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Clock, Folder, HardDrive, ListTree, Loader2, RefreshCw, Rows3, Search, Terminal } from "lucide-react";
 import { asApiError } from "../api";
 import { queryWithConfirm, useConfirm } from "../Confirm";
+import { JsonTree } from "../mongo/JsonTree";
 import type { SessionClient } from "../session";
+import { streamFields } from "./streamFields";
 
 interface KeyInfo {
   key: string;
@@ -367,11 +369,14 @@ function Value({ type, value }: { type: string; value: unknown }) {
           <tbody>
             {(v.entries ?? []).map(([id, fields], i) => (
               <tr key={i}>
-                <td className="mono">{id}</td>
-                <td className="mono">
-                  {(fields ?? [])
-                    .reduce<string[]>((acc, f, j) => (j % 2 ? acc : [...acc, `${f}=${fields[j + 1]}`]), [])
-                    .join("  ")}
+                <td className="mono nowrap">{id}</td>
+                <td>
+                  {streamFields(fields ?? []).map((f, j) => (
+                    <div key={j} className="sf-row">
+                      <span className="sf-key">{f.key}</span>
+                      {f.json ? <JsonTree doc={f.json} /> : <span className="sf-val">{f.value}</span>}
+                    </div>
+                  ))}
                 </td>
               </tr>
             ))}
@@ -545,6 +550,7 @@ function Console({ client }: { client: SessionClient }) {
   const [lines, setLines] = useState<ConsoleLine[]>([]);
   const [history, setHistory] = useState<string[]>([]);
   const [hIdx, setHIdx] = useState(-1);
+  const [open, setOpen] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => endRef.current?.scrollIntoView({ block: "end" }), [lines]);
@@ -564,44 +570,50 @@ function Console({ client }: { client: SessionClient }) {
   };
 
   return (
-    <div className="console">
+    <div className={`console ${open ? "" : "closed"}`}>
       {dialog}
-      <div className="result-bar">
+      <button className="result-bar console-toggle" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <ChevronRight size={12} className={`chev ${open ? "open" : ""}`} />
         <span className="result-title">
           <Terminal size={12} /> Console
         </span>
         {client.readOnly && <span className="muted small">Read-only · read commands only</span>}
-      </div>
-      <div className="console-out">
-        {lines.map((l, i) => (
-          <div key={i} className="console-line">
-            <div className="console-cmd">› {l.cmd}</div>
-            {l.error ? <div className="console-err">{l.error}</div> : <pre className="console-res">{typeof l.out === "string" ? l.out : JSON.stringify(l.out, null, 2)}</pre>}
+      </button>
+      {open && (
+        <>
+          <div className="console-out">
+            {lines.map((l, i) => (
+              <div key={i} className="console-line">
+                <div className="console-cmd">› {l.cmd}</div>
+                {l.error ? <div className="console-err">{l.error}</div> : <pre className="console-res">{typeof l.out === "string" ? l.out : JSON.stringify(l.out, null, 2)}</pre>}
+              </div>
+            ))}
+            <div ref={endRef} />
           </div>
-        ))}
-        <div ref={endRef} />
-      </div>
-      <input
-        className="console-in"
-        value={cmd}
-        onChange={(e) => setCmd(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") run();
-          else if (e.key === "ArrowUp" && history.length) {
-            e.preventDefault();
-            const i = Math.min(hIdx + 1, history.length - 1);
-            setHIdx(i);
-            setCmd(history[i]);
-          } else if (e.key === "ArrowDown") {
-            e.preventDefault();
-            const i = hIdx - 1;
-            setHIdx(Math.max(i, -1));
-            setCmd(i >= 0 ? history[i] : "");
-          }
-        }}
-        placeholder="GET key · HGETALL key · TTL key"
-        spellCheck={false}
-      />
+          <input
+            className="console-in"
+            value={cmd}
+            onChange={(e) => setCmd(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") run();
+              else if (e.key === "ArrowUp" && history.length) {
+                e.preventDefault();
+                const i = Math.min(hIdx + 1, history.length - 1);
+                setHIdx(i);
+                setCmd(history[i]);
+              } else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                const i = hIdx - 1;
+                setHIdx(Math.max(i, -1));
+                setCmd(i >= 0 ? history[i] : "");
+              }
+            }}
+            placeholder="GET key · HGETALL key · TTL key"
+            spellCheck={false}
+            autoFocus
+          />
+        </>
+      )}
     </div>
   );
 }

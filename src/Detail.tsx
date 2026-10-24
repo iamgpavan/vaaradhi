@@ -52,8 +52,8 @@ export function Detail({ profile: p, onEdit, onConnected }: Props) {
         <button className="btn" onClick={runTest} disabled={test.state.kind === "running"}>
           <Plug size={13} /> Test
         </button>
-        <button className="btn primary" onClick={connect} disabled={connecting}>
-          {connecting ? <Loader2 size={13} className="spin" /> : <Power size={13} />} Connect
+        <button className={`btn primary ${connecting ? "busy" : ""}`} onClick={connect} disabled={connecting}>
+          {connecting ? <Loader2 size={13} className="spin" /> : <Power size={13} />} {connecting ? "Connecting…" : "Connect"}
         </button>
       </header>
 

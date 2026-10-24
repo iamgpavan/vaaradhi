@@ -121,7 +121,7 @@ function DocsView({ docs }: { docs: Doc[] }) {
             <div className="docs">
               {docs.map((d, i) =>
                 view === "json" ? (
-                  <pre key={i} className="doc">
+                  <pre key={i} className="doc-card">
                     {JSON.stringify(d, null, 2)}
                   </pre>
                 ) : (
