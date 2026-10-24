@@ -72,12 +72,12 @@ export const ENGINES: Record<Engine, EngineInfo> = {
     form: { databasePlaceholder: "postgres" },
   },
   mysql: {
-    label: "MySQL", model: "sql", defaultPort: 3306, network: true, databases: false,
+    label: "MySQL", model: "sql", defaultPort: 3306, network: true, databases: false, overview: true, diagram: true,
     explain: { plain: "EXPLAIN ", analyze: "EXPLAIN ANALYZE " },
     form: { databasePlaceholder: "optional" },
   },
   sqlite: {
-    label: "SQLite", model: "sql", defaultPort: 0, network: false, databases: false, diagram: true,
+    label: "SQLite", model: "sql", defaultPort: 0, network: false, databases: false, overview: true, diagram: true,
     explain: { plain: "EXPLAIN QUERY PLAN " },
     form: { databasePlaceholder: "optional" },
   },

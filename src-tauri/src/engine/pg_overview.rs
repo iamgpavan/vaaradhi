@@ -8,6 +8,7 @@ use serde_json::{Value as Json, json};
 use tokio_postgres::Client;
 
 use super::clip;
+use super::overview::{meter, section, split_numbers, table};
 use super::pg::pg_err;
 use crate::error::AppResult;
 
@@ -24,17 +25,6 @@ pub async fn overview(c: &Client) -> AppResult<Json> {
     Ok(json!({ "sections": sections }))
 }
 
-fn section(title: &str, body: AppResult<Json>) -> Json {
-    match body {
-        Ok(Json::Object(mut m)) => {
-            m.insert("title".into(), title.into());
-            Json::Object(m)
-        }
-        Ok(_) => json!({ "title": title }),
-        Err(e) => json!({ "title": title, "error": e.to_string() }),
-    }
-}
-
 /// Run a query whose columns are all cast to text.
 async fn text_rows(c: &Client, sql: &str) -> AppResult<Vec<Vec<Option<String>>>> {
     let rows = c.query(sql, &[]).await.map_err(pg_err)?;
@@ -47,35 +37,6 @@ async fn text_rows(c: &Client, sql: &str) -> AppResult<Vec<Vec<Option<String>>>>
                 .collect()
         })
         .collect())
-}
-
-fn table(columns: &[&str], rows: Vec<Vec<Option<String>>>, note: Option<&str>) -> Json {
-    json!({ "columns": columns, "rows": rows, "note": note })
-}
-
-/// Split the last `n` columns off each row as numbers, for charts. Queries
-/// return them as text after the display columns.
-fn split_numbers(rows: &mut [Vec<Option<String>>], n: usize) -> Vec<Vec<f64>> {
-    rows.iter_mut()
-        .map(|r| {
-            r.split_off(r.len() - n)
-                .into_iter()
-                .map(|v| v.and_then(|v| v.parse().ok()).unwrap_or(0.0))
-                .collect()
-        })
-        .collect()
-}
-
-/// A meter for a ratio: how full, and how worried to be.
-fn meter(fraction: f64, warn: bool, danger: bool) -> Json {
-    let level = if danger {
-        "danger"
-    } else if warn {
-        "warn"
-    } else {
-        "ok"
-    };
-    json!({ "fraction": fraction.clamp(0.0, 1.0), "level": level })
 }
 
 async fn server(c: &Client) -> AppResult<Json> {

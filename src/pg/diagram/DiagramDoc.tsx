@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { Eye, KeyRound, Link2, Loader2, RefreshCw, Table2, X } from "lucide-react";
+import { Download, Eye, KeyRound, Link2, Loader2, RefreshCw, Table2, X } from "lucide-react";
 import { asApiError, type TreeNode } from "../../api";
 import type { SessionClient } from "../../session";
 import { Canvas } from "./Canvas";
+import { diagramSvg, saveExport, svgToPng } from "./export";
 import { LARGE, MAX_COLUMNS, buildGraph, layout, tableId, type Box, type Layout, type Link, type SchemaGraph } from "./graph";
 
 /** One table. Columns only when zoomed in enough to read them. */
@@ -57,6 +58,8 @@ export default function DiagramDoc({ client, onOpenTable }: Props) {
   const [selected, setSelected] = useState<string>();
   const [reload, setReload] = useState(0);
   const listId = useId();
+  const [exported, setExported] = useState<{ ok: boolean; text: string }>();
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     client
@@ -64,7 +67,8 @@ export default function DiagramDoc({ client, onOpenTable }: Props) {
       .then((nodes) => {
         const names = nodes.filter((n) => n.kind === "schema").map((n) => n.name);
         setSchemas(names);
-        setSchema((cur) => cur ?? names[0]);
+        // MySQL schemas are databases: start on the connection's own one.
+        setSchema((cur) => cur ?? (client.database && names.includes(client.database) ? client.database : names[0]));
       })
       .catch((e) => setError(asApiError(e).message));
   }, [client]);
@@ -114,6 +118,24 @@ export default function DiagramDoc({ client, onOpenTable }: Props) {
   };
   const open = useCallback((b: Box) => onOpenTable(b.table.schema, b.table.name), [onOpenTable]);
 
+  const exportAs = async (format: "svg" | "png") => {
+    if (!laid || !built) return;
+    setExporting(true);
+    setExported(undefined);
+    try {
+      const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+      const svg = diagramSvg(laid, built.boxes, built.links, dark);
+      const bytes = format === "svg" ? new TextEncoder().encode(svg) : await svgToPng(svg, laid.width, laid.height);
+      const name = `${schema ?? "schema"}${focus ? `-${focus.split(".").pop()}` : ""}-diagram.${format}`;
+      const path = await saveExport(name, bytes);
+      setExported({ ok: true, text: `Saved to ${path.replace(/^.*\/(Downloads\/)/, "$1")}` });
+    } catch (e) {
+      setExported({ ok: false, text: `Export failed: ${asApiError(e).message}` });
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <div className="diagram">
       <div className="diagram-bar">
@@ -158,6 +180,12 @@ export default function DiagramDoc({ client, onOpenTable }: Props) {
           {built && `${built.boxes.length} tables · ${built.links.length} relationships`}
           {graph?.truncated && " · first 1000 tables only"}
         </span>
+        {exported && <span className={`small ${exported.ok ? "muted" : "error-text"}`}>{exported.text}</span>}
+        {(["svg", "png"] as const).map((f) => (
+          <button key={f} className="btn sm" onClick={() => exportAs(f)} disabled={!laid || exporting} title={`Export the diagram as ${f.toUpperCase()} to Downloads`}>
+            <Download size={12} /> {f.toUpperCase()}
+          </button>
+        ))}
         <button className="btn sm" onClick={() => setReload((n) => n + 1)} title="Reload schema">
           <RefreshCw size={12} /> Refresh
         </button>

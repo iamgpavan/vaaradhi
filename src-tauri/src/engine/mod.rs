@@ -8,12 +8,15 @@ pub mod driver;
 pub mod graph;
 pub mod mongo;
 pub mod mysql_db;
+pub mod mysql_meta;
+pub mod overview;
 pub mod pg;
 pub mod pg_overview;
 pub mod pg_table;
 pub mod redis;
 pub mod sqlgen;
 pub mod sqlite;
+pub mod sqlite_overview;
 
 use std::sync::Arc;
 use std::time::Duration;

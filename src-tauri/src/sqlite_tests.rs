@@ -302,3 +302,42 @@ async fn sqlite_schema_graph_has_tables_columns_and_foreign_keys() {
     );
     assert_eq!(g["truncated"], false);
 }
+
+#[tokio::test]
+async fn sqlite_overview_sizes_tables_and_flags_duplicate_indexes() {
+    let path = fixture();
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch("CREATE INDEX users_handle_again ON users(handle)")
+        .unwrap();
+    let (tx, ready) = session::spawn(profile(&path, true), secrets(), None).unwrap();
+    ready.await.unwrap().unwrap();
+    let r = call(&tx, json!({ "op": "overview" })).await.unwrap();
+    let s = r["sections"].as_array().unwrap();
+    for sec in s {
+        assert!(sec.get("error").is_none(), "{sec}");
+    }
+    assert_eq!(s[0]["facts"][0][0], "Version");
+    assert_eq!(s[0]["facts"][4], json!(["Tables", "2"]));
+    assert_eq!(s[0]["facts"][2][2]["level"], "ok", "free-space meter");
+
+    // dbstat is compiled in: every table has a size, and the chart matches the rows.
+    let tables = &s[1];
+    assert_eq!(tables["rows"].as_array().unwrap().len(), 2);
+    assert_eq!(tables["chart"]["values"].as_array().unwrap().len(), 2);
+    assert!(tables["chart"]["values"][0][0].as_f64().unwrap() > 0.0);
+
+    let idx = &s[2];
+    let hint = |name: &str| {
+        idx["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r[1] == name)
+            .map(|r| r[5].clone())
+            .unwrap()
+    };
+    assert_eq!(hint("users_handle"), "duplicate");
+    assert_eq!(hint("users_handle_again"), "duplicate");
+    assert!(idx["inlineBar"]["values"].as_array().is_some());
+}

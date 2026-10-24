@@ -17,7 +17,7 @@ use crate::error::{AppError, AppResult};
 use crate::profiles::{Profile, TlsMode};
 use crate::tunnel::{LocalForward, Tunnel};
 
-const SYSTEM_SCHEMAS: &str = "('information_schema','mysql','performance_schema','sys')";
+pub(super) const SYSTEM_SCHEMAS: &str = "('information_schema','mysql','performance_schema','sys')";
 
 /// First keywords never allowed on a read-only connection.
 const READ_ONLY_DENY: &[&str] = &[
@@ -72,7 +72,7 @@ pub fn read_only_allowed(sql: &str) -> AppResult<()> {
     Ok(())
 }
 
-fn my_err(e: mysql_async::Error) -> AppError {
+pub(super) fn my_err(e: mysql_async::Error) -> AppError {
     match &e {
         mysql_async::Error::Server(s) => AppError::Connection(s.message.clone()),
         mysql_async::Error::Io(_) | mysql_async::Error::Driver(_) => {
@@ -157,7 +157,7 @@ fn text(v: &Value) -> Option<String> {
     })
 }
 
-fn row_text(r: &Row, n: usize) -> Vec<Option<String>> {
+pub(super) fn row_text(r: &Row, n: usize) -> Vec<Option<String>> {
     (0..n).map(|i| r.as_ref(i).and_then(text)).collect()
 }
 
@@ -520,7 +520,9 @@ impl Driver for MysqlDriver {
             SqlOp::TableRows { query } => table_rows(c, &query).await,
             SqlOp::TableStructure { schema, table } => structure(c, &schema, &table).await,
             SqlOp::Completions => completions(c).await,
-            SqlOp::Databases | SqlOp::Overview | SqlOp::SchemaGraph { .. } => Err(unsupported()),
+            SqlOp::Overview => super::mysql_meta::overview(c).await,
+            SqlOp::SchemaGraph { schema } => super::mysql_meta::schema_graph(c, &schema).await,
+            SqlOp::Databases => Err(unsupported()),
         }
     }
 }

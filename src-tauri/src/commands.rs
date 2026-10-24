@@ -319,3 +319,19 @@ pub fn saved_upsert(state: State<AppState>, query: Saved) -> AppResult<Saved> {
 pub fn saved_delete(state: State<AppState>, id: Uuid) -> AppResult<()> {
     lock(&state.history)?.delete_saved(id)
 }
+
+/// Save an exported image (raw body) to ~/Downloads. The `x-file-name` header
+/// is only a suggestion: `export::save` sanitises it and never overwrites.
+#[tauri::command]
+pub fn export_file(request: tauri::ipc::Request<'_>) -> AppResult<String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(AppError::Invalid("expected file bytes"));
+    };
+    let name = request
+        .headers()
+        .get("x-file-name")
+        .and_then(|v| v.to_str().ok())
+        .ok_or(AppError::Invalid("file name missing"))?;
+    let path = crate::export::save(&crate::export::downloads_dir()?, name, bytes)?;
+    Ok(path.display().to_string())
+}

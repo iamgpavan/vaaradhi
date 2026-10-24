@@ -1,0 +1,107 @@
+//! Saving exported images (schema diagrams) to the user's Downloads folder.
+//!
+//! The UI chooses only a file name; the folder is fixed, the name is reduced
+//! to safe characters, only image extensions are accepted, and existing files
+//! are never overwritten.
+
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use crate::error::{AppError, AppResult};
+
+const MAX_BYTES: usize = 64 << 20;
+const EXTENSIONS: &[&str] = &["svg", "png"];
+
+/// `name` reduced to letters, digits, `.`, `-` and `_`, with an allowed extension.
+fn safe_name(name: &str) -> AppResult<(String, &'static str)> {
+    let (stem, ext) = name
+        .rsplit_once('.')
+        .ok_or(AppError::Invalid("file name needs an extension"))?;
+    let ext = EXTENSIONS
+        .iter()
+        .find(|e| e.eq_ignore_ascii_case(ext))
+        .ok_or(AppError::Invalid("only .svg and .png can be exported"))?;
+    let stem: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "._-".contains(c) {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(80)
+        .collect();
+    let stem = stem.trim_matches(['.', '-']);
+    Ok((
+        if stem.is_empty() {
+            "export".to_owned()
+        } else {
+            stem.to_owned()
+        },
+        ext,
+    ))
+}
+
+/// Write `bytes` into `dir` as `name`, adding " (2)", " (3)"… instead of overwriting.
+pub fn save(dir: &Path, name: &str, bytes: &[u8]) -> AppResult<PathBuf> {
+    if bytes.len() > MAX_BYTES {
+        return Err(AppError::Invalid("export is too large"));
+    }
+    let (stem, ext) = safe_name(name)?;
+    for n in 1..1000 {
+        let file = if n == 1 {
+            format!("{stem}.{ext}")
+        } else {
+            format!("{stem} ({n}).{ext}")
+        };
+        let path = dir.join(file);
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut f) => {
+                f.write_all(bytes)?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Err(AppError::Invalid("too many files with that name"))
+}
+
+pub fn downloads_dir() -> AppResult<PathBuf> {
+    home::home_dir()
+        .map(|h| h.join("Downloads"))
+        .filter(|d| d.is_dir())
+        .ok_or(AppError::Invalid("Downloads folder not found"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_sanitised_and_limited_to_images() {
+        assert_eq!(
+            safe_name("public schema.svg").unwrap(),
+            ("public-schema".to_owned(), "svg")
+        );
+        assert_eq!(safe_name("../../etc/passwd.png").unwrap().0, "etc-passwd");
+        assert_eq!(safe_name("...png").unwrap().0, "export");
+        assert!(safe_name("x.sh").is_err());
+        assert!(safe_name("noext").is_err());
+    }
+
+    #[test]
+    fn never_overwrites() {
+        let dir = std::env::temp_dir().join(format!("vaaradhi-export-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let a = save(&dir, "d.svg", b"one").unwrap();
+        let b = save(&dir, "d.svg", b"two").unwrap();
+        assert_eq!(a.file_name().unwrap(), "d.svg");
+        assert_eq!(b.file_name().unwrap(), "d (2).svg");
+        assert_eq!(std::fs::read(&a).unwrap(), b"one");
+        assert!(save(&dir, "big.png", &vec![0; MAX_BYTES + 1]).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

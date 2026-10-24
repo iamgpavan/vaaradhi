@@ -31,7 +31,7 @@ impl Conn {
     }
 
     /// Run blocking work on the connection off the session's async thread.
-    async fn run<T: Send + 'static>(
+    pub(super) async fn run<T: Send + 'static>(
         &self,
         f: impl FnOnce(&Connection) -> AppResult<T> + Send + 'static,
     ) -> AppResult<T> {
@@ -45,7 +45,7 @@ impl Conn {
     }
 }
 
-fn err(e: rusqlite::Error) -> AppError {
+pub(super) fn err(e: rusqlite::Error) -> AppError {
     if let rusqlite::Error::SqliteFailure(f, _) = &e
         && f.code == rusqlite::ErrorCode::OperationInterrupted
     {
@@ -439,7 +439,8 @@ impl Driver for SqliteDriver {
             SqlOp::TableStructure { schema, table } => structure(c, schema, table).await,
             SqlOp::Completions => completions(c).await,
             SqlOp::SchemaGraph { schema } => schema_graph(c, schema).await,
-            SqlOp::Databases | SqlOp::Overview => Err(unsupported()),
+            SqlOp::Overview => super::sqlite_overview::overview(c).await,
+            SqlOp::Databases => Err(unsupported()),
         }
     }
 }

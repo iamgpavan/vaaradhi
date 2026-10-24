@@ -804,3 +804,4 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .erd-key { display: inline-flex; color: var(--muted); }
 .erd-col { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .erd-type { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 11px ui-monospace, "SF Mono", Menlo, monospace; }
+.error-text { color: var(--danger); }

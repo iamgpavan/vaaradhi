@@ -3,6 +3,7 @@ mod commands;
 mod contract_tests;
 mod engine;
 mod error;
+mod export;
 mod history;
 mod probe;
 mod profiles;
@@ -62,6 +63,7 @@ pub fn run() {
             commands::saved_list,
             commands::saved_upsert,
             commands::saved_delete,
+            commands::export_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Vaaradhi");
