@@ -1,65 +1,59 @@
 import { useState } from "react";
-import { Loader2, Lock, Power, RotateCcw } from "lucide-react";
+import { Loader2, RotateCcw } from "lucide-react";
 import { ErrorBoundary } from "../ErrorBoundary";
 import type { SessionClient } from "../session";
-import type { Profile } from "../types";
-import { EngineIcon, EnvBadge } from "../ui";
 import { DatabasePicker } from "./DatabasePicker";
 import { MongoWorkspace } from "./MongoWorkspace";
 import { PgWorkspace } from "./PgWorkspace";
 import { RedisWorkspace } from "./RedisWorkspace";
 
 interface Props {
-  profile: Profile;
   client: SessionClient;
-  onDisconnect: () => void;
+  /** Only the visible tab handles global shortcuts. */
+  active: boolean;
+  onOpenInNewTab: (database: string) => void;
 }
 
-export function Workspace({ profile, client, onDisconnect }: Props) {
+export function Workspace({ client, active, onOpenInNewTab }: Props) {
   const [database, setDatabase] = useState(client.database);
   // Remount the engine view on switch so trees, keys and results reload.
   const viewKey = `${client.profileId}:${database ?? ""}`;
 
+  const picker =
+    client.engine !== "mongo" ? (
+      <DatabasePicker
+        client={client}
+        current={database}
+        active={active}
+        onSwitched={(db) => {
+          client.setDatabase(db);
+          setDatabase(db);
+        }}
+        onOpenInNewTab={onOpenInNewTab}
+      />
+    ) : null;
+
   return (
-    <div className={`workspace env-${profile.environment}`}>
-      <header className="ws-head" data-tauri-drag-region>
-        <EngineIcon engine={profile.engine} size="sm" />
-        <span className="ws-name">{profile.name}</span>
-        <EnvBadge env={profile.environment} />
-        {client.engine !== "mongo" && (
-          <DatabasePicker
-            client={client}
-            current={database}
-            onSwitched={(db) => {
-              client.database = db;
-              setDatabase(db);
-            }}
-          />
-        )}
-        <span className="ws-server muted">{client.info.server}</span>
-        {client.readOnly && (
-          <span className="ro-pill">
-            <Lock size={11} /> Read-only
-          </span>
-        )}
-        <span className="spacer" />
-        {client.status === "reconnecting" && (
-          <span className="conn-state warn">
-            <Loader2 size={12} className="spin" /> Reconnecting…
-          </span>
-        )}
-        {client.status === "lost" && (
-          <button className="conn-state danger" onClick={() => client.reconnect().catch(() => {})}>
-            <RotateCcw size={12} /> Connection lost · Retry
-          </button>
-        )}
-        <button className="btn ghost sm" onClick={onDisconnect}>
-          <Power size={12} /> Disconnect
-        </button>
-      </header>
-      <ErrorBoundary scope="this connection" resetKey={viewKey}>
-        {client.engine === "postgres" && <PgWorkspace key={viewKey} client={client} />}
-        {client.engine === "redis" && <RedisWorkspace key={viewKey} client={client} />}
+    <div className="workspace">
+      {client.status !== "ok" && (
+        <div className={`conn-banner ${client.status}`}>
+          {client.status === "reconnecting" ? (
+            <>
+              <Loader2 size={12} className="spin" /> Reconnecting…
+            </>
+          ) : (
+            <>
+              Connection lost
+              <button className="btn sm" onClick={() => client.reconnect().catch(() => {})}>
+                <RotateCcw size={12} /> Retry
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      <ErrorBoundary scope="this tab" resetKey={viewKey}>
+        {client.engine === "postgres" && <PgWorkspace key={viewKey} client={client} active={active} header={picker} />}
+        {client.engine === "redis" && <RedisWorkspace key={viewKey} client={client} header={picker} />}
         {client.engine === "mongo" && <MongoWorkspace key={viewKey} client={client} />}
       </ErrorBoundary>
     </div>

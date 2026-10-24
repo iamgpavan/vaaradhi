@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use russh::keys::PublicKey;
@@ -17,7 +17,7 @@ use crate::probe::{self, ProbeResult};
 use crate::profiles::{Engine, Profile, ProfileStore};
 use crate::secrets::{self, SecretKind, SecretsInput};
 use crate::session::{self, Op, Request, SessionTx};
-use crate::tunnel::{self, SshSecrets};
+use crate::tunnel::{self, SshSecrets, Tunnel};
 
 const MAX_SESSIONS: usize = 16;
 
@@ -27,6 +27,10 @@ pub struct AppState {
     /// Host keys seen during a failed connect, awaiting explicit user trust.
     pub pending_host_keys: Mutex<HashMap<(String, u16), PublicKey>>,
     pub sessions: Mutex<HashMap<Uuid, SessionEntry>>,
+    /// One SSH tunnel per server, shared by its sessions. Weak, so a tunnel
+    /// closes when its last session does. Keyed by profile and SSH settings, so
+    /// editing a profile's SSH config never reuses a stale tunnel.
+    pub tunnels: tokio::sync::Mutex<HashMap<(Uuid, String), Weak<Tunnel>>>,
 }
 
 pub struct SessionEntry {
@@ -175,6 +179,31 @@ fn find_profile(state: &AppState, id: Uuid) -> AppResult<Profile> {
         .ok_or(AppError::ProfileNotFound)
 }
 
+pub(crate) async fn shared_tunnel(
+    state: &AppState,
+    profile: &Profile,
+    secrets: &Secrets,
+) -> AppResult<Option<Arc<Tunnel>>> {
+    let (Some(id), Some(cfg)) = (profile.id, &profile.ssh) else {
+        return Ok(None);
+    };
+    let key = (id, serde_json::to_string(cfg)?);
+    let mut pool = state.tunnels.lock().await;
+    pool.retain(|_, t| t.strong_count() > 0);
+    if let Some(t) = pool.get(&key).and_then(Weak::upgrade)
+        && t.is_alive()
+    {
+        return Ok(Some(t));
+    }
+    let t = Arc::new(
+        Tunnel::open(cfg, &secrets.ssh, state.known_hosts.clone())
+            .await
+            .map_err(|e| remember_host_key(state, e))?,
+    );
+    pool.insert(key, Arc::downgrade(&t));
+    Ok(Some(t))
+}
+
 /// Open a live session for a saved profile. Secrets come only from the Keychain.
 #[tauri::command]
 pub async fn open_session(
@@ -195,7 +224,8 @@ pub async fn open_session(
     let secrets = resolve_all(&profile, &SecretsInput::default())?;
     let (engine, read_only) = (profile.engine, profile.read_only);
 
-    let (tx, ready) = session::spawn(profile, secrets, state.known_hosts.clone())?;
+    let tunnel = shared_tunnel(&state, &profile, &secrets).await?;
+    let (tx, ready) = session::spawn(profile, secrets, tunnel)?;
     let ready = ready
         .await
         .map_err(|_| AppError::Invalid("connection task failed"))?

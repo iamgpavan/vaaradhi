@@ -11,16 +11,21 @@ use serde_json::{Value as Json, json};
 use super::{MAX_ROWS, Node, Secrets, TIMEOUT, conn_err};
 use crate::error::{AppError, AppResult};
 use crate::profiles::{Profile, TlsMode};
-use crate::tunnel::Tunnel;
+use crate::tunnel::{LocalForward, Tunnel};
 
-pub async fn connect(p: &Profile, s: &Secrets, tunnel: Option<&mut Tunnel>) -> AppResult<Client> {
+/// The returned forward (if tunneled) must live as long as the client.
+pub async fn connect(
+    p: &Profile,
+    s: &Secrets,
+    tunnel: Option<&Tunnel>,
+) -> AppResult<(Client, Option<LocalForward>)> {
     let tunneled = tunnel.is_some();
-    let (host, port) = match tunnel {
-        Some(t) => (
-            "127.0.0.1".to_owned(),
-            t.forward_local(&p.host, p.port).await?,
-        ),
-        None => (p.host.clone(), p.port),
+    let (host, port, forward) = match tunnel {
+        Some(t) => {
+            let (port, fwd) = t.forward_local(&p.host, p.port).await?;
+            ("127.0.0.1".to_owned(), port, Some(fwd))
+        }
+        None => (p.host.clone(), p.port, None),
     };
     let mut opts = ClientOptions::builder()
         .hosts(vec![ServerAddress::Tcp {
@@ -52,7 +57,8 @@ pub async fn connect(p: &Profile, s: &Secrets, tunnel: Option<&mut Tunnel>) -> A
                 .build(),
         ),
     });
-    Client::with_options(opts).map_err(|e| conn_err("MongoDB", e))
+    let client = Client::with_options(opts).map_err(|e| conn_err("MongoDB", e))?;
+    Ok((client, forward))
 }
 
 fn mongo_err(e: mongodb::error::Error) -> AppError {

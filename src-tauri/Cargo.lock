@@ -5766,6 +5766,7 @@ dependencies = [
  "home",
  "keyring",
  "mongodb",
+ "rand 0.10.3",
  "russh",
  "rustls",
  "rustls-native-certs",

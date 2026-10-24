@@ -9,7 +9,14 @@ import { Editor } from "./Editor";
 
 const quote = (s: string) => `"${s.replace(/"/g, '""')}"`;
 
-export function PgWorkspace({ client }: { client: SessionClient }) {
+interface Props {
+  client: SessionClient;
+  active: boolean;
+  /** Rendered above the object tree (the database picker). */
+  header?: React.ReactNode;
+}
+
+export function PgWorkspace({ client, active, header }: Props) {
   const [sql, setSql] = useState("SELECT now();");
   const [result, setResult] = useState<ResultSet>();
   const [error, setError] = useState<string>();
@@ -38,14 +45,14 @@ export function PgWorkspace({ client }: { client: SessionClient }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey && e.key === "." && running) {
+      if (active && e.metaKey && e.key === "." && running) {
         e.preventDefault();
         client.cancel();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [running, client]);
+  }, [running, client, active]);
 
   const onOpen = (path: string[], node: TreeNode) => {
     setSelected(path.join("\u0000"));
@@ -59,6 +66,7 @@ export function PgWorkspace({ client }: { client: SessionClient }) {
   return (
     <div className="ws">
       <aside className="ws-side">
+        {header && <div className="ws-side-head">{header}</div>}
         <div className="ws-filter">
           <Search size={12} />
           <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter tables" spellCheck={false} />

@@ -26,6 +26,8 @@ export interface Profile {
   tls: TlsMode;
   readOnly: boolean;
   ssh?: SshConfig;
+  group?: string;
+  favorite?: boolean;
 }
 
 /** Write-only. The backend never returns secrets. */

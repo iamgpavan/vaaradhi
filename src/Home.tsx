@@ -1,0 +1,141 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Plus, Search, ShieldCheck, Star } from "lucide-react";
+import { Detail } from "./Detail";
+import type { SessionInfo } from "./api";
+import { EngineIcon, EnvBadge, Kbd } from "./ui";
+import type { Environment, Profile } from "./types";
+
+const ENV_RANK: Record<Environment, number> = { prod: 0, stage: 1, uat: 2, dev: 3, local: 4 };
+
+interface Props {
+  profiles: Profile[];
+  connected: Set<string>;
+  onConnected: (p: Profile, s: SessionInfo) => void;
+  onOpen: (p: Profile) => void;
+  onEdit: (p: Profile) => void;
+  onNew: () => void;
+  onToggleFavorite: (p: Profile) => void;
+}
+
+export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, onToggleFavorite }: Props) {
+  const [query, setQuery] = useState("");
+  const [selectedId, setSelectedId] = useState<string>();
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey && e.key === "k") {
+        e.preventDefault();
+        searchRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const sections = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const match = profiles
+      .filter((p) => !q || [p.name, p.host, p.group ?? "", p.environment].some((f) => f.toLowerCase().includes(q)))
+      .sort((a, b) => ENV_RANK[a.environment] - ENV_RANK[b.environment] || a.name.localeCompare(b.name));
+    const out: { title: string; items: Profile[] }[] = [];
+    const favs = match.filter((p) => p.favorite);
+    if (favs.length) out.push({ title: "Favorites", items: favs });
+    const groups = [...new Set(match.map((p) => p.group).filter(Boolean) as string[])].sort();
+    for (const g of groups) out.push({ title: g, items: match.filter((p) => p.group === g) });
+    const rest = match.filter((p) => !p.group);
+    if (rest.length) out.push({ title: groups.length ? "Other" : "Connections", items: rest });
+    return out;
+  }, [profiles, query]);
+
+  const selected = profiles.find((p) => p.id === selectedId);
+
+  if (profiles.length === 0) {
+    return (
+      <div className="empty">
+        <div className="mark">
+          <span>వా</span>
+        </div>
+        <h1>Vaaradhi</h1>
+        <p className="muted">One bridge to all your databases.</p>
+        <button className="btn primary lg" onClick={onNew}>
+          <Plus size={15} /> New connection
+        </button>
+        <p className="empty-foot muted">
+          <ShieldCheck size={13} /> Secrets in Keychain · Host keys verified · No telemetry
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="home">
+      <section className="home-list">
+        <header className="home-head" data-tauri-drag-region>
+          <div className="search home-search">
+            <Search size={13} />
+            <input ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search connections" spellCheck={false} />
+            <Kbd>⌘K</Kbd>
+          </div>
+          <button className="btn primary sm" onClick={onNew}>
+            <Plus size={13} /> New
+          </button>
+        </header>
+        <div className="home-sections">
+          {sections.map((sec) => (
+            <div key={sec.title} className="home-section">
+              <div className="group-title">{sec.title}</div>
+              {sec.items.map((p) => (
+                <div
+                  key={`${sec.title}:${p.id}`}
+                  role="button"
+                  tabIndex={0}
+                  className={`home-row ${selectedId === p.id ? "active" : ""}`}
+                  onClick={() => setSelectedId(p.id)}
+                  onDoubleClick={() => (connected.has(p.id!) ? onOpen(p) : setSelectedId(p.id))}
+                  onKeyDown={(e) => e.key === "Enter" && setSelectedId(p.id)}
+                >
+                  <button
+                    className={`star ${p.favorite ? "on" : ""}`}
+                    title={p.favorite ? "Remove from favorites" : "Add to favorites"}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleFavorite(p);
+                    }}
+                  >
+                    <Star size={13} />
+                  </button>
+                  <EngineIcon engine={p.engine} size="sm" />
+                  <span className="conn-name">{p.name}</span>
+                  {connected.has(p.id!) && <span className="live-dot ok" title="Connected" />}
+                  <span className="home-host muted mono">{p.ssh ? `${p.ssh.host} → ` : ""}{p.host}</span>
+                  <EnvBadge env={p.environment} />
+                </div>
+              ))}
+            </div>
+          ))}
+          {sections.length === 0 && <p className="muted pad">No connections match “{query}”</p>}
+        </div>
+      </section>
+      <section className="home-detail">
+        <div className="drag" data-tauri-drag-region />
+        {selected ? (
+          connected.has(selected.id!) ? (
+            <div className="empty small-empty">
+              <p className="muted">{selected.name} is connected.</p>
+              <button className="btn primary" onClick={() => onOpen(selected)}>
+                Open
+              </button>
+            </div>
+          ) : (
+            <Detail key={selected.id} profile={selected} onEdit={() => onEdit(selected)} onConnected={(s) => onConnected(selected, s)} />
+          )
+        ) : (
+          <div className="empty small-empty">
+            <p className="muted">Select a connection</p>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

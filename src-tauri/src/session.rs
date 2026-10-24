@@ -1,10 +1,11 @@
 //! Live connections. Each session is an actor on its own OS thread with a
-//! single-threaded runtime: it owns the tunnel and the driver, and serves one
+//! single-threaded runtime: it owns the driver (sharing the server's SSH tunnel),
+//! and serves one
 //! request at a time from the UI. Secrets are dropped once connected.
 
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::{AbortHandle, Aborted, abortable};
@@ -15,7 +16,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::engine::{self, Secrets, scrub};
 use crate::error::{AppError, AppResult};
 use crate::profiles::{Engine, Profile};
-use crate::tunnel::Tunnel;
+use crate::tunnel::{LocalForward, Tunnel};
 
 const OP_TIMEOUT: Duration = Duration::from_secs(150);
 const OPEN_TIMEOUT: Duration = Duration::from_secs(25);
@@ -71,7 +72,8 @@ pub type SessionTx = mpsc::UnboundedSender<Request>;
 enum Conn {
     Pg(tokio_postgres::Client),
     Redis(engine::redis::Conn),
-    Mongo(mongodb::Client),
+    /// The forward is only held, to keep the tunneled port open.
+    Mongo(mongodb::Client, #[allow(dead_code)] Option<LocalForward>),
 }
 
 /// Shared by the session's tasks. Lives on one thread, so `Rc`/`RefCell` suffice.
@@ -79,7 +81,7 @@ struct Shared {
     /// Serializes operations; `Cancel` bypasses it.
     conn: tokio::sync::Mutex<Conn>,
     profile: RefCell<Profile>,
-    tunnel: Option<Tunnel>,
+    tunnel: Option<Arc<Tunnel>>,
     inflight: RefCell<Option<InFlight>>,
     /// Set when the connection can no longer be trusted; the session then ends.
     broken: Cell<bool>,
@@ -94,10 +96,11 @@ struct InFlight {
 }
 
 /// Spawn a session thread. Resolves with the server version once connected.
+/// `tunnel` is the server's shared SSH tunnel, if the profile uses one.
 pub fn spawn(
     profile: Profile,
     secrets: Secrets,
-    known_hosts: PathBuf,
+    tunnel: Option<Arc<Tunnel>>,
 ) -> AppResult<(SessionTx, oneshot::Receiver<AppResult<Ready>>)> {
     let (tx, mut rx) = mpsc::unbounded_channel::<Request>();
     let (ready_tx, ready_rx) = oneshot::channel();
@@ -117,12 +120,12 @@ pub fn spawn(
             let local = tokio::task::LocalSet::new();
             local.block_on(&rt, async move {
                 let opened =
-                    tokio::time::timeout(OPEN_TIMEOUT, open(&profile, &secrets, known_hosts))
+                    tokio::time::timeout(OPEN_TIMEOUT, open(&profile, &secrets, tunnel.as_deref()))
                         .await
                         .unwrap_or(Err(AppError::Timeout))
                         .map_err(|e| scrub(e, &secrets));
                 drop(secrets);
-                let (tunnel, mut conn, server) = match opened {
+                let (mut conn, server) = match opened {
                     Ok(v) => v,
                     Err(e) => {
                         let _ = ready_tx.send(Err(e));
@@ -181,8 +184,8 @@ async fn run(
     let work = async {
         match op {
             Op::UseDatabase { name } => {
-                let r =
-                    use_database(&mut conn, &mut profile, sh.tunnel.as_ref(), secrets, name).await;
+                let r = use_database(&mut conn, &mut profile, sh.tunnel.as_deref(), secrets, name)
+                    .await;
                 if r.is_ok() {
                     *sh.profile.borrow_mut() = profile.clone();
                 }
@@ -220,7 +223,7 @@ async fn cancel(sh: &Shared) -> AppResult<Json> {
     };
     if let Some(token) = &inflight.pg_cancel {
         let profile = sh.profile.borrow().clone();
-        engine::pg::cancel(token, &profile, sh.tunnel.as_ref()).await?;
+        engine::pg::cancel(token, &profile, sh.tunnel.as_deref()).await?;
         // Keep tracking it so a second cancel can still abort client-side.
         *sh.inflight.borrow_mut() = Some(InFlight {
             reply: inflight.reply,
@@ -239,40 +242,35 @@ async fn cancel(sh: &Shared) -> AppResult<Json> {
     Ok(json!({ "cancelled": true }))
 }
 
-async fn open(
-    p: &Profile,
-    s: &Secrets,
-    known_hosts: PathBuf,
-) -> AppResult<(Option<Tunnel>, Conn, String)> {
-    let mut tunnel = match &p.ssh {
-        Some(cfg) => Some(Tunnel::open(cfg, &s.ssh, known_hosts).await?),
-        None => None,
-    };
+async fn open(p: &Profile, s: &Secrets, tunnel: Option<&Tunnel>) -> AppResult<(Conn, String)> {
+    if p.ssh.is_some() && tunnel.is_none() {
+        return Err(AppError::Invalid("SSH tunnel missing"));
+    }
     let (conn, server) = match p.engine {
         Engine::Postgres => {
-            let c = engine::pg::connect(p, s, tunnel.as_ref()).await?;
+            let c = engine::pg::connect(p, s, tunnel).await?;
             let v = engine::pg::version(&c).await?;
             (Conn::Pg(c), v)
         }
         Engine::Redis => {
-            let mut c = engine::redis::connect(p, s, tunnel.as_ref()).await?;
+            let mut c = engine::redis::connect(p, s, tunnel).await?;
             let v = engine::redis::version(&mut c).await?;
             (Conn::Redis(c), v)
         }
         Engine::Mongo => {
-            let c = engine::mongo::connect(p, s, tunnel.as_mut()).await?;
+            let (c, fwd) = engine::mongo::connect(p, s, tunnel).await?;
             let v = engine::mongo::version(&c).await?;
-            (Conn::Mongo(c), v)
+            (Conn::Mongo(c, fwd), v)
         }
     };
-    Ok((tunnel, conn, server))
+    Ok((conn, server))
 }
 
 async fn current_database(conn: &mut Conn, p: &Profile) -> Option<String> {
     match conn {
         Conn::Pg(c) => engine::pg::current_database(c).await.ok(),
         Conn::Redis(_) => Some(p.database.clone().unwrap_or_else(|| "0".into())),
-        Conn::Mongo(_) => p.database.clone(),
+        Conn::Mongo(..) => p.database.clone(),
     }
 }
 
@@ -303,7 +301,7 @@ async fn use_database(
             profile.database = Some(name.clone());
             Ok(json!({ "database": name }))
         }
-        Conn::Mongo(_) => Err(AppError::Invalid("pick a database in the sidebar")),
+        Conn::Mongo(..) => Err(AppError::Invalid("pick a database in the sidebar")),
     }
 }
 
@@ -327,9 +325,11 @@ async fn handle(conn: &mut Conn, p: &Profile, op: Op) -> AppResult<Json> {
         (Conn::Redis(c), Op::Query { text }) => {
             Ok(json!({ "reply": engine::redis::command(c, &text, p.read_only).await? }))
         }
-        (Conn::Mongo(c), Op::Browse { path }) => to_json(engine::mongo::browse(c, p, &path).await?),
+        (Conn::Mongo(c, _), Op::Browse { path }) => {
+            to_json(engine::mongo::browse(c, p, &path).await?)
+        }
         (
-            Conn::Mongo(c),
+            Conn::Mongo(c, _),
             Op::Find {
                 db,
                 collection,
@@ -363,7 +363,7 @@ mod live {
         let local = tokio::task::LocalSet::new();
         local
             .run_until(async move {
-                let (_t, conn, _) = open(&p, &no_secrets(), std::env::temp_dir()).await.unwrap();
+                let (conn, _) = open(&p, &no_secrets(), None).await.unwrap();
                 f(conn, p).await;
             })
             .await;
@@ -577,7 +577,7 @@ mod live {
             std::env::var("USER").ok(),
             Some("postgres"),
         );
-        let (tx, ready) = spawn(p, no_secrets(), std::env::temp_dir()).unwrap();
+        let (tx, ready) = spawn(p, no_secrets(), None).unwrap();
         ready.await.unwrap().unwrap();
         let call = |op: Op| {
             let (reply, rx) = oneshot::channel();

@@ -28,12 +28,14 @@ const blank: Profile = {
 
 interface Props {
   initial?: Profile;
+  /** Existing group names, for suggestions. */
+  groups?: string[];
   onClose: () => void;
   onSaved: (p: Profile) => void;
   onDeleted: () => void;
 }
 
-export function ConnectionSheet({ initial, onClose, onSaved, onDeleted }: Props) {
+export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDeleted }: Props) {
   const [p, setP] = useState<Profile>(initial ?? blank);
   const [secrets, setSecrets] = useState<SecretsInput>({});
   const [busy, setBusy] = useState(false);
@@ -129,7 +131,15 @@ export function ConnectionSheet({ initial, onClose, onSaved, onDeleted }: Props)
             <Row label="Name">
               <input value={p.name} onChange={(e) => set("name", e.target.value)} placeholder="orders-stage" required maxLength={64} autoFocus />
             </Row>
-            <Row label="Environment">
+            <Row label="Group">
+              <input value={p.group ?? ""} onChange={(e) => set("group", e.target.value || undefined)} placeholder="e.g. Analytics, Payments" maxLength={40} list="vaaradhi-groups" />
+              <datalist id="vaaradhi-groups">
+                {groups.map((g) => (
+                  <option key={g} value={g} />
+                ))}
+              </datalist>
+            </Row>
+                        <Row label="Environment">
               <div className="seg">
                 {ENVS.map((env) => (
                   <button type="button" key={env} className={`${p.environment === env ? "on" : ""} env-${env}`} onClick={() => set("environment", env)}>

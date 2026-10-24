@@ -32,6 +32,12 @@ export class SessionClient {
     return this.info.engine;
   }
 
+  /** Record a database switch (used to restore on reconnect and to label the tab). */
+  setDatabase(db: string) {
+    this.database = db;
+    this.onChange();
+  }
+
   private setStatus(s: SessionStatus) {
     this.status = s;
     this.onChange();

@@ -5,6 +5,8 @@ mod probe;
 mod profiles;
 mod secrets;
 mod session;
+#[cfg(test)]
+mod ssh_tests;
 mod tls;
 mod tunnel;
 
@@ -28,6 +30,7 @@ pub fn run() {
                 known_hosts: data_dir.join("known_hosts"),
                 pending_host_keys: Mutex::new(HashMap::new()),
                 sessions: Mutex::new(HashMap::new()),
+                tunnels: tokio::sync::Mutex::new(HashMap::new()),
             });
 
             #[cfg(target_os = "macos")]

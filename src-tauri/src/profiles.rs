@@ -75,6 +75,11 @@ pub struct Profile {
     pub read_only: bool,
     #[serde(default)]
     pub ssh: Option<SshConfig>,
+    /// Free-form folder on the home screen, e.g. "Analytics".
+    #[serde(default)]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub favorite: bool,
 }
 
 impl Profile {
@@ -85,6 +90,14 @@ impl Profile {
 
     fn validate(&mut self) -> AppResult<()> {
         self.name = self.name.trim().to_owned();
+        self.group = self
+            .group
+            .take()
+            .map(|g| g.trim().to_owned())
+            .filter(|g| !g.is_empty());
+        if self.group.as_ref().is_some_and(|g| g.len() > 40) {
+            return Err(AppError::Invalid("group must be at most 40 characters"));
+        }
         self.host = self.host.trim().to_owned();
         if self.name.is_empty() || self.name.len() > 64 {
             return Err(AppError::Invalid("name must be 1-64 characters"));
@@ -195,6 +208,8 @@ mod tests {
             tls: TlsMode::default(),
             read_only: false,
             ssh: None,
+            group: None,
+            favorite: false,
         }
     }
 

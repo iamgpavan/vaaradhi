@@ -86,9 +86,10 @@ pub struct SshSecrets {
     pub key_passphrase: Option<Zeroizing<String>>,
 }
 
+/// An authenticated SSH connection. Shared (via `Arc`) by every session on the
+/// same server; the SSH connection closes when the last user drops it.
 pub struct Tunnel {
     handle: Arc<Handle<Verifier>>,
-    forwarder: Option<JoinHandle<()>>,
 }
 
 impl Tunnel {
@@ -134,7 +135,6 @@ impl Tunnel {
         authenticate(&mut handle, cfg, secrets).await?;
         Ok(Self {
             handle: Arc::new(handle),
-            forwarder: None,
         })
     }
 
@@ -158,14 +158,18 @@ impl Tunnel {
         Ok(ch.into_stream())
     }
 
+    pub fn is_alive(&self) -> bool {
+        !self.handle.is_closed()
+    }
+
     /// Forward an ephemeral loopback port to `host:port`, for drivers that cannot
-    /// take a custom stream. Lives until the tunnel is dropped.
-    pub async fn forward_local(&mut self, host: &str, port: u16) -> AppResult<u16> {
+    /// take a custom stream. Lives as long as the returned guard.
+    pub async fn forward_local(&self, host: &str, port: u16) -> AppResult<(u16, LocalForward)> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let local_port = listener.local_addr()?.port();
         let handle = self.handle.clone();
         let host = host.to_owned();
-        self.forwarder = Some(tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             while let Ok((mut socket, _)) = listener.accept().await {
                 let handle = handle.clone();
                 let host = host.clone();
@@ -179,16 +183,17 @@ impl Tunnel {
                     }
                 });
             }
-        }));
-        Ok(local_port)
+        });
+        Ok((local_port, LocalForward(task)))
     }
 }
 
-impl Drop for Tunnel {
+/// Stops a local port forward when dropped.
+pub struct LocalForward(JoinHandle<()>);
+
+impl Drop for LocalForward {
     fn drop(&mut self) {
-        if let Some(f) = self.forwarder.take() {
-            f.abort();
-        }
+        self.0.abort();
     }
 }
 

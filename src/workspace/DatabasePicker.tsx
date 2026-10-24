@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, Database, Loader2 } from "lucide-react";
+import { Check, ChevronDown, Database, Loader2, SquarePlus } from "lucide-react";
 import { asApiError } from "../api";
 import type { SessionClient } from "../session";
 import { Kbd } from "../ui";
@@ -13,11 +13,14 @@ interface DbEntry {
 interface Props {
   client: SessionClient;
   current?: string;
+  /** Only the visible tab listens for ⌘K. */
+  active: boolean;
   onSwitched: (database: string) => void;
+  onOpenInNewTab: (database: string) => void;
 }
 
 /** TablePlus-style database switcher (⌘K). */
-export function DatabasePicker({ client, current, onSwitched }: Props) {
+export function DatabasePicker({ client, current, active, onSwitched, onOpenInNewTab }: Props) {
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<DbEntry[]>();
   const [query, setQuery] = useState("");
@@ -28,6 +31,7 @@ export function DatabasePicker({ client, current, onSwitched }: Props) {
   const isRedis = client.engine === "redis";
 
   useEffect(() => {
+    if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey && e.key === "k") {
         e.preventDefault();
@@ -37,7 +41,12 @@ export function DatabasePicker({ client, current, onSwitched }: Props) {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, []);
+  }, [active]);
+
+  const openInTab = (name: string) => {
+    setOpen(false);
+    onOpenInNewTab(name);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -99,11 +108,15 @@ export function DatabasePicker({ client, current, onSwitched }: Props) {
                   } else if (e.key === "ArrowUp") {
                     e.preventDefault();
                     setCursor((c) => Math.max(c - 1, 0));
-                  } else if (e.key === "Enter" && shown[cursor]) pick(shown[cursor].name);
+                  } else if (e.key === "Enter" && shown[cursor]) {
+                    if (e.altKey || e.metaKey) openInTab(shown[cursor].name);
+                    else pick(shown[cursor].name);
+                  }
                 }}
                 placeholder={isRedis ? "Switch Redis database…" : "Switch database…"}
                 spellCheck={false}
               />
+              <span className="palette-hint">↵ switch · ⌥↵ new tab</span>
               <Kbd>esc</Kbd>
             </div>
             <div className="palette-list">
@@ -123,6 +136,17 @@ export function DatabasePicker({ client, current, onSwitched }: Props) {
                   <span className="palette-name">{isRedis ? `db${d.name}` : d.name}</span>
                   {isRedis && <span className="palette-meta">{d.keys ? `${d.keys.toLocaleString()} keys` : "empty"}</span>}
                   {busy === d.name ? <Loader2 size={13} className="spin" /> : d.name === current && <Check size={13} className="palette-check" />}
+                  <span
+                    role="button"
+                    className="palette-newtab"
+                    title="Open in new tab (⌥↵)"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openInTab(d.name);
+                    }}
+                  >
+                    <SquarePlus size={13} />
+                  </span>
                 </button>
               ))}
               {list && shown.length === 0 && <div className="palette-msg muted">No databases match</div>}

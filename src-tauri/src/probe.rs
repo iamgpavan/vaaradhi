@@ -22,7 +22,7 @@ pub struct ProbeResult {
 /// Must run inside a `LocalSet`.
 pub async fn probe(p: &Profile, s: &Secrets, app_known_hosts: PathBuf) -> AppResult<ProbeResult> {
     let started = Instant::now();
-    let mut tunnel = match &p.ssh {
+    let tunnel = match &p.ssh {
         Some(cfg) => Some(Tunnel::open(cfg, &s.ssh, app_known_hosts).await?),
         None => None,
     };
@@ -36,7 +36,8 @@ pub async fn probe(p: &Profile, s: &Secrets, app_known_hosts: PathBuf) -> AppRes
                     .await
             }
             Engine::Mongo => {
-                engine::mongo::version(&engine::mongo::connect(p, s, tunnel.as_mut()).await?).await
+                let (client, _forward) = engine::mongo::connect(p, s, tunnel.as_ref()).await?;
+                engine::mongo::version(&client).await
             }
         }
     }
@@ -72,6 +73,8 @@ pub(crate) mod live {
             tls: TlsMode::Disable,
             read_only: true,
             ssh: None,
+            group: None,
+            favorite: false,
         }
     }
 

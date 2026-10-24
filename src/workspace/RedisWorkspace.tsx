@@ -34,7 +34,7 @@ const fmtTtl = (ms: number) => {
   return `${Math.round(s / 86400)}d`;
 };
 
-export function RedisWorkspace({ client }: { client: SessionClient }) {
+export function RedisWorkspace({ client, header }: { client: SessionClient; header?: React.ReactNode }) {
   const [pattern, setPattern] = useState("*");
   const [keys, setKeys] = useState<KeyInfo[]>([]);
   const [cursor, setCursor] = useState<string>("0");
@@ -82,6 +82,7 @@ export function RedisWorkspace({ client }: { client: SessionClient }) {
   return (
     <div className="ws">
       <aside className="ws-side">
+        {header && <div className="ws-side-head">{header}</div>}
         <form
           className="ws-filter"
           onSubmit={(e) => {
