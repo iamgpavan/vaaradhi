@@ -55,6 +55,8 @@ export interface EngineInfo {
   databases: boolean;
   /** Supports the `overview` op (server and database snapshot tab). */
   overview?: boolean;
+  /** Supports the `schemaGraph` op (ER diagram tab). */
+  diagram?: boolean;
   /** EXPLAIN syntax for the query tab. */
   explain?: { plain: string; analyze?: string };
   /** Connection form hints for the database and user fields. */
@@ -65,7 +67,7 @@ export interface EngineInfo {
 
 export const ENGINES: Record<Engine, EngineInfo> = {
   postgres: {
-    label: "PostgreSQL", model: "sql", defaultPort: 5432, network: true, databases: true, overview: true,
+    label: "PostgreSQL", model: "sql", defaultPort: 5432, network: true, databases: true, overview: true, diagram: true,
     explain: { plain: "EXPLAIN ", analyze: "EXPLAIN (ANALYZE, BUFFERS) " },
     form: { databasePlaceholder: "postgres" },
   },
@@ -75,7 +77,7 @@ export const ENGINES: Record<Engine, EngineInfo> = {
     form: { databasePlaceholder: "optional" },
   },
   sqlite: {
-    label: "SQLite", model: "sql", defaultPort: 0, network: false, databases: false,
+    label: "SQLite", model: "sql", defaultPort: 0, network: false, databases: false, diagram: true,
     explain: { plain: "EXPLAIN QUERY PLAN " },
     form: { databasePlaceholder: "optional" },
   },

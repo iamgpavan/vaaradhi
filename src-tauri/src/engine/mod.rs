@@ -5,6 +5,7 @@
 
 pub mod danger;
 pub mod driver;
+pub mod graph;
 pub mod mongo;
 pub mod mysql_db;
 pub mod pg;

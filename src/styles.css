@@ -764,3 +764,45 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .btn.danger-solid { background: var(--danger); color: #fff; border-color: transparent; }
 .btn.danger-solid:hover { filter: brightness(1.08); }
+
+/* ---------- Schema diagram ---------- */
+.diagram { flex: 1; display: flex; flex-direction: column; min-height: 0; position: relative; background: var(--bg); }
+.diagram-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
+.diagram-bar select, .diagram-bar input:not([type="checkbox"]) { height: 28px; }
+.diagram-bar select { width: auto; background-position: calc(100% - 15px) 12px, calc(100% - 11px) 12px; }
+.diagram-focus { display: flex; align-items: center; gap: 4px; width: 280px; }
+.diagram-count { margin-left: auto; white-space: nowrap; }
+.diagram-large { flex-direction: column; gap: 10px; text-align: center; }
+.diagram-hint { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); pointer-events: none; white-space: nowrap; }
+.diagram .react-flow {
+  flex: 1;
+  --xy-background-color: transparent;
+  --xy-background-pattern-color: var(--line-strong);
+  --xy-edge-stroke: var(--muted);
+  --xy-edge-stroke-selected: var(--accent);
+  --xy-minimap-background-color: var(--bg-subtle);
+  --xy-minimap-mask-background-color: rgb(127 127 127 / 0.14);
+  --xy-minimap-node-background-color: var(--line-strong);
+  --xy-controls-button-background-color: var(--bg);
+  --xy-controls-button-background-color-hover: var(--bg-subtle);
+  --xy-controls-button-color: var(--text-2);
+  --xy-controls-button-border-color: var(--line);
+  --xy-controls-box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
+}
+.diagram .react-flow__minimap { border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; }
+.react-flow__edge.hot .react-flow__edge-path { stroke: var(--accent); stroke-width: 2; }
+.erd-node { box-sizing: border-box; display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font-size: 12px; overflow: hidden; box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
+.react-flow__node.selected .erd-node { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.erd-node.external { border-style: dashed; }
+.erd-node .react-flow__handle { opacity: 0; pointer-events: none; }
+.erd-head { display: flex; align-items: center; gap: 6px; height: 34px; flex-shrink: 0; padding: 0 10px; font-weight: 600; background: var(--bg-subtle); border-bottom: 1px solid var(--line); color: var(--text); }
+.erd-head svg { color: var(--muted); flex-shrink: 0; }
+.erd-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.erd-schema { margin-left: auto; font-weight: 400; color: var(--muted); }
+/* Zoomed out: the name fills the box so it stays readable. */
+.erd-node.far .erd-head { flex: 1; justify-content: center; font-size: 22px; border-bottom: 0; }
+.erd-cols { list-style: none; margin: 0; padding: 3px 0; }
+.erd-cols li { display: grid; grid-template-columns: 12px 1fr auto; align-items: center; gap: 6px; height: 22px; padding: 0 10px; }
+.erd-key { display: inline-flex; color: var(--muted); }
+.erd-col { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.erd-type { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 11px ui-monospace, "SF Mono", Menlo, monospace; }

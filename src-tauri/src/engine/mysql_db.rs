@@ -520,7 +520,7 @@ impl Driver for MysqlDriver {
             SqlOp::TableRows { query } => table_rows(c, &query).await,
             SqlOp::TableStructure { schema, table } => structure(c, &schema, &table).await,
             SqlOp::Completions => completions(c).await,
-            SqlOp::Databases | SqlOp::Overview => Err(unsupported()),
+            SqlOp::Databases | SqlOp::Overview | SqlOp::SchemaGraph { .. } => Err(unsupported()),
         }
     }
 }

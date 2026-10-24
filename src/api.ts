@@ -68,6 +68,7 @@ export type Op =
     }
   | { op: "tableStructure"; schema: string; table: string }
   | { op: "overview" }
+  | { op: "schemaGraph"; schema: string }
   | { op: "completions" };
 
 export interface HistoryEntry {

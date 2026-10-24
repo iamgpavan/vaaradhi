@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Code2, Gauge, Plus, Search, Table2, X } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Code2, Gauge, Network, Plus, Search, Table2, X } from "lucide-react";
 import { api, asApiError, type SessionInfo, type TreeNode } from "../api";
 import { ErrorBoundary } from "../ErrorBoundary";
 import type { SessionClient } from "../session";
@@ -10,10 +10,14 @@ import { OverviewDoc } from "./OverviewDoc";
 import { QueryDoc } from "./QueryDoc";
 import { TableDoc } from "./TableDoc";
 
+// The diagram pulls in React Flow and the ELK layout engine; load them on first use.
+const DiagramDoc = lazy(() => import("./diagram/DiagramDoc"));
+
 type Doc =
   | { id: string; db: string; kind: "query"; title: string; sql: string }
   | { id: string; db: string; kind: "table"; schema: string; table: string }
-  | { id: string; db: string; kind: "overview" };
+  | { id: string; db: string; kind: "overview" }
+  | { id: string; db: string; kind: "diagram" };
 
 type Remembered = { db: string; kind: "query" } | { db: string; kind: "table"; schema: string; table: string };
 
@@ -32,12 +36,15 @@ function saveDocs(pid: string, docs: Doc[]) {
     const all = JSON.parse(localStorage.getItem(DOCS_KEY) ?? "{}");
     // Query text is never persisted: it can contain sensitive literals. The
     // overview tab is not remembered: it opens with every connection anyway.
-    all[pid] = docs.filter((d) => d.kind !== "overview").map((d) => (d.kind === "table" ? { db: d.db, kind: d.kind, schema: d.schema, table: d.table } : { db: d.db, kind: d.kind }));
+    all[pid] = docs.filter((d) => d.kind === "table" || d.kind === "query").map((d) => (d.kind === "table" ? { db: d.db, kind: d.kind, schema: d.schema, table: d.table } : { db: d.db, kind: d.kind }));
     localStorage.setItem(DOCS_KEY, JSON.stringify(all));
   } catch {
     /* best-effort */
   }
 }
+
+const docTitle = (d: Doc) =>
+  d.kind === "table" ? `${d.schema}.${d.table}` : d.kind === "query" ? d.title : d.kind === "overview" ? "Overview" : "Schema diagram";
 
 let seq = 0;
 const nextId = () => `d${++seq}`;
@@ -143,6 +150,12 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
     else openDoc({ id: nextId(), db: sideDb, kind: "overview" });
   };
 
+  const openDiagram = () => {
+    const existing = docs.find((d) => d.kind === "diagram" && d.db === sideDb);
+    if (existing) setActive(existing.id);
+    else openDoc({ id: nextId(), db: sideDb, kind: "diagram" });
+  };
+
   const closeDoc = (id: string) => {
     const idx = docs.findIndex((d) => d.id === id);
     if (idx < 0) return;
@@ -244,10 +257,10 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
               aria-selected={d.id === active}
               className={`tab ${d.id === active ? "active" : ""}`}
               onMouseDown={(e) => (e.button === 1 ? closeDoc(d.id) : activate(d.id))}
-              title={d.kind === "table" ? `${d.db} · ${d.schema}.${d.table}` : `${d.db} · ${d.kind === "query" ? d.title : "Overview"}`}
+              title={`${d.db} · ${docTitle(d)}`}
             >
-              {d.kind === "table" ? <Table2 size={12} className="tab-icon" /> : d.kind === "overview" ? <Gauge size={12} className="tab-icon" /> : <Code2 size={12} className="tab-icon" />}
-              <span className="tab-label">{d.kind === "table" ? d.table : d.kind === "query" ? d.title : "Overview"}</span>
+              {d.kind === "table" ? <Table2 size={12} className="tab-icon" /> : d.kind === "overview" ? <Gauge size={12} className="tab-icon" /> : d.kind === "diagram" ? <Network size={12} className="tab-icon" /> : <Code2 size={12} className="tab-icon" />}
+              <span className="tab-label">{d.kind === "table" ? d.table : docTitle(d)}</span>
               {d.db !== sideDb && <span className="tab-db">{d.db}</span>}
               <span className={`tab-dot ${clients[d.db]?.status ?? "reconnecting"}`} />
               <button className="tab-close" aria-label="Close tab" onMouseDown={(e) => e.stopPropagation()} onClick={() => closeDoc(d.id)}>
@@ -261,6 +274,11 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
           {caps.overview && (
             <button className="tab-new" onClick={openOverview} title="Overview">
               <Gauge size={13} />
+            </button>
+          )}
+          {caps.diagram && (
+            <button className="tab-new" onClick={openDiagram} title="Schema diagram">
+              <Network size={13} />
             </button>
           )}
         </div>
@@ -293,6 +311,10 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
                     <TableDoc client={client} schema={d.schema} table={d.table} />
                   ) : d.kind === "overview" ? (
                     <OverviewDoc client={client} />
+                  ) : d.kind === "diagram" ? (
+                    <Suspense fallback={<div className="result-empty muted">Loading diagram…</div>}>
+                      <DiagramDoc client={client} onOpenTable={openTable} />
+                    </Suspense>
                   ) : (
                     <QueryDoc
                       client={client}

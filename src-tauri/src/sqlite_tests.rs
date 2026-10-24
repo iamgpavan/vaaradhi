@@ -265,3 +265,40 @@ async fn sqlite_never_creates_files_and_rejects_directories() {
         session::spawn(profile(&std::env::temp_dir(), false), secrets(), None).unwrap();
     assert!(ready.await.unwrap().is_err());
 }
+
+#[tokio::test]
+async fn sqlite_schema_graph_has_tables_columns_and_foreign_keys() {
+    let path = fixture();
+    let (tx, ready) = session::spawn(profile(&path, true), secrets(), None).unwrap();
+    ready.await.unwrap().unwrap();
+    let g = call(&tx, json!({ "op": "schemaGraph", "schema": "main" }))
+        .await
+        .unwrap();
+    let tables: Vec<&str> = g["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(tables, ["orders", "users"]);
+    assert_eq!(g["tables"][1]["columns"][0]["name"], "id");
+    assert_eq!(g["tables"][1]["columns"][0]["pk"], true);
+    assert_eq!(g["tables"][1]["columns"][1]["nullable"], false);
+    assert_eq!(g["edges"].as_array().unwrap().len(), 1);
+    let e = &g["edges"][0];
+    assert_eq!(
+        (
+            &e["fromTable"],
+            &e["fromColumns"][0],
+            &e["toTable"],
+            &e["toColumns"][0]
+        ),
+        (
+            &json!("orders"),
+            &json!("user_id"),
+            &json!("users"),
+            &json!("id")
+        )
+    );
+    assert_eq!(g["truncated"], false);
+}

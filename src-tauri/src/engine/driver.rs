@@ -96,6 +96,10 @@ pub enum SqlOp {
     Databases,
     /// Server and database snapshot, as display-ready sections.
     Overview,
+    /// Tables, columns and foreign keys of one schema, for the ER diagram.
+    SchemaGraph {
+        schema: String,
+    },
 }
 
 #[cfg(test)]

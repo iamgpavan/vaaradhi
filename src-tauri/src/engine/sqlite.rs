@@ -12,6 +12,7 @@ use rusqlite::{Connection, InterruptHandle, OpenFlags, params_from_iter};
 use serde_json::{Value as Json, json};
 
 use super::driver::{Canceller, Driver, SqlOp, parse_op, to_json, unsupported};
+use super::graph::{GraphColumn, GraphEdge, SchemaGraph};
 use super::sqlgen::{self, Column, Dialect, Flavor, Param, RowsQuery};
 use super::{MAX_ROWS, Node, clip};
 use crate::error::{AppError, AppResult};
@@ -167,6 +168,80 @@ fn columns(db: &Connection, schema: &str, table: &str) -> AppResult<Vec<Column>>
         return Err(AppError::Invalid("table not found or has no columns"));
     }
     Ok(cols)
+}
+
+/// Tables, columns and foreign keys of one attached database, in two queries.
+pub async fn schema_graph(c: &Conn, schema: String) -> AppResult<Json> {
+    c.run(move |db| {
+        let mut g = SchemaGraph::default();
+        let sql = format!(
+            "SELECT m.name, m.type, p.name, p.type, p.\"notnull\", p.pk
+             FROM {}.sqlite_schema m JOIN pragma_table_info(m.name, ?1) p
+             WHERE m.type IN ('table','view') AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
+             ORDER BY m.name, p.cid",
+            quote(&schema)
+        );
+        let mut st = db.prepare(&sql).map_err(err)?;
+        let mut rows = st.query([&schema]).map_err(err)?;
+        while let Some(r) = rows.next().map_err(err)? {
+            let (table, kind, name, ty): (String, String, String, String) = (
+                r.get(0).map_err(err)?,
+                r.get(1).map_err(err)?,
+                r.get(2).map_err(err)?,
+                r.get(3).map_err(err)?,
+            );
+            let (not_null, pk): (bool, i64) = (r.get(4).map_err(err)?, r.get(5).map_err(err)?);
+            let kind = if kind == "view" { "view" } else { "table" };
+            g.push_column(
+                &schema,
+                &table,
+                kind,
+                GraphColumn {
+                    name,
+                    ty: if ty.is_empty() { "any".into() } else { ty },
+                    pk: pk > 0,
+                    nullable: !not_null,
+                },
+            );
+        }
+        let sql = format!(
+            "SELECT m.name, f.id, f.\"table\", f.\"from\", f.\"to\"
+             FROM {}.sqlite_schema m JOIN pragma_foreign_key_list(m.name, ?1) f
+             WHERE m.type = 'table' ORDER BY m.name, f.id, f.seq",
+            quote(&schema)
+        );
+        let mut st = db.prepare(&sql).map_err(err)?;
+        let mut rows = st.query([&schema]).map_err(err)?;
+        let mut last: Option<(String, i64)> = None;
+        while let Some(r) = rows.next().map_err(err)? {
+            let (table, id, target, from, to): (String, i64, String, String, Option<String>) = (
+                r.get(0).map_err(err)?,
+                r.get(1).map_err(err)?,
+                r.get(2).map_err(err)?,
+                r.get(3).map_err(err)?,
+                r.get(4).map_err(err)?,
+            );
+            let key = Some((table.clone(), id));
+            if last != key {
+                g.edges.push(GraphEdge {
+                    name: format!("{table}_fk{id}"),
+                    from_schema: schema.clone(),
+                    from_table: table,
+                    from_columns: Vec::new(),
+                    to_schema: schema.clone(),
+                    to_table: target,
+                    to_columns: Vec::new(),
+                });
+                last = key;
+            }
+            let e = g.edges.last_mut().unwrap();
+            e.from_columns.push(from);
+            e.to_columns.push(to.unwrap_or_default());
+        }
+        g.fill_implicit_targets();
+        to_json(g)
+    })
+    .await
 }
 
 /// Run one statement; at most MAX_ROWS rows are returned.
@@ -363,6 +438,7 @@ impl Driver for SqliteDriver {
             SqlOp::TableRows { query } => table_rows(c, query).await,
             SqlOp::TableStructure { schema, table } => structure(c, schema, table).await,
             SqlOp::Completions => completions(c).await,
+            SqlOp::SchemaGraph { schema } => schema_graph(c, schema).await,
             SqlOp::Databases | SqlOp::Overview => Err(unsupported()),
         }
     }

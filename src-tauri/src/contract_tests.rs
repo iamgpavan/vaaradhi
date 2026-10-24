@@ -167,3 +167,49 @@ async fn mongo_honours_the_driver_contract() {
     })
     .await;
 }
+
+#[tokio::test]
+#[ignore]
+async fn postgres_schema_graph_reads_tables_and_foreign_keys() {
+    // Temporary tables live in this session's own schema, so nothing persists.
+    let mut p = local(
+        Engine::Postgres,
+        5432,
+        std::env::var("USER").ok(),
+        Some("postgres"),
+    );
+    p.read_only = false;
+    let tx = open(p).await;
+    call(
+        &tx,
+        &query(
+            "CREATE TEMP TABLE g_users (id int PRIMARY KEY, name text NOT NULL);
+             CREATE TEMP TABLE g_orders (id int PRIMARY KEY, user_id int REFERENCES g_users, note text)",
+        ),
+    )
+    .await
+    .unwrap();
+    let r = call(
+        &tx,
+        &query("SELECT nspname FROM pg_namespace WHERE oid = pg_my_temp_schema()"),
+    )
+    .await
+    .unwrap();
+    let schema = r["rows"][0][0].as_str().unwrap().to_owned();
+    let g = call(&tx, &json!({ "op": "schemaGraph", "schema": schema }))
+        .await
+        .unwrap();
+    let names: Vec<&str> = g["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["g_orders", "g_users"]);
+    assert_eq!(g["tables"][1]["columns"][0]["pk"], true);
+    assert_eq!(g["tables"][0]["columns"][2]["nullable"], true);
+    let e = &g["edges"][0];
+    assert_eq!(e["fromColumns"], json!(["user_id"]));
+    assert_eq!(e["toTable"], "g_users");
+    assert_eq!(e["toColumns"], json!(["id"]));
+}
