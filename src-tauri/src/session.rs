@@ -946,4 +946,80 @@ mod live {
         )
         .await;
     }
+
+    #[tokio::test]
+    #[ignore]
+    async fn redis_user_without_info_permission_can_still_connect() {
+        crate::tls::install_default_provider();
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                // Temporary ACL user that may do everything except INFO; removed at the end.
+                let admin_p = local_profile(Engine::Redis, 6379, None);
+                let (mut admin, _) = open(&admin_p, &no_secrets(), None).await.unwrap();
+                let Conn::Redis(a) = &mut admin else {
+                    unreachable!()
+                };
+                let setup = a
+                    .call(&[
+                        "ACL",
+                        "SETUSER",
+                        "vaaradhi_noinfo",
+                        "reset",
+                        "on",
+                        ">t3st-pw",
+                        "~*",
+                        "&*",
+                        "+@all",
+                        "-info",
+                    ])
+                    .await
+                    .unwrap();
+                assert!(!matches!(setup, engine::redis::Resp::Error(_)), "{setup:?}");
+
+                let p = local_profile(Engine::Redis, 6379, Some("vaaradhi_noinfo".into()));
+                let secrets = Secrets {
+                    db_password: Some(zeroize::Zeroizing::new("t3st-pw".into())),
+                    ssh: crate::tunnel::SshSecrets {
+                        password: None,
+                        key_passphrase: None,
+                    },
+                };
+                let result = async {
+                    let (mut c, server) = open(&p, &secrets, None).await?;
+                    assert_eq!(server, "Redis (version hidden by ACL)");
+                    let dbs = handle(&mut c, &p, Op::Databases).await?;
+                    assert!(dbs.as_array().unwrap().len() >= 16);
+                    let err = handle(&mut c, &p, Op::RedisInfo).await.unwrap_err();
+                    assert!(err.to_string().contains("not allowed to run INFO"), "{err}");
+                    let pong = handle(
+                        &mut c,
+                        &p,
+                        Op::Query {
+                            text: "PING".into(),
+                            confirmed: false,
+                        },
+                    )
+                    .await?;
+                    assert_eq!(pong["reply"], "PONG");
+                    Ok::<_, AppError>(())
+                }
+                .await;
+
+                let Conn::Redis(a) = &mut admin else {
+                    unreachable!()
+                };
+                a.call(&["ACL", "DELUSER", "vaaradhi_noinfo"])
+                    .await
+                    .unwrap();
+                result.unwrap();
+            })
+            .await;
+    }
+
+    fn local_profile(engine: Engine, port: u16, user: Option<String>) -> Profile {
+        let mut p = local(engine, port, user, None);
+        p.read_only = true;
+        p
+    }
 }

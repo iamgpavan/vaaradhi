@@ -111,9 +111,11 @@ pub async fn databases(c: &mut Conn, current: &str) -> AppResult<Json> {
         _ => None,
     }
     .unwrap_or(16);
-    let keyspace = ok(c.call(&["INFO", "keyspace"]).await?)?
-        .text()
-        .unwrap_or_default();
+    // Key counts are optional: restricted users may not run INFO.
+    let keyspace = match c.call(&["INFO", "keyspace"]).await? {
+        Resp::Error(_) => String::new(),
+        r => r.text().unwrap_or_default(),
+    };
     let keys_in = |i: u16| {
         keyspace.lines().find_map(|l| {
             let rest = l.strip_prefix(&format!("db{i}:keys="))?;
@@ -218,10 +220,24 @@ fn ok(r: Resp) -> AppResult<Resp> {
     }
 }
 
+/// Restricted ACL users (e.g. managed Redis) are often denied INFO.
+fn is_noperm(e: &str) -> bool {
+    e.starts_with("NOPERM")
+}
+
 pub async fn version(c: &mut Conn) -> AppResult<String> {
-    let info = ok(c.call(&["INFO", "server"]).await?)?
-        .text()
-        .unwrap_or_default();
+    let info = match c.call(&["INFO", "server"]).await? {
+        Resp::Error(e) if is_noperm(&e) => {
+            // Still prove the session works; PING may itself be restricted, which is fine.
+            if let Resp::Error(e) = c.call(&["PING"]).await?
+                && !is_noperm(&e)
+            {
+                return Err(AppError::Connection(format!("Redis: {e}")));
+            }
+            return Ok("Redis (version hidden by ACL)".into());
+        }
+        r => ok(r)?.text().unwrap_or_default(),
+    };
     let v = info
         .lines()
         .find_map(|l| {
@@ -408,7 +424,15 @@ fn flat_map(r: &Resp) -> Json {
 
 /// INFO, parsed into sections.
 pub async fn info(c: &mut Conn) -> AppResult<Json> {
-    let text = ok(c.call(&["INFO"]).await?)?.text().unwrap_or_default();
+    let text = match c.call(&["INFO"]).await? {
+        Resp::Error(e) if is_noperm(&e) => {
+            return Err(AppError::Connection(
+                "This Redis user is not allowed to run INFO, so server details are unavailable."
+                    .into(),
+            ));
+        }
+        r => ok(r)?.text().unwrap_or_default(),
+    };
     let mut sections = serde_json::Map::new();
     let mut current = String::from("misc");
     for line in text.lines() {
