@@ -5,6 +5,7 @@ import { queryWithConfirm, useConfirm } from "../Confirm";
 import { JsonTree } from "../mongo/JsonTree";
 import { OverviewDoc } from "../pg/OverviewDoc";
 import type { SessionClient } from "../session";
+import { PANES, Splitter, usePaneWidth } from "../Splitter";
 import { RedisInfo } from "./RedisInfo";
 import { streamFields } from "./streamFields";
 
@@ -119,6 +120,7 @@ export function buildTree(keys: KeyInfo[]): KeyFolder {
 function Keys({ client, header }: { client: SessionClient; header?: React.ReactNode }) {
   const [pattern, setPattern] = useState("*");
   const [kind, setKind] = useState("");
+  const pane = usePaneWidth(PANES.sidebar);
   const [keys, setKeys] = useState<KeyInfo[]>([]);
   const [cursor, setCursor] = useState<string>("0");
   const [scanning, setScanning] = useState(false);
@@ -200,7 +202,8 @@ function Keys({ client, header }: { client: SessionClient; header?: React.ReactN
   );
 
   return (
-    <div className="ws">
+    <div className="ws" style={pane.columns}>
+      <Splitter state={pane} label="Resize sidebar" />
       <aside className="ws-side">
         {header && <div className="ws-side-head">{header}</div>}
         <form

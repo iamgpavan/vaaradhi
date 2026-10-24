@@ -7,6 +7,7 @@ import { JsonTree } from "../mongo/JsonTree";
 import { documentsToGrid, toMongoFilter, type FieldTypes } from "../mongo/mongoFilter";
 import { FilterBar } from "../pg/FilterBar";
 import { OverviewDoc } from "../pg/OverviewDoc";
+import { PANES, Splitter, usePaneWidth } from "../Splitter";
 import type { SessionClient } from "../session";
 import { Tree } from "../Tree";
 import { Kbd } from "../ui";
@@ -40,13 +41,15 @@ type View = { kind: "collection"; target: Target } | { kind: "overview" } | { ki
 export function MongoWorkspace({ client }: { client: SessionClient; header?: React.ReactNode }) {
   const [view, setView] = useState<View>();
   const [treeFilter, setTreeFilter] = useState("");
+  const pane = usePaneWidth(PANES.sidebar);
   const target = view?.kind === "collection" ? view.target : undefined;
   const setTarget = (t: Target) => setView({ kind: "collection", target: t });
 
   const load = useCallback((path: string[]) => client.call<TreeNode[]>({ op: "browse", path }), [client]);
 
   return (
-    <div className="ws">
+    <div className="ws" style={pane.columns}>
+      <Splitter state={pane} label="Resize sidebar" />
       <aside className="ws-side">
         <div className="ws-side-actions">
           <button className={`btn sm ghost ${view?.kind === "overview" ? "on" : ""}`} onClick={() => setView({ kind: "overview" })}>

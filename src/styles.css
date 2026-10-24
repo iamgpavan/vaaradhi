@@ -302,7 +302,7 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .ro-pill { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 10px; font-size: 11px; font-weight: 600; color: var(--warn); background: var(--warn-soft); }
 .live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
 
-.ws { flex: 1; min-height: 0; display: grid; grid-template-columns: 260px 1fr; }
+.ws { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: 260px 1fr; }
 .ws-side { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; background: var(--bg-subtle); }
 .ws-filter { display: flex; align-items: center; gap: 7px; margin: 10px; padding: 0 4px 0 9px; height: 28px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--bg); color: var(--muted); }
 .ws-filter input { all: unset; flex: 1; min-width: 0; color: var(--text); font-size: 12.5px; }
@@ -465,7 +465,7 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .rail-status.lost { background: var(--danger); }
 .rail-count { position: absolute; top: 26px; right: 10px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px; background: var(--text); color: var(--bg); font-size: 9.5px; font-weight: 700; line-height: 15px; text-align: center; box-sizing: border-box; }
 
-.home { display: grid; grid-template-columns: minmax(340px, 440px) 1fr; height: 100%; min-height: 0; }
+.home { position: relative; display: grid; grid-template-columns: minmax(340px, 440px) 1fr; height: 100%; min-height: 0; }
 .home-list { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
 .home-head { display: flex; align-items: center; gap: 8px; height: 52px; flex-shrink: 0; padding: 0 12px 0 14px; border-bottom: 1px solid var(--line); }
 .home-search { flex: 1; margin: 0; }
@@ -518,7 +518,7 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .toast.error { color: var(--danger); }
 
 /* ---------- Milestone B: documents, grid, filters, inspector ---------- */
-.pgc { flex: 1; min-height: 0; display: grid; grid-template-columns: 260px 1fr; }
+.pgc { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: 260px 1fr; }
 .pgc-main, .session-tabs { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .session-tabs { flex: 1; }
 .tab-icon { color: var(--muted); flex-shrink: 0; }
@@ -546,14 +546,16 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .dg-cell.null { color: var(--muted); font-style: italic; }
 .dg-num { position: sticky; left: 0; z-index: 1; text-align: right; color: var(--muted); background: var(--bg-subtle); font-size: 11px; }
 .dg-head .dg-num { z-index: 3; }
-.dg-th { position: relative; display: flex; align-items: center; gap: 6px; font: 600 11.5px/28px "Inter Variable", system-ui; color: var(--text-2); user-select: none; }
+/* overflow stays visible so the resize handle is not clipped; the name and type clip themselves. */
+.dg-th { position: relative; overflow: visible; display: flex; align-items: center; gap: 6px; font: 600 11.5px/28px "Inter Variable", system-ui; color: var(--text-2); user-select: none; }
 .dg-th.sortable:hover { color: var(--text); background: var(--bg-hover); }
 .dg-th-name { overflow: hidden; text-overflow: ellipsis; }
 .dg-th-type { font: 400 10px ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted); overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; }
 .dg-sort { display: inline-flex; align-items: center; color: var(--accent); margin-left: auto; }
 .dg-sort sub { font-size: 9px; }
-.dg-resize { position: absolute; right: -3px; top: 0; bottom: 0; width: 7px; cursor: col-resize; z-index: 4; }
-.dg-resize:hover { background: var(--accent-soft); }
+.dg-resize { position: absolute; right: -5px; top: 0; bottom: 0; width: 9px; cursor: col-resize; z-index: 4; touch-action: none; }
+.dg-resize::after { content: ""; position: absolute; top: 4px; bottom: 4px; left: 3px; width: 3px; border-radius: 2px; background: transparent; transition: background 0.12s; }
+.dg-resize:hover::after, .dg-resize:active::after { background: var(--accent); }
 .dg-empty { position: absolute; top: 60px; left: 0; right: 0; text-align: center; color: var(--muted); font-family: "Inter Variable", system-ui; }
 
 /* Inspector */
@@ -847,3 +849,12 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .info-table.packed td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .info-table.packed th:not(:first-child) { text-align: right; }
 .info-bar-cell { display: inline-block; vertical-align: middle; margin-right: 8px; }
+
+/* ---------- Pane splitters ---------- */
+/* A 9px grab area centred on the pane border; the line itself stays the border. */
+.splitter { position: absolute; top: 0; bottom: 0; width: 9px; margin-left: -5px; z-index: 20; cursor: col-resize; touch-action: none; }
+.splitter::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: transparent; transition: background 0.12s; }
+.splitter:hover::after, .splitter:focus-visible::after, body.resizing .splitter::after { left: 3px; width: 3px; background: var(--accent); }
+.splitter:focus-visible { outline: none; }
+/* While dragging anything: keep the resize cursor and stop text selection. */
+body.resizing, body.resizing * { cursor: col-resize !important; user-select: none !important; }

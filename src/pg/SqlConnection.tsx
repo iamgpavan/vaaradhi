@@ -3,6 +3,7 @@ import { Code2, Gauge, Network, Plus, Search, Table2, X } from "lucide-react";
 import { api, asApiError, type SessionInfo, type TreeNode } from "../api";
 import { ErrorBoundary } from "../ErrorBoundary";
 import type { SessionClient } from "../session";
+import { PANES, Splitter, usePaneWidth } from "../Splitter";
 import { ENGINES } from "../types";
 import { Tree } from "../Tree";
 import { DatabasePicker } from "../workspace/DatabasePicker";
@@ -65,6 +66,7 @@ interface Props {
 /** Any SQL engine: sidebar tree for one database + document tabs (tables, queries) across databases. */
 export function SqlConnection({ profileId, initial, visible, makeClient, onSummary }: Props) {
   const caps = ENGINES[initial.engine];
+  const pane = usePaneWidth(PANES.sidebar);
   // Engines without a database picker keep everything on one session (key "").
   const initialDb = caps.databases ? (initial.database ?? "postgres") : "";
   const [clients, setClients] = useState<Record<string, SessionClient>>({ [initialDb]: initial });
@@ -203,7 +205,8 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
   );
 
   return (
-    <div className="pgc">
+    <div className="pgc" style={pane.columns}>
+      <Splitter state={pane} label="Resize sidebar" />
       <aside className="ws-side">
         <div className="ws-side-head">
           {sideClient && caps.databases && (

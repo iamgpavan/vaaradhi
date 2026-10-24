@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Search, ShieldCheck, Star } from "lucide-react";
 import { Detail } from "./Detail";
+import { PANES, Splitter, usePaneWidth } from "./Splitter";
 import type { SessionInfo } from "./api";
 import { EngineIcon, EnvBadge, Kbd } from "./ui";
 import type { Environment, Profile } from "./types";
@@ -20,6 +21,7 @@ interface Props {
 export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, onToggleFavorite }: Props) {
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string>();
+  const pane = usePaneWidth(PANES.home);
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -69,7 +71,8 @@ export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, 
   }
 
   return (
-    <div className="home">
+    <div className="home" style={pane.columns}>
+      <Splitter state={pane} label="Resize connection list" />
       <section className="home-list">
         <header className="home-head" data-tauri-drag-region>
           <div className="search home-search">

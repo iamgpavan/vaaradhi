@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type MouseEvent } from "react";
+import { useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { columnWidth, MIN_COL, shortType } from "./columns";
@@ -56,17 +56,25 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
     }
   };
 
-  const startResize = (e: MouseEvent, name: string, start: number) => {
+  // Pointer capture keeps the drag even when the pointer leaves the handle or the window.
+  const startResize = (e: PointerEvent<HTMLSpanElement>, name: string, start: number) => {
+    if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
+    const el = e.currentTarget;
+    el.setPointerCapture?.(e.pointerId);
     const x0 = e.clientX;
-    const move = (ev: globalThis.MouseEvent) => setWidths((w) => ({ ...w, [name]: Math.max(MIN_COL, start + ev.clientX - x0) }));
+    document.body.classList.add("resizing");
+    const move = (ev: globalThis.PointerEvent) => setWidths((w) => ({ ...w, [name]: Math.max(MIN_COL, start + ev.clientX - x0) }));
     const up = () => {
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      document.body.classList.remove("resizing");
     };
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
   };
 
   return (
@@ -94,7 +102,7 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
                 )}
                 <span
                   className="dg-resize"
-                  onMouseDown={(e) => startResize(e, c.name, colWidths[i])}
+                  onPointerDown={(e) => startResize(e, c.name, colWidths[i])}
                   onClick={(e) => e.stopPropagation()}
                   onDoubleClick={() => setWidths(({ [c.name]: _, ...rest }) => rest)}
                   title="Drag to resize, double-click to fit"
