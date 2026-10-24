@@ -16,6 +16,7 @@ import {
 
 const ENGINES = Object.keys(ENGINE_INFO) as Engine[];
 const ENVS: Environment[] = ["local", "dev", "uat", "stage", "prod"];
+const ENV_LABEL: Record<Environment, string> = { local: "Local", dev: "Dev", uat: "UAT", stage: "Stage", prod: "Prod" };
 
 const blank: Profile = {
   name: "",
@@ -146,7 +147,7 @@ export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDele
                 {ENVS.map((env) => (
                   <button type="button" key={env} className={`${p.environment === env ? "on" : ""} env-${env}`} onClick={() => set("environment", env)}>
                     <span className={`dot env-${env}`} />
-                    {env}
+                    {ENV_LABEL[env]}
                   </button>
                 ))}
               </div>
