@@ -13,6 +13,7 @@ Each milestone ships independently with tests; the app stays usable throughout.
 | F | Security: dangerous-query guard, optional Touch ID write unlock, Touch ID for prod secrets, encrypted history, pinned CI actions + cargo-deny, idle lock | interleaved |
 | G | Release pipeline, app icon, install guide ✅; signing/notarisation ready (needs Apple secrets); auto-update after repo is public | ✅ partial |
 | R | Architecture: `Driver` interface, single engine registry (backend + UI), shared driver contract tests, architecture + "adding a database" docs | ✅ |
+| V | Glass appearance (default) with Solid toggle in the rail; follows macOS Reduce transparency | ✅ |
 | U | UI polish from screenshot review: unified title bar + slim rail, two-pane home, SQL tree/tabs/grid sizing, Redis/Mongo single tab row, stream + JSON rendering, collapsible console | next |
 
 ## Layout target

@@ -1,0 +1,49 @@
+/* ---------- Glass appearance ----------
+ * The window is transparent with a native macOS blur behind it (lib.rs).
+ * Panels get translucent tints, strongest where data is read (grid, editor),
+ * lightest on navigation. Sticky headers stay near-opaque so rows never show
+ * through them. Environment colours (prod/stage edges, badges) are untouched.
+ */
+:root[data-appearance="glass"] {
+  --sidebar: rgb(246 246 247 / 0.4);
+  --bg: rgb(255 255 255 / 0.78);
+  --bg-subtle: rgb(247 247 248 / 0.58);
+  --line: rgb(0 0 0 / 0.09);
+  --data-bg: rgb(255 255 255 / 0.9);
+  --sticky-bg: rgb(247 247 248 / 0.97);
+  --float-bg: rgb(255 255 255 / 0.72);
+  --glass-edge: inset 0 1px 0 rgb(255 255 255 / 0.6);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-appearance="glass"] {
+    --sidebar: rgb(20 20 23 / 0.32);
+    --bg: rgb(17 17 19 / 0.72);
+    --bg-subtle: rgb(26 26 30 / 0.5);
+    --line: rgb(255 255 255 / 0.09);
+    --data-bg: rgb(17 17 19 / 0.9);
+    --sticky-bg: rgb(26 26 30 / 0.97);
+    --float-bg: rgb(30 30 34 / 0.7);
+    --glass-edge: inset 0 1px 0 rgb(255 255 255 / 0.07);
+  }
+}
+
+/* Where data is read: nearly opaque. */
+[data-appearance="glass"] :is(.dg, .grid-wrap, .sqled, .structure, .value-body, .docs, .console) {
+  background: var(--data-bg);
+}
+[data-appearance="glass"] :is(.dg-head, .dg-num, .grid th, .grid .rownum) {
+  background: var(--sticky-bg);
+}
+
+/* Floating surfaces blur the app content beneath them. Kept off large scrolling
+ * regions: backdrop blur is expensive there. */
+[data-appearance="glass"] :is(.sheet, .palette, .confirm, .sqled-menu, .toast) {
+  background: var(--float-bg);
+  -webkit-backdrop-filter: blur(28px) saturate(1.6);
+  backdrop-filter: blur(28px) saturate(1.6);
+  box-shadow: var(--shadow-sheet), var(--glass-edge);
+}
+[data-appearance="glass"] .sheet-foot {
+  background: transparent;
+}

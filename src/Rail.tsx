@@ -1,4 +1,6 @@
-import { House, Plus } from "lucide-react";
+import { useState } from "react";
+import { Droplet, House, Plus, Square } from "lucide-react";
+import { applyAppearance, loadAppearance, type Appearance } from "./appearance";
 import type { SessionClient } from "./session";
 import type { Profile } from "./types";
 import { EngineIcon } from "./ui";
@@ -13,6 +15,12 @@ interface Props {
 
 /** Far-left rail: Home, then one tile per open connection (⌘1–9). */
 export function Rail({ open, active, onHome, onSelect, onNew }: Props) {
+  const [appearance, setAppearance] = useState<Appearance>(loadAppearance);
+  const toggleAppearance = () => {
+    const next = appearance === "glass" ? "solid" : "glass";
+    applyAppearance(next);
+    setAppearance(next);
+  };
   return (
     <nav className="rail" aria-label="Open connections">
       <div className="rail-drag" data-tauri-drag-region />
@@ -35,6 +43,14 @@ export function Rail({ open, active, onHome, onSelect, onNew }: Props) {
           </button>
         ))}
       </div>
+      <button
+        className="rail-btn"
+        onClick={toggleAppearance}
+        title={appearance === "glass" ? "Appearance: Glass (switch to Solid)" : "Appearance: Solid (switch to Glass)"}
+        aria-label="Toggle glass appearance"
+      >
+        {appearance === "glass" ? <Droplet size={16} /> : <Square size={16} />}
+      </button>
       <button className="rail-btn" onClick={onNew} title="New connection (⌘N)">
         <Plus size={17} />
       </button>
