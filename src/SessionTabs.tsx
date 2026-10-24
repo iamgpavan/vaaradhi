@@ -72,7 +72,10 @@ export function SessionTabs({ profileId, initial, visible, makeClient, onSummary
     [profileId, makeClient],
   );
 
+  const didRestore = useRef(false);
   useEffect(() => {
+    if (didRestore.current) return; // StrictMode runs effects twice in dev
+    didRestore.current = true;
     const dbs = loadDbs(profileId);
     let skipped = false;
     for (const db of dbs.slice(0, MAX_TABS)) {
@@ -86,7 +89,6 @@ export function SessionTabs({ profileId, initial, visible, makeClient, onSummary
   }, []);
 
   useEffect(() => saveDbs(profileId, tabs));
-  useEffect(() => () => tabsRef.current.forEach((t) => t.client.close()), []);
 
   const status: SessionClient["status"] = tabs.some((t) => t.client.status === "lost") ? "lost" : tabs.some((t) => t.client.status === "reconnecting") ? "reconnecting" : "ok";
   useEffect(() => onSummary({ count: tabs.length, status }), [tabs.length, status, onSummary]);

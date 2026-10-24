@@ -249,7 +249,8 @@ pub async fn session_call(state: State<'_, AppState>, session_id: Uuid, op: Op) 
     let (tx, profile_id) = lock(&state.sessions)?
         .get(&session_id)
         .map(|e| (e.tx.clone(), e.profile_id))
-        .ok_or(AppError::Invalid("connection closed"))?;
+        // Unknown id = session already gone; "disconnected" makes the client reopen it.
+        .ok_or_else(|| AppError::Disconnected("session not found".into()))?;
     // Reconnecting ops get secrets straight from the Keychain; the session never keeps them.
     let secrets = match op {
         Op::UseDatabase { .. } => {

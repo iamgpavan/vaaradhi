@@ -87,8 +87,11 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
     [profileId, makeClient],
   );
 
-  // Restore remembered documents once.
+  // Restore remembered documents once (StrictMode runs effects twice in dev).
+  const didRestore = useRef(false);
   useEffect(() => {
+    if (didRestore.current) return;
+    didRestore.current = true;
     const remembered = loadDocs(profileId).slice(0, MAX_DOCS);
     if (!remembered.length) return;
     const restored: Doc[] = remembered.map((r) =>
@@ -104,8 +107,8 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
 
   useEffect(() => saveDocs(profileId, docs), [profileId, docs]);
 
-  // Close every session when the connection view goes away.
-  useEffect(() => () => Object.values(clientsRef.current).forEach((c) => c.close()), []);
+  // Sessions are closed by the app on Disconnect (it tracks every client it made);
+  // closing them in unmount cleanup breaks under StrictMode's mount/unmount/mount.
 
   const all = Object.values(clients);
   const status: SessionClient["status"] = all.some((c) => c.status === "lost") ? "lost" : all.some((c) => c.status === "reconnecting") ? "reconnecting" : "ok";

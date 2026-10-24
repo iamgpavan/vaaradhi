@@ -36,10 +36,17 @@ export default function App() {
 
   // Stable per profile so child effects don't re-run every render.
   const makers = useMemo(() => new Map<string, (info: SessionInfo) => SessionClient>(), []);
+  // Every client made for a connection, so Disconnect can close them all.
+  const clientsByConn = useMemo(() => new Map<string, Set<SessionClient>>(), []);
   const makerFor = (pid: string) => {
     let m = makers.get(pid);
     if (!m) {
-      m = (info: SessionInfo) => new SessionClient(info, pid, rerender);
+      m = (info: SessionInfo) => {
+        const c = new SessionClient(info, pid, rerender);
+        if (!clientsByConn.has(pid)) clientsByConn.set(pid, new Set());
+        clientsByConn.get(pid)!.add(c);
+        return c;
+      };
       makers.set(pid, m);
     }
     return m;
@@ -63,10 +70,12 @@ export default function App() {
 
   // Unmounting the ConnectionView closes all of its sessions.
   const disconnect = useCallback((pid: string) => {
+    clientsByConn.get(pid)?.forEach((c) => c.close());
+    clientsByConn.delete(pid);
     setConns(({ [pid]: _, ...rest }) => rest);
     setOrder((o) => o.filter((x) => x !== pid));
     setView((v) => (v === pid ? "home" : v));
-  }, []);
+  }, [clientsByConn]);
 
   // Production connections close after 15 idle minutes, so an unattended Mac
   // never sits on an open production session.
