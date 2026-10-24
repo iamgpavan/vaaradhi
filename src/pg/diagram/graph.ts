@@ -21,6 +21,8 @@ export interface GraphEdge {
   toSchema: string;
   toTable: string;
   toColumns: string[];
+  /** Guessed from field names and sampled values (MongoDB), not declared. */
+  inferred?: boolean;
 }
 
 /** Above this many tables the diagram opens in focus mode. */

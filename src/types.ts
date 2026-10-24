@@ -87,7 +87,7 @@ export const ENGINES: Record<Engine, EngineInfo> = {
     databaseName: (n) => `db${n}`,
   },
   mongo: {
-    label: "MongoDB", model: "document", defaultPort: 27017, network: true, databases: false,
+    label: "MongoDB", model: "document", defaultPort: 27017, network: true, databases: false, overview: true, diagram: true,
     form: { databasePlaceholder: "admin" },
   },
 };

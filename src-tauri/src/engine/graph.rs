@@ -49,6 +49,9 @@ pub struct GraphEdge {
     pub to_schema: String,
     pub to_table: String,
     pub to_columns: Vec<String>,
+    /// Guessed from field names and sampled values (MongoDB), not declared.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub inferred: bool,
 }
 
 impl SchemaGraph {
@@ -155,6 +158,7 @@ pub async fn postgres(c: &Client, schema: &str) -> AppResult<SchemaGraph> {
             to_table: r.get(4),
             from_columns: r.get(5),
             to_columns: r.get(6),
+            inferred: false,
         })
         .collect();
     Ok(g)
@@ -202,6 +206,7 @@ mod tests {
             to_schema: "main".into(),
             to_table: "users".into(),
             to_columns: vec![String::new()],
+            inferred: false,
         });
         g.fill_implicit_targets();
         assert_eq!(g.edges[0].to_columns, ["id"]);

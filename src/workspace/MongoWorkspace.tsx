@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Eye, Loader2, Play, Plus, Search, Trash2 } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowDown, ArrowUp, Eye, Gauge, Loader2, Network, Play, Plus, Search, Trash2 } from "lucide-react";
 import { asApiError, type TreeNode } from "../api";
 import { DataGrid } from "../grid/DataGrid";
 import { Inspector } from "../grid/Inspector";
 import { JsonTree } from "../mongo/JsonTree";
 import { documentsToGrid, toMongoFilter, type FieldTypes } from "../mongo/mongoFilter";
 import { FilterBar } from "../pg/FilterBar";
+import { OverviewDoc } from "../pg/OverviewDoc";
 import type { SessionClient } from "../session";
 import { Tree } from "../Tree";
 import { Kbd } from "../ui";
+
+// Loaded on first use, as in SQL connections.
+const DiagramDoc = lazy(() => import("../pg/diagram/DiagramDoc"));
 
 type Doc = Record<string, unknown>;
 interface FindResult {
@@ -30,15 +34,28 @@ interface IndexInfo {
 
 type Target = { db: string; collection: string };
 
+/** What the main pane shows: one collection, or a server-wide view. */
+type View = { kind: "collection"; target: Target } | { kind: "overview" } | { kind: "diagram" };
+
 export function MongoWorkspace({ client }: { client: SessionClient; header?: React.ReactNode }) {
-  const [target, setTarget] = useState<Target>();
+  const [view, setView] = useState<View>();
   const [treeFilter, setTreeFilter] = useState("");
+  const target = view?.kind === "collection" ? view.target : undefined;
+  const setTarget = (t: Target) => setView({ kind: "collection", target: t });
 
   const load = useCallback((path: string[]) => client.call<TreeNode[]>({ op: "browse", path }), [client]);
 
   return (
     <div className="ws">
       <aside className="ws-side">
+        <div className="ws-side-actions">
+          <button className={`btn sm ghost ${view?.kind === "overview" ? "on" : ""}`} onClick={() => setView({ kind: "overview" })}>
+            <Gauge size={12} /> Overview
+          </button>
+          <button className={`btn sm ghost ${view?.kind === "diagram" ? "on" : ""}`} onClick={() => setView({ kind: "diagram" })}>
+            <Network size={12} /> Diagram
+          </button>
+        </div>
         <div className="ws-filter">
           <Search size={12} />
           <input value={treeFilter} onChange={(e) => setTreeFilter(e.target.value)} placeholder="Filter collections" spellCheck={false} />
@@ -51,7 +68,13 @@ export function MongoWorkspace({ client }: { client: SessionClient; header?: Rea
         />
       </aside>
       <section className="ws-main">
-        {target ? (
+        {view?.kind === "overview" ? (
+          <OverviewDoc client={client} />
+        ) : view?.kind === "diagram" ? (
+          <Suspense fallback={<div className="result-empty muted">Loading diagram…</div>}>
+            <DiagramDoc client={client} onOpenTable={(db, collection) => setTarget({ db, collection })} />
+          </Suspense>
+        ) : target ? (
           <CollectionView key={`${target.db}.${target.collection}`} client={client} target={target} />
         ) : (
           <div className="result-empty muted">Pick a collection</div>

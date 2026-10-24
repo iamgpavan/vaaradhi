@@ -96,6 +96,7 @@ fn group_foreign_keys(rows: impl Iterator<Item = Vec<String>>) -> Vec<GraphEdge>
                 to_schema: ts,
                 to_table: tt,
                 to_columns: vec![tc],
+                inferred: false,
             }),
         }
     }

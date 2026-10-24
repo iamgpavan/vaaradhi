@@ -35,7 +35,7 @@ export function diagramSvg(layout: Layout, boxes: Box[], links: Link[], dark: bo
       const pts = layout.routes.get(l.id) ?? [];
       d = pts.map((pt, i) => `${i ? "L" : "M"}${pt.x},${pt.y}`).join(" ");
     }
-    if (d) out.push(`<path d="${d}" fill="none" stroke="${c.edge}" stroke-width="1.25" marker-end="url(#a)"/>`);
+    if (d) out.push(`<path d="${d}" fill="none" stroke="${c.edge}" stroke-width="1.25"${l.edge.inferred ? ' stroke-dasharray="5 4"' : ""} marker-end="url(#a)"/>`);
   }
   for (const b of boxes) {
     const p = layout.pos.get(b.id);

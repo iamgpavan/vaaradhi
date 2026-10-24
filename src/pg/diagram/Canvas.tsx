@@ -161,7 +161,7 @@ export function Canvas({ layout, boxes, links, selected, onSelect, onOpen, rende
             </marker>
           </defs>
           {paths.map(({ l, d, hot }) => (
-            <g key={l.id} className={hot ? "erd-edge hot" : "erd-edge"}>
+            <g key={l.id} className={`erd-edge${hot ? " hot" : ""}${l.edge.inferred ? " inferred" : ""}`}>
               <path d={d} className="erd-edge-line" markerEnd={`url(#${hot ? "erd-arrow-hot" : "erd-arrow"})`} vectorEffect="non-scaling-stroke" />
               {/* Wider invisible stroke: an easier hover target for the tooltip. */}
               <path d={d} className="erd-edge-hit" vectorEffect="non-scaling-stroke">

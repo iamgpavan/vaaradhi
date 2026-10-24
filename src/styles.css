@@ -782,6 +782,7 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .erd-edge-line { fill: none; stroke: var(--muted); stroke-width: 1.25; opacity: 0.7; }
 .erd-edge-hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; }
 .erd-edge.hot .erd-edge-line { stroke: var(--accent); stroke-width: 2; opacity: 1; }
+.erd-edge.inferred .erd-edge-line { stroke-dasharray: 5 4; }
 .erd-arrow path { fill: var(--muted); }
 .erd-arrow.hot path { fill: var(--accent); }
 .erd-box { position: absolute; cursor: default; }
@@ -805,3 +806,6 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .erd-col { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .erd-type { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 11px ui-monospace, "SF Mono", Menlo, monospace; }
 .error-text { color: var(--danger); }
+.ws-side-actions { display: flex; gap: 4px; padding: 10px 10px 0; }
+.ws-side-actions .btn { flex: 1; justify-content: center; }
+.ws-side-actions .btn.on { background: var(--bg-active); color: var(--text); }

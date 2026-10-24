@@ -64,7 +64,7 @@ pub async fn connect(
     Ok((client, forward))
 }
 
-fn mongo_err(e: mongodb::error::Error) -> AppError {
+pub(super) fn mongo_err(e: mongodb::error::Error) -> AppError {
     conn_err("MongoDB", e)
 }
 
@@ -246,7 +246,7 @@ fn type_name(b: &Bson) -> &'static str {
     }
 }
 
-fn walk(
+pub(super) fn walk(
     prefix: &str,
     d: &Document,
     depth: usize,
@@ -370,6 +370,11 @@ enum MongoOp {
         db: String,
         collection: String,
     },
+    Overview,
+    /// `schema` is a database: the diagram's picker lists databases as schemas.
+    SchemaGraph {
+        schema: String,
+    },
 }
 
 impl MongoDriver {
@@ -425,6 +430,10 @@ impl Driver for MongoDriver {
             } => aggregate(c, &db, &collection, &pipeline, limit).await,
             MongoOp::SampleSchema { db, collection } => sample_schema(c, &db, &collection).await,
             MongoOp::Indexes { db, collection } => indexes(c, &db, &collection).await,
+            MongoOp::Overview => {
+                super::mongo_meta::overview(c, self.profile.database.as_deref()).await
+            }
+            MongoOp::SchemaGraph { schema } => super::mongo_meta::schema_graph(c, &schema).await,
         }
     }
 }

@@ -231,6 +231,7 @@ pub async fn schema_graph(c: &Conn, schema: String) -> AppResult<Json> {
                     to_schema: schema.clone(),
                     to_table: target,
                     to_columns: Vec::new(),
+                    inferred: false,
                 });
                 last = key;
             }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Download, Eye, KeyRound, Link2, Loader2, RefreshCw, Table2, X } from "lucide-react";
 import { asApiError, type TreeNode } from "../../api";
 import type { SessionClient } from "../../session";
+import { ENGINES } from "../../types";
 import { Canvas } from "./Canvas";
 import { diagramSvg, saveExport, svgToPng } from "./export";
 import { LARGE, MAX_COLUMNS, buildGraph, layout, tableId, type Box, type Layout, type Link, type SchemaGraph } from "./graph";
@@ -36,7 +37,8 @@ function renderBox(box: Box, detail: boolean) {
   );
 }
 
-const describe = (l: Link) => `${l.edge.fromTable}(${l.edge.fromColumns.join(", ")}) → ${l.edge.toTable}(${l.edge.toColumns.join(", ")})`;
+const describe = (l: Link) =>
+  `${l.edge.fromTable}(${l.edge.fromColumns.join(", ")}) → ${l.edge.toTable}(${l.edge.toColumns.join(", ")})${l.edge.inferred ? " · inferred from sampled documents" : ""}`;
 
 interface Props {
   client: SessionClient;
@@ -58,6 +60,7 @@ export default function DiagramDoc({ client, onOpenTable }: Props) {
   const [selected, setSelected] = useState<string>();
   const [reload, setReload] = useState(0);
   const listId = useId();
+  const noun = ENGINES[client.engine].model === "document" ? "collections" : "tables";
   const [exported, setExported] = useState<{ ok: boolean; text: string }>();
   const [exporting, setExporting] = useState(false);
 
@@ -65,7 +68,8 @@ export default function DiagramDoc({ client, onOpenTable }: Props) {
     client
       .call<TreeNode[]>({ op: "browse", path: [] })
       .then((nodes) => {
-        const names = nodes.filter((n) => n.kind === "schema").map((n) => n.name);
+        // SQL trees start with schemas; MongoDB's with databases.
+        const names = nodes.filter((n) => n.kind === "schema" || n.kind === "database").map((n) => n.name);
         setSchemas(names);
         // MySQL schemas are databases: start on the connection's own one.
         setSchema((cur) => cur ?? (client.database && names.includes(client.database) ? client.database : names[0]));
@@ -177,8 +181,8 @@ export default function DiagramDoc({ client, onOpenTable }: Props) {
           </div>
         )}
         <span className="muted small diagram-count">
-          {built && `${built.boxes.length} tables · ${built.links.length} relationships`}
-          {graph?.truncated && " · first 1000 tables only"}
+          {built && `${built.boxes.length} ${noun} · ${built.links.length} ${built.links.some((l) => l.edge.inferred) ? "inferred " : ""}relationships`}
+          {graph?.truncated && ` · first ${noun === "collections" ? 100 : 1000} ${noun} only`}
         </span>
         {exported && <span className={`small ${exported.ok ? "muted" : "error-text"}`}>{exported.text}</span>}
         {(["svg", "png"] as const).map((f) => (
@@ -198,22 +202,29 @@ export default function DiagramDoc({ client, onOpenTable }: Props) {
           <Loader2 size={14} className="spin" />
         </div>
       ) : graph.tables.length === 0 ? (
-        <div className="result-empty muted">No tables in this schema.</div>
+        <div className="result-empty muted">No {noun} here.</div>
       ) : !built ? (
         <div className="result-empty muted diagram-large">
-          <p>This schema has {graph.tables.length.toLocaleString()} tables. Pick a table above to see it with its neighbours.</p>
+          <p>
+            This has {graph.tables.length.toLocaleString()} {noun}. Pick one above to see it with its neighbours.
+          </p>
           <button className="btn sm" onClick={() => setShowAll(true)}>
             Show all anyway
           </button>
         </div>
       ) : !laid ? (
         <div className="result-empty muted">
-          <Loader2 size={14} className="spin" /> Laying out {built.boxes.length} tables…
+          <Loader2 size={14} className="spin" /> Laying out {built.boxes.length} {noun}…
         </div>
       ) : (
         <Canvas layout={laid} boxes={built.boxes} links={built.links} selected={selected} onSelect={setSelected} onOpen={open} renderBox={renderBox} describe={describe} />
       )}
-      {laid && <div className="diagram-hint muted small">Click a table to highlight its links · double-click to open · ⌘ + scroll or pinch to zoom</div>}
+      {laid && (
+        <div className="diagram-hint muted small">
+          {built?.links.some((l) => l.edge.inferred) && "Dashed links are guessed from field names and confirmed against sampled documents · "}
+          Click to highlight links · double-click to open · ⌘ + scroll or pinch to zoom
+        </div>
+      )}
     </div>
   );
 }

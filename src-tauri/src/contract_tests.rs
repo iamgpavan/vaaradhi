@@ -213,3 +213,104 @@ async fn postgres_schema_graph_reads_tables_and_foreign_keys() {
     assert_eq!(e["toTable"], "g_users");
     assert_eq!(e["toColumns"], json!(["id"]));
 }
+
+#[tokio::test]
+#[ignore]
+async fn mongo_overview_and_inferred_relationships() {
+    use mongodb::bson::{doc, oid::ObjectId};
+    let db_name = format!("vaaradhi_test_{}", uuid::Uuid::new_v4().simple());
+    let client = mongodb::Client::with_uri_str("mongodb://localhost:27017")
+        .await
+        .unwrap();
+    let db = client.database(&db_name);
+    let (u1, u2, p1) = (ObjectId::new(), ObjectId::new(), ObjectId::new());
+    db.collection("users")
+        .insert_many([
+            doc! { "_id": u1, "name": "a" },
+            doc! { "_id": u2, "name": "b" },
+        ])
+        .await
+        .unwrap();
+    db.collection("posts")
+        .insert_one(doc! { "_id": p1, "title": "t" })
+        .await
+        .unwrap();
+    db.collection("orders")
+        .insert_many([
+            doc! { "user_id": u1, "status": "new", "total": 3, "shopId": ObjectId::new() },
+            doc! { "user_id": u2, "status": "paid", "total": 5, "shopId": ObjectId::new() },
+        ])
+        .await
+        .unwrap();
+    db.collection("comments")
+        .insert_one(doc! { "postId": p1, "text": "hi" })
+        .await
+        .unwrap();
+    // Looks like a reference, but none of these ids exist in users.
+    db.collection("logs")
+        .insert_one(doc! { "user_id": ObjectId::new() })
+        .await
+        .unwrap();
+    let orders = db.collection::<mongodb::bson::Document>("orders");
+    for keys in [doc! { "status": 1 }, doc! { "status": 1, "total": -1 }] {
+        orders
+            .create_index(mongodb::IndexModel::builder().keys(keys).build())
+            .await
+            .unwrap();
+    }
+
+    let result = std::panic::AssertUnwindSafe(async {
+        let tx = open(local(Engine::Mongo, 27017, None, None)).await;
+        let g = call(&tx, &json!({ "op": "schemaGraph", "schema": db_name }))
+            .await
+            .unwrap();
+        let mut links: Vec<String> = g["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| {
+                format!(
+                    "{}.{}->{}",
+                    e["fromTable"].as_str().unwrap(),
+                    e["fromColumns"][0].as_str().unwrap(),
+                    e["toTable"].as_str().unwrap()
+                )
+            })
+            .collect();
+        links.sort();
+        assert_eq!(links, ["comments.postId->posts", "orders.user_id->users"]);
+        assert_eq!(g["edges"][0]["inferred"], true);
+        let users = g["tables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "users")
+            .unwrap();
+        assert_eq!(users["columns"][0]["name"], "_id");
+        assert_eq!(users["columns"][0]["pk"], true);
+
+        let o = call(&tx, &json!({ "op": "overview" })).await.unwrap();
+        let s = o["sections"].as_array().unwrap();
+        for sec in s {
+            assert!(sec.get("error").is_none(), "{sec}");
+        }
+        assert_eq!(s[0]["facts"][0][0], "Version");
+        let dbs = s[1]["rows"].as_array().unwrap();
+        assert!(dbs.iter().any(|r| r[0] == db_name.as_str()));
+        let idx = s[3]["rows"].as_array().unwrap();
+        let hint = |name: &str| {
+            idx.iter()
+                .find(|r| r[1] == "orders" && r[2] == name)
+                .map(|r| r[7].clone())
+                .unwrap()
+        };
+        assert_eq!(hint("status_1"), "redundant");
+        // The longer index is not redundant; it is merely unused on a fresh server.
+        assert_ne!(hint("status_1_total_-1"), "redundant");
+    });
+    let outcome = futures_util::FutureExt::catch_unwind(result).await;
+    db.drop().await.unwrap();
+    if let Err(p) = outcome {
+        std::panic::resume_unwind(p);
+    }
+}
