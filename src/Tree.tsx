@@ -14,6 +14,9 @@ const KIND_ICON: Record<string, typeof Table2> = {
   column: Columns3,
 };
 
+/** Nodes that open as a tab. A click opens them; their columns expand only via the chevron or Arrow Right. */
+const OPENABLE = new Set(["table", "foreign", "view", "matview", "collection"]);
+
 interface Props {
   load: (path: string[]) => Promise<TreeNode[]>;
   onOpen: (path: string[], node: TreeNode) => void;
@@ -64,6 +67,7 @@ function Item({ node, path, depth, ...rest }: Props & { node: TreeNode; path: st
   const [open, setOpen] = useState(false);
   const Icon = KIND_ICON[node.kind] ?? Table2;
   const id = path.join("\u0000");
+  const openable = OPENABLE.has(node.kind);
   return (
     <>
       <button
@@ -72,7 +76,7 @@ function Item({ node, path, depth, ...rest }: Props & { node: TreeNode; path: st
         onClick={(e) => {
           // A double-click is two clicks: act on the first only, so it does not open then collapse.
           if (e.detail > 1) return;
-          if (!node.leaf) setOpen((o) => !o);
+          if (!node.leaf && !openable) setOpen((o) => !o);
           rest.onOpen(path, node);
         }}
         onKeyDown={(e) => {
@@ -83,7 +87,18 @@ function Item({ node, path, depth, ...rest }: Props & { node: TreeNode; path: st
         title={node.detail ? `${node.name} · ${node.detail}` : node.name}
         aria-expanded={node.leaf ? undefined : open}
       >
-        <ChevronRight size={12} className={`chev ${open ? "open" : ""} ${node.leaf ? "hidden" : ""}`} />
+        <span
+          className="chev-hit"
+          aria-hidden
+          onClick={(e) => {
+            if (node.leaf) return;
+            // The chevron only expands or collapses; it never opens a tab.
+            e.stopPropagation();
+            if (e.detail <= 1) setOpen((o) => !o);
+          }}
+        >
+          <ChevronRight size={12} className={`chev ${open ? "open" : ""} ${node.leaf ? "hidden" : ""}`} />
+        </span>
         <Icon size={13} className="tree-icon" />
         <span className="tree-name">{node.name}</span>
         {node.detail && <span className="tree-detail">{node.kind === "column" ? shortType(node.detail) : node.detail}</span>}

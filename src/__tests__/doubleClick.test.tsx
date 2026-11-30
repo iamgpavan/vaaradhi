@@ -66,4 +66,28 @@ describe("double-click to connect", () => {
     expect(btn.getAttribute("aria-expanded")).toBe("true");
     expect(await r.findByText("users")).toBeTruthy();
   });
+
+  it("a click on a table opens it without expanding; the chevron and Arrow Right expand", async () => {
+    const onOpen = vi.fn();
+    const load = vi.fn(async (path: string[]) =>
+      path.length === 0
+        ? [{ name: "users", kind: "table", leaf: false }]
+        : [{ name: "id", kind: "column", leaf: true, detail: "integer" }],
+    );
+    const r = render(<Tree load={load} onOpen={onOpen} />);
+    const btn = (await r.findByText("users")).closest("button")!;
+    fireEvent.click(btn, { detail: 1 });
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(btn.getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.click(btn.querySelector(".chev-hit")!, { detail: 1 });
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(btn.getAttribute("aria-expanded")).toBe("true");
+    expect(await r.findByText("id")).toBeTruthy();
+
+    fireEvent.keyDown(btn, { key: "ArrowLeft" });
+    expect(btn.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.keyDown(btn, { key: "ArrowRight" });
+    expect(btn.getAttribute("aria-expanded")).toBe("true");
+  });
 });

@@ -372,6 +372,8 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .chev { color: var(--muted); flex-shrink: 0; transition: transform 0.12s; }
 .chev.open { transform: rotate(90deg); }
 .chev.hidden { visibility: hidden; }
+.chev-hit { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 20px; margin: 0 -2px; border-radius: var(--radius-xs); flex-shrink: 0; }
+.tree-item:not(.kind-column) .chev-hit:hover { background: var(--bg-hover); }
 .tree-icon { color: var(--muted); flex-shrink: 0; }
 .kind-table .tree-icon, .kind-collection .tree-icon { color: var(--accent); }
 .kind-view .tree-icon, .kind-matview .tree-icon { color: var(--env-uat); }
