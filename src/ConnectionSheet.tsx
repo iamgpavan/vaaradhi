@@ -98,7 +98,19 @@ export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDele
   }
 
   const runTest = () => test.run(effective(), secrets);
-  const pwPlaceholder = editing ? "Saved in Keychain" : "";
+  // The backend drops stored secrets that no longer match the endpoint (same rule
+  // as `reusable_secret_ids`), so don't promise a saved one after such an edit.
+  const sshAt = (x?: Profile) => (x?.ssh ? `${x.ssh.host}:${x.ssh.port}:${x.ssh.username}` : "");
+  const sshMoved = editing && sshAt(initial) !== sshAt(p);
+  const dbMoved =
+    editing &&
+    (sshMoved ||
+      initial!.engine !== p.engine ||
+      initial!.host !== p.host ||
+      initial!.port !== p.port ||
+      (initial!.username ?? "") !== (p.username ?? "") ||
+      initial!.tls !== p.tls);
+  const placeholder = (moved: boolean) => (!editing ? "" : moved ? "Server changed: enter it again" : "Saved in Keychain");
 
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -195,7 +207,7 @@ export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDele
               <input value={p.username ?? ""} onChange={(e) => set("username", e.target.value || undefined)} placeholder={form.userPlaceholder ?? ""} spellCheck={false} />
             </Row>
             <Row label="Password">
-              <input type="password" value={secrets.dbPassword ?? ""} onChange={(e) => setSecret("dbPassword", e.target.value)} placeholder={pwPlaceholder} />
+              <input type="password" value={secrets.dbPassword ?? ""} onChange={(e) => setSecret("dbPassword", e.target.value)} placeholder={placeholder(dbMoved)} />
             </Row>
             <Row label="TLS">
               <select value={p.tls} onChange={(e) => set("tls", e.target.value as Profile["tls"])}>
@@ -273,7 +285,7 @@ export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDele
                 )}
                 {p.ssh.auth.method === "password" && (
                   <Row label="Password">
-                    <input type="password" value={secrets.sshPassword ?? ""} onChange={(e) => setSecret("sshPassword", e.target.value)} placeholder={pwPlaceholder} />
+                    <input type="password" value={secrets.sshPassword ?? ""} onChange={(e) => setSecret("sshPassword", e.target.value)} placeholder={placeholder(sshMoved)} />
                   </Row>
                 )}
                 <p className="hint">

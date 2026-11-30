@@ -44,6 +44,7 @@ pub fn run() {
                 lives: Mutex::new(HashMap::new()),
                 probes: Mutex::new(commands::RateLimit::for_probes()),
                 auth: Mutex::new(auth::Gate::default()),
+                auth_flight: tokio::sync::Mutex::new(()),
                 unlocks: Mutex::new(commands::RateLimit::for_unlocks()),
             });
 

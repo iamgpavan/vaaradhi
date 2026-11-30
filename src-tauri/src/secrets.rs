@@ -76,6 +76,11 @@ pub fn delete_all(profile: Uuid) -> AppResult<()> {
         .try_for_each(|k| delete(profile, k))
 }
 
+/// Delete only the given kinds (stored secrets an edited profile no longer matches).
+pub fn delete_kinds(profile: Uuid, kinds: &[SecretKind]) -> AppResult<()> {
+    kinds.iter().try_for_each(|&k| delete(profile, k))
+}
+
 /// Backend-only read, used by connection adapters.
 pub fn read(profile: Uuid, kind: SecretKind) -> AppResult<Option<zeroize::Zeroizing<String>>> {
     match entry(profile, kind)?.get_password() {

@@ -97,6 +97,7 @@ fn state(dir: &std::path::Path) -> AppState {
         lives: Mutex::new(HashMap::new()),
         probes: Mutex::new(crate::commands::RateLimit::for_probes()),
         auth: Mutex::new(crate::auth::Gate::default()),
+        auth_flight: tokio::sync::Mutex::new(()),
         unlocks: Mutex::new(crate::commands::RateLimit::for_unlocks()),
     }
 }

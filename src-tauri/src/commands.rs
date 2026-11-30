@@ -43,6 +43,9 @@ pub struct AppState {
     pub probes: Mutex<RateLimit>,
     /// Last successful Touch ID / password check (production secrets).
     pub auth: Mutex<crate::auth::Gate>,
+    /// Held while a production-open prompt is on screen, so concurrent opens
+    /// share one prompt instead of each showing their own.
+    pub auth_flight: tokio::sync::Mutex<()>,
     /// Throttles `unlock_writes` prompts.
     pub unlocks: Mutex<RateLimit>,
 }
@@ -50,7 +53,15 @@ pub struct AppState {
 /// Production secrets are read only after the device owner authenticates;
 /// a pass is reused for [`crate::auth::REUSE`].
 async fn require_owner(state: &AppState, prod: bool) -> AppResult<()> {
-    if !prod || lock(&state.auth)?.fresh(std::time::Instant::now(), crate::auth::REUSE) {
+    let fresh = || -> AppResult<bool> {
+        Ok(lock(&state.auth)?.fresh(std::time::Instant::now(), crate::auth::REUSE))
+    };
+    if !prod || fresh()? {
+        return Ok(());
+    }
+    let _flight = state.auth_flight.lock().await;
+    // Another caller may have passed the prompt while this one waited.
+    if fresh()? {
         return Ok(());
     }
     crate::auth::authenticate("open a production connection").await?;
@@ -167,8 +178,29 @@ pub struct SessionEntry {
     /// Production sessions are closed by [`reap_idle`] when unused.
     prod: bool,
     last_used: std::time::Instant,
-    /// Writable production session (see `unlock_writes`): closed at this instant.
+    /// Writable production session (see `unlock_writes`): no new ops after this
+    /// instant, and closed once nothing is running.
     write_until: Option<std::time::Instant>,
+    /// Calls currently running. A session with one in flight is never reaped,
+    /// so the running op can still be cancelled.
+    in_flight: usize,
+}
+
+/// Counts one running `session_call`; on drop, marks the session used now.
+struct InFlight<'a> {
+    state: &'a AppState,
+    id: Uuid,
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut sessions) = lock(&self.state.sessions)
+            && let Some(e) = sessions.get_mut(&self.id)
+        {
+            e.in_flight = e.in_flight.saturating_sub(1);
+            e.last_used = std::time::Instant::now();
+        }
+    }
 }
 
 /// Production sessions unused this long are closed by the backend, whatever the UI
@@ -184,8 +216,9 @@ pub fn reap_idle(
 ) -> AppResult<Vec<Uuid>> {
     let mut closed = Vec::new();
     lock(&state.sessions)?.retain(|id, e| {
-        let idle = e.prod && now.duration_since(e.last_used) >= max_idle
-            || e.write_until.is_some_and(|t| now >= t);
+        let idle = e.in_flight == 0
+            && (e.prod && now.duration_since(e.last_used) >= max_idle
+                || e.write_until.is_some_and(|t| now >= t));
         if idle {
             closed.push(*id);
         }
@@ -208,15 +241,39 @@ pub fn list_profiles(state: State<AppState>) -> AppResult<Vec<Profile>> {
     lock(&state.profiles)?.list()
 }
 
+/// Save a profile. Editing a production profile needs the device owner, since
+/// it could otherwise be turned into a dev one and opened without a prompt.
+/// When the endpoint changes, the stored secrets it no longer matches are
+/// deleted, so they can never follow the profile to a new host.
 #[tauri::command]
-pub fn save_profile(
-    state: State<AppState>,
+pub async fn save_profile(
+    state: State<'_, AppState>,
     profile: Profile,
     secrets: Option<SecretsInput>,
 ) -> AppResult<Profile> {
+    let old = profile.id.and_then(|id| find_profile(&state, id).ok());
+    require_owner(
+        &state,
+        old.as_ref()
+            .is_some_and(|o| o.environment == Environment::Prod),
+    )
+    .await?;
     let saved = lock(&state.profiles)?.upsert(profile)?;
-    if let (Some(id), Some(input)) = (saved.id, secrets) {
-        secrets::store(id, &input)?;
+    if let Some(id) = saved.id {
+        if old.is_some() {
+            let (db_ok, ssh_ok) = reusable_secret_ids(old.as_ref(), &saved);
+            let mut stale = Vec::new();
+            if db_ok.is_none() {
+                stale.push(SecretKind::DbPassword);
+            }
+            if ssh_ok.is_none() {
+                stale.extend([SecretKind::SshPassword, SecretKind::SshKeyPassphrase]);
+            }
+            secrets::delete_kinds(id, &stale)?;
+        }
+        if let Some(input) = secrets {
+            secrets::store(id, &input)?;
+        }
     }
     Ok(saved)
 }
@@ -423,7 +480,7 @@ pub async fn open_session(
     let profile = find_profile(&state, id)?;
     let prod = profile.environment == Environment::Prod;
     require_owner(&state, prod).await?;
-    open(&state, profile, database, None).await
+    open(&state, profile, database, None, false).await
 }
 
 /// Production sessions are read-only. This opens a separate *writable* session for
@@ -453,6 +510,7 @@ pub async fn unlock_writes(
         profile,
         database,
         Some(std::time::Instant::now() + WRITE_UNLOCK),
+        true,
     )
     .await?;
     // The read-only session is replaced; the UI switches to the writable one.
@@ -465,13 +523,16 @@ pub async fn unlock_writes(
 pub const WRITE_UNLOCK: Duration = Duration::from_secs(15 * 60);
 
 /// Connect a session for `profile` (already authorised by the caller).
+/// `replaces`: the caller closes one existing session right after, so the new
+/// one does not count against the limit.
 async fn open(
     state: &AppState,
     mut profile: Profile,
     database: Option<String>,
     write_until: Option<std::time::Instant>,
+    replaces: bool,
 ) -> AppResult<SessionInfo> {
-    if lock(&state.sessions)?.len() >= MAX_SESSIONS {
+    if lock(&state.sessions)?.len() >= MAX_SESSIONS + usize::from(replaces) {
         return Err(AppError::Invalid("too many open connections"));
     }
     let id = profile.id.ok_or(AppError::ProfileNotFound)?;
@@ -502,6 +563,7 @@ async fn open(
             prod,
             last_used: now,
             write_until,
+            in_flight: 0,
         },
     );
     Ok(SessionInfo {
@@ -517,14 +579,26 @@ async fn open(
 
 #[tauri::command]
 pub async fn session_call(state: State<'_, AppState>, session_id: Uuid, op: Op) -> AppResult<Json> {
-    let (tx, profile_id) = lock(&state.sessions)?
-        .get_mut(&session_id)
-        .map(|e| {
-            e.last_used = std::time::Instant::now();
-            (e.tx.clone(), e.profile_id)
-        })
+    let (tx, profile_id) = {
+        let mut sessions = lock(&state.sessions)?;
         // Unknown id = session already gone; "disconnected" makes the client reopen it.
-        .ok_or_else(|| AppError::Disconnected("session not found".into()))?;
+        let e = sessions
+            .get_mut(&session_id)
+            .ok_or_else(|| AppError::Disconnected("session not found".into()))?;
+        let now = std::time::Instant::now();
+        // Past the write-unlock deadline only a cancel still gets through; the
+        // reaper closes the session once the running op is done.
+        if e.write_until.is_some_and(|t| now >= t) && !op.is_cancel() {
+            return Err(AppError::Disconnected("write unlock expired".into()));
+        }
+        e.last_used = now;
+        e.in_flight += 1;
+        (e.tx.clone(), e.profile_id)
+    };
+    let _in_flight = InFlight {
+        state: &state,
+        id: session_id,
+    };
     // Reconnecting ops get secrets straight from the Keychain; the session never keeps them.
     let secrets = if op.reconnects() {
         let profile = find_profile(&state, profile_id)?;
@@ -775,6 +849,7 @@ mod idle_tests {
             lives: Mutex::new(HashMap::new()),
             probes: Mutex::new(RateLimit::for_probes()),
             auth: Mutex::new(crate::auth::Gate::default()),
+            auth_flight: tokio::sync::Mutex::new(()),
             unlocks: Mutex::new(RateLimit::for_unlocks()),
         }
     }
@@ -790,6 +865,7 @@ mod idle_tests {
                 prod,
                 last_used,
                 write_until: None,
+                in_flight: 0,
             },
         );
         id
@@ -828,6 +904,26 @@ mod idle_tests {
                 .is_empty()
         );
         assert_eq!(reap_idle(&s, at, PROD_IDLE).unwrap(), vec![id]);
+    }
+
+    #[test]
+    fn a_session_with_a_running_call_is_never_reaped() {
+        let s = state();
+        let t0 = Instant::now();
+        let id = add(&s, true, t0);
+        {
+            let mut sessions = lock(&s.sessions).unwrap();
+            let e = sessions.get_mut(&id).unwrap();
+            e.write_until = Some(t0 + WRITE_UNLOCK);
+            e.in_flight = 1;
+        }
+        let late = t0 + PROD_IDLE + WRITE_UNLOCK;
+        assert!(reap_idle(&s, late, PROD_IDLE).unwrap().is_empty());
+        // The call finishes: the guard releases it and marks it used.
+        drop(InFlight { state: &s, id });
+        assert_eq!(lock(&s.sessions).unwrap()[&id].in_flight, 0);
+        // Still past the write deadline, so the next sweep closes it.
+        assert_eq!(reap_idle(&s, late, PROD_IDLE).unwrap(), vec![id]);
     }
 }
 

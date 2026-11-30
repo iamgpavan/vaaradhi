@@ -33,6 +33,10 @@ impl Op {
         self.0.get("op").and_then(Json::as_str).unwrap_or_default()
     }
 
+    pub fn is_cancel(&self) -> bool {
+        self.name() == "cancel"
+    }
+
     /// Ops that reconnect, and so need fresh secrets from the Keychain.
     pub fn reconnects(&self) -> bool {
         self.name() == "useDatabase"

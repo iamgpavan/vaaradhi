@@ -62,7 +62,8 @@ pub fn authenticate_blocking(reason: &str) -> AppResult<()> {
         Ok(false) => Err(AppError::Invalid("authentication was cancelled or failed")),
         Err(_) => {
             unsafe { ctx.invalidate() }; // dismiss the prompt
-            Err(AppError::Timeout)
+            // Not `Timeout`: the UI retries those, which would show the prompt again.
+            Err(AppError::Invalid("authentication prompt was not answered"))
         }
     }
 }

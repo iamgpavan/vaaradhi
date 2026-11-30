@@ -65,6 +65,9 @@ pub struct Conn {
 const MAX_BULK: u64 = 512 << 20;
 /// Deepest array nesting accepted; real replies nest a few levels.
 const MAX_DEPTH: usize = 64;
+/// Most bytes one reply may hold in total (bulks, lines and per-item overhead),
+/// so a hostile server cannot declare a huge array of large bulks.
+const MAX_REPLY: u64 = 1 << 30;
 /// Longest type line (`+OK`, `-ERR …`, `$5`, …).
 const MAX_LINE: u64 = 1 << 20;
 
@@ -160,16 +163,22 @@ impl Conn {
             .map_err(io_err)
     }
 
-    fn read(&mut self) -> Pin<Box<dyn Future<Output = AppResult<Resp>> + '_>> {
-        self.read_nested(0)
+    async fn read(&mut self) -> AppResult<Resp> {
+        let mut budget = MAX_REPLY;
+        self.read_nested(0, &mut budget).await
     }
 
     /// Decode one reply. Everything here comes from the server (or whoever sits on
     /// the path), so sizes are bounded: an allocation failure or stack overflow
     /// would abort the whole app, which `panic = "unwind"` cannot contain.
-    fn read_nested(&mut self, depth: usize) -> Pin<Box<dyn Future<Output = AppResult<Resp>> + '_>> {
+    fn read_nested<'a>(
+        &'a mut self,
+        depth: usize,
+        budget: &'a mut u64,
+    ) -> Pin<Box<dyn Future<Output = AppResult<Resp>> + 'a>> {
         Box::pin(async move {
             let bad = || AppError::Connection("Redis: unexpected reply".into());
+            let too_large = || AppError::Connection("Redis: reply too large".into());
             if depth > MAX_DEPTH {
                 return Err(AppError::Connection(
                     "Redis: reply nested too deeply".into(),
@@ -186,6 +195,8 @@ impl Conn {
             if line.len() as u64 >= MAX_LINE && !line.ends_with('\n') {
                 return Err(AppError::Connection("Redis: reply line too long".into()));
             }
+            let cost = line.len() as u64 + std::mem::size_of::<Resp>() as u64;
+            *budget = budget.checked_sub(cost).ok_or_else(too_large)?;
             let line = line.trim_end_matches(['\r', '\n']);
             let (kind, rest) = line.split_at(line.len().min(1));
             Ok(match kind {
@@ -199,15 +210,21 @@ impl Conn {
                     } else {
                         let len = len as u64;
                         if len > MAX_BULK {
-                            return Err(AppError::Connection("Redis: reply too large".into()));
+                            return Err(too_large());
                         }
-                        // Grow with the data actually received, never up front.
+                        *budget = budget.checked_sub(len).ok_or_else(too_large)?;
+                        // Grow with the data actually received, never up front. A
+                        // server that stalls mid-body must not hang the session:
+                        // allow the usual wait plus one second per MiB.
+                        let wait = TIMEOUT * 3 + std::time::Duration::from_secs(len >> 20);
                         let mut buf = Vec::with_capacity(len.min(64 << 10) as usize + 2);
-                        (&mut self.io)
-                            .take(len + 2)
-                            .read_to_end(&mut buf)
-                            .await
-                            .map_err(io_err)?;
+                        tokio::time::timeout(
+                            wait,
+                            (&mut self.io).take(len + 2).read_to_end(&mut buf),
+                        )
+                        .await
+                        .map_err(|_| AppError::Timeout)?
+                        .map_err(io_err)?;
                         if buf.len() as u64 != len + 2 {
                             return Err(AppError::Disconnected("Redis: reply cut short".into()));
                         }
@@ -222,7 +239,7 @@ impl Conn {
                     } else {
                         let mut items = Vec::with_capacity(len.min(1024) as usize);
                         for _ in 0..len {
-                            items.push(self.read_nested(depth + 1).await?);
+                            items.push(self.read_nested(depth + 1, budget).await?);
                         }
                         Resp::Array(Some(items))
                     }
@@ -899,6 +916,33 @@ mod hostile_reply_tests {
     #[tokio::test]
     async fn truncated_bulk_is_an_error() {
         assert!(decode(b"$10\r\nabc".to_vec()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn total_reply_size_is_bounded_across_items() {
+        let (mut server, client) = tokio::io::duplex(1 << 16);
+        let mut c = Conn {
+            io: BufReader::new(Box::new(client)),
+        };
+        server.write_all(b"*3\r\n$100\r\n").await.unwrap();
+        server.write_all(&[b'x'; 102]).await.unwrap();
+        server.write_all(b"$100\r\n").await.unwrap();
+        // Room for the array header and one bulk, not a second one.
+        let mut budget = 200;
+        let r = c.read_nested(0, &mut budget).await;
+        assert!(msg(r).contains("too large"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_bulk_body_times_out() {
+        let (mut server, client) = tokio::io::duplex(1 << 16);
+        let mut c = Conn {
+            io: BufReader::new(Box::new(client)),
+        };
+        server.write_all(b"$100\r\nabc").await.unwrap();
+        // `server` stays open: the body never completes.
+        assert!(matches!(c.read().await, Err(AppError::Timeout)));
+        drop(server);
     }
 
     #[tokio::test]

@@ -100,8 +100,11 @@ jobs:
           set -euo pipefail
           APP=$(ls -d "$BUNDLE"/macos/*.app)
           codesign --verify --deep --strict --verbose=2 "$APP"
-          codesign -dv "$APP" 2>&1 | grep -Eq 'flags=.*runtime' || { echo "hardened runtime missing"; exit 1; }
-          if codesign -d --entitlements :- "$APP" 2>/dev/null | grep -A1 get-task-allow | grep -q true; then
+          # Capture first: `grep -q` exiting early would SIGPIPE codesign under pipefail.
+          SIG=$(codesign -dv "$APP" 2>&1)
+          ENT=$(codesign -d --entitlements :- "$APP" 2>/dev/null)
+          grep -Eq 'flags=.*runtime' <<<"$SIG" || { echo "hardened runtime missing"; exit 1; }
+          if grep -A1 get-task-allow <<<"$ENT" | grep -q true; then
             echo "get-task-allow must not be set in a release build"; exit 1
           fi
           spctl -a -t exec -vv "$APP"

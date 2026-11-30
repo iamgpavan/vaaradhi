@@ -57,5 +57,7 @@ strip = true
 
 [dev-dependencies]
 rand = "0.10"
+# Paused clock for timeout tests.
+tokio = { version = "1.54.1", features = ["test-util"] }
 # Throwaway certificates for the TLS interception (MITM) tests.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
