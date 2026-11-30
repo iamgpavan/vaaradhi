@@ -110,9 +110,9 @@ export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, 
                     <Star size={13} />
                   </button>
                   <EngineIcon engine={p.engine} size="sm" />
-                  <span className="conn-name">{p.name}</span>
+                  <span className="conn-name" title={p.name}>{p.name}</span>
                   {connected.has(p.id!) && <span className="live-dot ok" title="Connected" />}
-                  <span className="home-host muted mono">{p.path ?? `${p.ssh ? `${p.ssh.host} → ` : ""}${p.host}`}</span>
+                  <span className="home-host muted mono" title={p.path ?? `${p.ssh ? `${p.ssh.host} → ` : ""}${p.host}`}>{p.path ?? `${p.ssh ? `${p.ssh.host} → ` : ""}${p.host}`}</span>
                   <EnvBadge env={p.environment} />
                 </div>
               ))}
@@ -137,6 +137,9 @@ export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, 
         ) : (
           <div className="empty small-empty">
             <p className="muted">Select a connection</p>
+            <p className="muted small">
+              <Kbd>⌘K</Kbd> to search, or <b>New</b> to add one
+            </p>
           </div>
         )}
       </section>
