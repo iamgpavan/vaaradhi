@@ -64,6 +64,8 @@ export function SessionTabs({ profileId, initial, visible, makeClient, onSummary
   const mounted = useRef(new Set<string>());
   mounted.current.add(active);
 
+  const alive = useRef(false);
+
   const addTab = useCallback(
     async (database?: string, activate = true) => {
       if (tabsRef.current.length >= MAX_TABS) {
@@ -73,6 +75,11 @@ export function SessionTabs({ profileId, initial, visible, makeClient, onSummary
       setBusy(true);
       try {
         const tab = { id: nextId(), client: makeClient(await api.openSession(profileId, database)) };
+        // Unmounted while opening: the tab goes to whichever view is (or will be) mounted for this connection.
+        if (!alive.current) {
+          parking.deliver(profileId, tab);
+          return;
+        }
         setTabs((t) => [...t, tab]);
         if (activate) setActive(tab.id);
       } catch (e) {
@@ -81,12 +88,29 @@ export function SessionTabs({ profileId, initial, visible, makeClient, onSummary
         setBusy(false);
       }
     },
-    [profileId, makeClient],
+    [profileId, makeClient, parking],
   );
 
   const latest = useRef<Snapshot>(null!);
   latest.current = { tabs, active };
-  useEffect(() => () => parking.park(profileId, latest.current), [parking, profileId]);
+  useEffect(() => {
+    alive.current = true;
+    const stop = parking.receive(profileId, (item) => {
+      const tab = item as Tab;
+      if (tabsRef.current.some((t) => t.id === tab.id)) return;
+      if (tabsRef.current.length >= MAX_TABS) {
+        void tab.client.close();
+        return;
+      }
+      tabsRef.current = [...tabsRef.current, tab];
+      setTabs((t) => (t.some((x) => x.id === tab.id) ? t : [...t, tab]));
+    });
+    return () => {
+      alive.current = false;
+      stop();
+      parking.park(profileId, latest.current);
+    };
+  }, [parking, profileId]);
 
   const didRestore = useRef(!!snap);
   useEffect(() => {

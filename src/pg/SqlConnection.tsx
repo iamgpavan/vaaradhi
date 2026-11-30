@@ -106,10 +106,26 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
   const [colorMenu, setColorMenu] = useState<{ id: string; x: number; y: number }>();
   const clientsRef = useRef(clients);
   clientsRef.current = clients;
+  const docsRef = useRef(docs);
+  docsRef.current = docs;
   const pending = useRef<Record<string, Promise<SessionClient>>>({});
   const queryCount = useRef(snap?.queryCount ?? 1);
   const mounted = useRef(new Set<string>());
   mounted.current.add(active);
+
+  const alive = useRef(false);
+
+  /** Adopt a client for `db`, or close it when the tab set already has one (no orphan sessions). */
+  const adopt = useCallback((db: string, c: SessionClient): SessionClient => {
+    const have = clientsRef.current[db];
+    if (have && have !== c) {
+      void c.close();
+      return have;
+    }
+    clientsRef.current = { ...clientsRef.current, [db]: c };
+    setClients((cur) => (cur[db] ? cur : { ...cur, [db]: c }));
+    return c;
+  }, []);
 
   const getClient = useCallback(
     (db: string): Promise<SessionClient> => {
@@ -119,19 +135,41 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
         .openSession(profileId, db)
         .then((info) => {
           const c = makeClient(info);
-          setClients((cur) => ({ ...cur, [db]: c }));
-          return c;
+          // Unmounted while opening: hand it to whichever view is (or will be) mounted for this connection.
+          if (!alive.current) {
+            parking.deliver(profileId, { db, client: c });
+            return c;
+          }
+          return adopt(db, c);
         })
         .finally(() => delete pending.current[db]);
       return pending.current[db];
     },
-    [profileId, makeClient],
+    [profileId, makeClient, parking, adopt],
   );
 
   // Park tabs on unmount (connection evicted from the warm set, see warm.ts).
   const latest = useRef<Snapshot>(null!);
   latest.current = { clients, sideDb, docs, active, queryCount: queryCount.current };
-  useEffect(() => () => parking.park(profileId, latest.current), [parking, profileId]);
+  useEffect(() => {
+    alive.current = true;
+    const stop = parking.receive(profileId, (item) => {
+      const { db, client } = item as { db: string; client: SessionClient };
+      adopt(db, client);
+    });
+    return () => {
+      alive.current = false;
+      stop();
+      parking.park(profileId, latest.current);
+    };
+  }, [parking, profileId, adopt]);
+
+  // A parked snapshot can have tabs whose session was still opening when it was parked: open what's missing.
+  useEffect(() => {
+    if (!snap) return;
+    for (const db of new Set(snap.docs.map((d) => d.db))) if (!clientsRef.current[db]) getClient(db).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Restore remembered documents once (StrictMode runs effects twice in dev).
   // A parked snapshot is already the full picture.
@@ -190,10 +228,25 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
     else openDoc({ id: nextId(), db: sideDb, kind: "diagram" });
   };
 
+  /** Release a database's session once no tab uses it (the sidebar database always keeps one). */
+  const releaseIfUnused = (db: string, rest: Doc[]) => {
+    if (db === sideDb || rest.some((d) => d.db === db)) return;
+    clientsRef.current[db]?.close();
+    const { [db]: _, ...keep } = clientsRef.current;
+    clientsRef.current = keep;
+    setClients(({ [db]: _x, ...k }) => k);
+  };
+
   /** Point a query tab at another database (its text and results stay). */
   const rebindDoc = (id: string, db: string) =>
     getClient(db)
-      .then(() => setDocs((cur) => cur.map((x) => (x.id === id && x.kind === "query" ? { ...x, db } : x))))
+      .then(() => {
+        const cur = docsRef.current;
+        const from = cur.find((x) => x.id === id)?.db;
+        const next = cur.map((x) => (x.id === id && x.kind === "query" ? { ...x, db } : x));
+        setDocs(next);
+        if (from !== undefined && from !== db) releaseIfUnused(from, next);
+      })
       .catch((e) => setError(asApiError(e).message));
 
   const closeDoc = (id: string) => {
@@ -204,11 +257,7 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
     setDocs(rest);
     mounted.current.delete(id);
     if (active === id && rest.length) setActive(rest[Math.max(0, idx - 1)].id);
-    // Release a database's session once nothing uses it.
-    if (closing.db !== sideDb && !rest.some((d) => d.db === closing.db)) {
-      clientsRef.current[closing.db]?.close();
-      setClients(({ [closing.db]: _, ...keep }) => keep);
-    }
+    releaseIfUnused(closing.db, rest);
   };
 
   const activate = (id: string) => {
