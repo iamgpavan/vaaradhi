@@ -548,6 +548,9 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .tab-close:hover { background: var(--bg-active); color: var(--text); }
 .tab-new { all: unset; display: grid; place-items: center; width: 30px; color: var(--muted); }
 .tab-new:hover { color: var(--text); }
+.tabbar-slot { margin-left: auto; display: flex; align-items: center; padding-left: 12px; flex-shrink: 0; }
+.tabbar-slot:empty { display: none; }
+.tabbar-slot .seg button { height: 22px; padding: 0 9px; }
 .tab-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .tab-body > .workspace { flex: 1; }
 .ws-side-head { padding: 10px 10px 0; }

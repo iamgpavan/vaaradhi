@@ -7,6 +7,8 @@ import { JsonTree } from "../mongo/JsonTree";
 import { OverviewDoc } from "../pg/OverviewDoc";
 import type { SessionClient } from "../session";
 import { useDraft } from "../useDraft";
+import { useTabbarSlot } from "../tabbarSlot";
+import { createPortal } from "react-dom";
 import { Splitter } from "../Splitter";
 import { PANES, usePaneWidth } from "../pane";
 import { RedisInfo } from "./RedisInfo";
@@ -60,24 +62,27 @@ const fmtBytes = (n: number) => {
 
 export function RedisWorkspace({ client, header }: { client: SessionClient; header?: React.ReactNode }) {
   const [mode, setMode] = useState<"keys" | "overview" | "info" | "slowlog">("keys");
+  const slot = useTabbarSlot();
+  const modes = (
+    <div className="seg small" role="tablist" aria-label="Redis view">
+      {(
+        [
+          ["keys", "Keys"],
+          ["overview", "Overview"],
+          ["info", "INFO"],
+          ["slowlog", "Slow log"],
+        ] as const
+      ).map(([m, label]) => (
+        <button key={m} role="tab" aria-selected={mode === m} className={mode === m ? "on" : ""} onClick={() => setMode(m)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
   return (
     <div className="redis-ws">
-      <div className="doc-toolbar">
-        <div className="seg">
-          <button className={mode === "keys" ? "on" : ""} onClick={() => setMode("keys")}>
-            Keys
-          </button>
-          <button className={mode === "overview" ? "on" : ""} onClick={() => setMode("overview")}>
-            Overview
-          </button>
-          <button className={mode === "info" ? "on" : ""} onClick={() => setMode("info")}>
-            INFO
-          </button>
-          <button className={mode === "slowlog" ? "on" : ""} onClick={() => setMode("slowlog")}>
-            Slow log
-          </button>
-        </div>
-      </div>
+      {/* One tab row: the view switch sits in the connection's tab bar when there is one. */}
+      {slot ? createPortal(modes, slot) : <div className="doc-toolbar">{modes}</div>}
       {mode === "keys" && <Keys client={client} header={header} />}
       {mode === "overview" && <OverviewDoc client={client} />}
       {mode === "info" && <RedisInfo client={client} />}

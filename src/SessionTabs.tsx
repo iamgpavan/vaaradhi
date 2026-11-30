@@ -8,6 +8,7 @@ import type { Summary } from "./pg/SqlConnection";
 import type { SessionClient } from "./session";
 import { databaseLabel } from "./types";
 import { Workspace } from "./workspace/Workspace";
+import { TabbarSlot } from "./tabbarSlot";
 
 interface Tab {
   id: string;
@@ -57,6 +58,7 @@ export function SessionTabs({ profileId, initial, visible, makeClient, onSummary
   const [active, setActive] = useState(snap?.active ?? tabs[0].id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
   const mounted = useRef(new Set<string>());
@@ -161,6 +163,7 @@ export function SessionTabs({ profileId, initial, visible, makeClient, onSummary
         <button className="tab-new" onClick={() => addTab(tabs.find((t) => t.id === active)?.client.database)} title="New tab (⌘T)" disabled={busy}>
           {busy ? <Loader2 size={13} className="spin" /> : <Plus size={13} />}
         </button>
+        <div className="tabbar-slot" ref={setSlot} />
       </div>
       {error && (
         <div className="status error page-inset">
@@ -174,7 +177,9 @@ export function SessionTabs({ profileId, initial, visible, makeClient, onSummary
         mounted.current.has(t.id) ? (
           <div key={t.id} className="tab-body" hidden={t.id !== active}>
             <ErrorBoundary scope="this tab">
-              <Workspace client={t.client} active={visible && t.id === active} onOpenInNewTab={(db) => addTab(db)} />
+              <TabbarSlot.Provider value={t.id === active ? slot : null}>
+                <Workspace client={t.client} active={visible && t.id === active} onOpenInNewTab={(db) => addTab(db)} />
+              </TabbarSlot.Provider>
             </ErrorBoundary>
           </div>
         ) : null,
