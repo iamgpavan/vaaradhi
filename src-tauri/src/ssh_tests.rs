@@ -206,7 +206,6 @@ async fn unknown_key_then_trusted_then_shared_and_released() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore]
 async fn changed_host_key_is_refused_and_not_trustable() {
     crate::tls::install_default_provider();
     let dir = tmpdir();
@@ -222,4 +221,104 @@ async fn changed_host_key_is_refused_and_not_trustable() {
         .unwrap();
     assert!(matches!(err, AppError::HostKeyChanged), "{err}");
     assert!(st.pending_host_keys.lock().unwrap().is_empty());
+}
+
+// ---------- TLS interception (MITM) ----------
+//
+// An impostor database presenting a self-signed certificate. `verify-full` must
+// refuse it, directly and through the SSH forwarder; `require` accepts it, which
+// is exactly why the connection form warns about that mode.
+
+/// A TLS echo server with a self-signed certificate for `cert_host`.
+async fn impostor_tls_server(cert_host: &str) -> u16 {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let cert = rcgen::generate_simple_self_signed(vec![cert_host.to_owned()]).unwrap();
+    let key = rustls::pki_types::PrivateKeyDer::Pkcs8(cert.signing_key.serialize_der().into());
+    let cfg = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert.cert.der().clone()], key)
+        .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(cfg));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((tcp, _)) = listener.accept().await {
+            let acceptor = acceptor.clone();
+            tokio::spawn(async move {
+                if let Ok(mut tls) = acceptor.accept(tcp).await {
+                    let mut buf = [0u8; 4];
+                    if tls.read_exact(&mut buf).await.is_ok() {
+                        let _ = tls.write_all(&buf).await;
+                        let _ = tls.flush().await;
+                    }
+                }
+            });
+        }
+    });
+    port
+}
+
+async fn handshake(cfg: rustls::ClientConfig, port: u16) -> Result<(), std::io::Error> {
+    let tcp = TcpStream::connect(("127.0.0.1", port)).await?;
+    let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+    tokio_rustls::TlsConnector::from(Arc::new(cfg))
+        .connect(name, tcp)
+        .await
+        .map(drop)
+}
+
+#[tokio::test]
+async fn verify_full_refuses_an_impostor_certificate() {
+    crate::tls::install_default_provider();
+    let port = impostor_tls_server("localhost").await;
+    assert!(handshake(crate::tls::verified(), port).await.is_err());
+}
+
+#[tokio::test]
+async fn require_mode_accepts_an_impostor_certificate() {
+    crate::tls::install_default_provider();
+    let port = impostor_tls_server("localhost").await;
+    assert!(handshake(crate::tls::unverified(), port).await.is_ok());
+}
+
+/// An authenticated tunnel to the in-process SSH server.
+async fn open_tunnel() -> tunnel::Tunnel {
+    crate::tls::install_default_provider();
+    let dir = tmpdir();
+    let (port, key, _) = start_server().await;
+    let known_hosts = dir.join("known_hosts");
+    tunnel::trust("127.0.0.1", port, &key, &known_hosts).unwrap();
+    let cfg = redis_via_ssh(port).ssh.unwrap();
+    tunnel::Tunnel::open(&cfg, &secrets("s3cret").ssh, known_hosts)
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tunneled_verify_full_refuses_an_impostor() {
+    let t = open_tunnel().await;
+    let db = impostor_tls_server("localhost").await;
+    let err = t
+        .forward_local("localhost", db, Some(crate::tls::verified()))
+        .await
+        .err()
+        .expect("impostor must be refused");
+    assert!(err.to_string().contains("TLS handshake failed"), "{err}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forwarder_tls_relays_end_to_end() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let t = open_tunnel().await;
+    let db = impostor_tls_server("localhost").await;
+    let (local, _guard) = t
+        .forward_local("localhost", db, Some(crate::tls::unverified()))
+        .await
+        .unwrap();
+    // The driver side is plaintext over loopback; the forwarder adds TLS upstream.
+    let mut s = TcpStream::connect(("127.0.0.1", local)).await.unwrap();
+    s.write_all(b"ping").await.unwrap();
+    let mut buf = [0u8; 4];
+    s.read_exact(&mut buf).await.unwrap();
+    assert_eq!(&buf, b"ping");
 }
