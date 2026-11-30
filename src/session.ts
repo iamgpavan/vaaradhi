@@ -14,6 +14,12 @@ export class SessionClient {
   info: SessionInfo;
   database?: string;
   status: SessionStatus = "ok";
+  /**
+   * Unsaved editor text (console input, filters, pipelines) keyed by view.
+   * In memory only, never on disk: it lives as long as this client, so it
+   * survives a view being unmounted (see warm.ts) but not a disconnect.
+   */
+  readonly drafts = new Map<string, unknown>();
   private reconnecting?: Promise<void>;
   private inflight = 0;
 

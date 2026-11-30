@@ -6,6 +6,7 @@ import { queryWithConfirm, useConfirm } from "../useConfirm";
 import { JsonTree } from "../mongo/JsonTree";
 import { OverviewDoc } from "../pg/OverviewDoc";
 import type { SessionClient } from "../session";
+import { useDraft } from "../useDraft";
 import { Splitter } from "../Splitter";
 import { PANES, usePaneWidth } from "../pane";
 import { RedisInfo } from "./RedisInfo";
@@ -421,9 +422,9 @@ function Slowlog({ client }: { client: SessionClient }) {
 
 function Console({ client }: { client: SessionClient }) {
   const { confirm, dialog } = useConfirm();
-  const [cmd, setCmd] = useState("");
+  const [cmd, setCmd] = useDraft(client, "redis:console:cmd", "");
   const [lines, setLines] = useState<ConsoleLine[]>([]);
-  const [history, setHistory] = useState<string[]>([]);
+  const [history, setHistory] = useDraft<string[]>(client, "redis:console:history", []);
   const [hIdx, setHIdx] = useState(-1);
   const [open, setOpen] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);

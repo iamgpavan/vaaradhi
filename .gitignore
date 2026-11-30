@@ -35,3 +35,6 @@ src-tauri/target
 *.p12
 id_rsa*
 id_ed25519*
+
+# Local screenshots (may contain hostnames/data)
+screenshots/

@@ -8,7 +8,7 @@
  * unsaved query text) are parked in memory, so coming back restores the tabs;
  * only rendered results are dropped and need a re-run.
  */
-export const KEEP_WARM = 2;
+export const KEEP_WARM = 3;
 
 /** Move `id` to the front of the most-recently-used list. */
 export function touch(mru: string[], id: string): string[] {

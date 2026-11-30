@@ -13,11 +13,15 @@ describe("touch", () => {
 describe("warmSet", () => {
   it("keeps the active connection plus the most recent others", () => {
     const mru = ["d", "c", "b", "a"];
-    expect([...warmSet(mru, ["a", "b", "c", "d"], "d", idle)].sort()).toEqual(["b", "c", "d"]);
-    expect(KEEP_WARM).toBe(2);
+    expect([...warmSet(mru, ["a", "b", "c", "d"], "d", idle, 2)].sort()).toEqual(["b", "c", "d"]);
+  });
+  it("defaults to the active connection plus three others", () => {
+    expect(KEEP_WARM).toBe(3);
+    const mru = ["e", "d", "c", "b", "a"];
+    expect([...warmSet(mru, ["a", "b", "c", "d", "e"], "e", idle)].sort()).toEqual(["b", "c", "d", "e"]);
   });
   it("on Home, keeps only the most recent few", () => {
-    expect([...warmSet(["c", "b", "a"], ["a", "b", "c"], undefined, idle)].sort()).toEqual(["b", "c"]);
+    expect([...warmSet(["c", "b", "a"], ["a", "b", "c"], undefined, idle, 2)].sort()).toEqual(["b", "c"]);
   });
   it("never evicts a connection with work in flight", () => {
     const w = warmSet(["d", "c", "b", "a"], ["a", "b", "c", "d"], "d", (id) => id === "a");

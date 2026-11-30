@@ -10,6 +10,8 @@ import { OverviewDoc } from "../pg/OverviewDoc";
 import { Splitter } from "../Splitter";
 import { PANES, usePaneWidth } from "../pane";
 import type { SessionClient } from "../session";
+import { uid } from "../id";
+import { useDraft } from "../useDraft";
 import { Tree } from "../Tree";
 import { Kbd, Loading } from "../ui";
 
@@ -169,9 +171,10 @@ function DocsView({ docs }: { docs: Doc[] }) {
 }
 
 function Documents({ client, target, schema, types }: { client: SessionClient; target: Target; schema?: Schema; types: FieldTypes }) {
-  const [filter, setFilter] = useState("{}");
-  const [sort, setSort] = useState("");
-  const [limit, setLimit] = useState(50);
+  const at = `${target.db}.${target.collection}`;
+  const [filter, setFilter] = useDraft(client, `mongo:filter:${at}`, "{}");
+  const [sort, setSort] = useDraft(client, `mongo:sort:${at}`, "");
+  const [limit, setLimit] = useDraft(client, `mongo:limit:${at}`, 50);
   const [result, setResult] = useState<FindResult>();
   const [error, setError] = useState<string>();
   const [running, setRunning] = useState(false);
@@ -274,20 +277,19 @@ const STAGE_HINT: Record<string, string> = {
 };
 
 interface Stage {
-  id: number;
+  id: string;
   op: string;
   body: string;
   enabled: boolean;
 }
-let stageSeq = 0;
 
 function Aggregate({ client, target }: { client: SessionClient; target: Target }) {
-  const [stages, setStages] = useState<Stage[]>([{ id: ++stageSeq, op: "$match", body: "{}", enabled: true }]);
+  const [stages, setStages] = useDraft<Stage[]>(client, `mongo:pipeline:${target.db}.${target.collection}`, () => [{ id: uid("st"), op: "$match", body: "{}", enabled: true }]);
   const [result, setResult] = useState<{ docs: Doc[]; upTo: number; elapsedMs: number }>();
   const [error, setError] = useState<string>();
   const [running, setRunning] = useState(false);
 
-  const update = (id: number, patch: Partial<Stage>) => setStages((s) => s.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  const update = (id: string, patch: Partial<Stage>) => setStages((s) => s.map((x) => (x.id === id ? { ...x, ...patch } : x)));
   const move = (i: number, d: number) =>
     setStages((s) => {
       const n = [...s];
@@ -355,7 +357,7 @@ function Aggregate({ client, target }: { client: SessionClient; target: Target }
           </div>
         ))}
         <div className="pipeline-actions">
-          <button className="btn ghost sm" onClick={() => setStages((s) => [...s, { id: ++stageSeq, op: "$project", body: STAGE_HINT.$project, enabled: true }])}>
+          <button className="btn ghost sm" onClick={() => setStages((s) => [...s, { id: uid("st"), op: "$project", body: STAGE_HINT.$project, enabled: true }])}>
             <Plus size={12} /> Stage
           </button>
           <span className="muted small">Read-only: $out and $merge are blocked</span>
