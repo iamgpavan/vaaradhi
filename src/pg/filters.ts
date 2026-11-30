@@ -125,4 +125,32 @@ export function withoutFilter(a: AppliedFilters, index: number): AppliedFilters 
   return { ...a, filters: a.filters.filter((_, i) => i !== index) };
 }
 
+const NUMBER_RE = /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/;
+const UUID_RE = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
+
+/** Ops whose values must parse as the column's type (pattern ops such as `contains` work on text). */
+const TYPED_OPS = new Set<FilterOp>(["eq", "ne", "gt", "gte", "lt", "lte", "between", "in", "not_in"]);
+
+/**
+ * Why a row's value cannot be sent as-is, checked before the round trip so a typo in a number
+ * or uuid shows next to the field instead of as a server error. Undefined when it looks fine.
+ */
+export function invalidValue(type: string | undefined, row: Pick<FilterRow, "op" | "value" | "value2">): string | undefined {
+  if (!TYPED_OPS.has(row.op)) return;
+  const t = (type ?? "").toLowerCase();
+  const kind = typeKind(type);
+  const check = kind === "number" ? NUMBER_RE : /^uuid\b/.test(t) ? UUID_RE : undefined;
+  if (!check) return;
+  const values =
+    row.op === "in" || row.op === "not_in"
+      ? row.value.split(",").map((v) => v.trim()).filter(Boolean)
+      : row.op === "between"
+        ? [row.value.trim(), row.value2.trim()]
+        : [row.value.trim()];
+  const bad = values.find((v) => !check.test(v));
+  if (bad === undefined) return;
+  const what = kind === "number" ? "a number" : "a uuid";
+  return bad === "" ? `Enter ${what}` : `"${bad}" is not ${what}`;
+}
+
 export const isActive = (a: AppliedFilters) => a.filters.length > 0 || !!a.raw;

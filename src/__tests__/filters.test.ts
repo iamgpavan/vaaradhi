@@ -70,3 +70,23 @@ describe("filter chips", () => {
     expect(withoutFilter(a, 0)).toEqual({ any: true, filters: [{ column: "b", op: "eq", value: "2" }] });
   });
 });
+
+import { invalidValue } from "../pg/filters";
+
+describe("value checks before apply", () => {
+  const row = (op: FilterRow["op"], value: string, value2 = "") => ({ op, value, value2 });
+  it("flags non-numbers on number columns and non-uuids on uuid columns", () => {
+    expect(invalidValue("integer", row("eq", "2220"))).toBeUndefined();
+    expect(invalidValue("numeric(10,2)", row("gt", "-1.5e3"))).toBeUndefined();
+    expect(invalidValue("integer", row("eq", "abc"))).toBe('"abc" is not a number');
+    expect(invalidValue("uuid", row("eq", "2220"))).toBe('"2220" is not a uuid');
+    expect(invalidValue("uuid", row("in", "a00a77fd-9a6b-4fda-9771-41722df07793, nope"))).toBe('"nope" is not a uuid');
+    expect(invalidValue("integer", row("between", "1", ""))).toBe("Enter a number");
+  });
+  it("leaves pattern ops, null checks and other types alone", () => {
+    expect(invalidValue("uuid", row("contains", "a00a"))).toBeUndefined();
+    expect(invalidValue("integer", row("is_null", ""))).toBeUndefined();
+    expect(invalidValue("text", row("eq", "anything"))).toBeUndefined();
+    expect(invalidValue(undefined, row("eq", "x"))).toBeUndefined();
+  });
+});

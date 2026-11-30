@@ -6,7 +6,7 @@ import { DataGrid, type GridColumn, type SortKey } from "../grid/DataGrid";
 import { Inspector } from "../grid/Inspector";
 import type { SessionClient } from "../session";
 import { FilterBar, type AppliedFilters } from "./FilterBar";
-import { EMPTY_FILTER_STATE, type FilterState } from "./filters";
+import { EMPTY_FILTER_STATE, isActive, type FilterState } from "./filters";
 import { StructureView } from "./StructureView";
 
 interface Rows {
@@ -58,6 +58,7 @@ export function TableDoc({ client, schema, table, state, onStateChange }: Props)
       setSelected(undefined);
     } catch (e) {
       setError(asApiError(e).message);
+      setSelected(undefined);
     } finally {
       setLoading(false);
     }
@@ -118,7 +119,12 @@ export function TableDoc({ client, schema, table, state, onStateChange }: Props)
           <div className="doc-body">
             <div className="doc-main">
               {error ? (
-                <div className="status error page-inset">{error}</div>
+                isActive(filters) ? (
+                  // The filter bar shows the message next to the conditions; don't repeat it here.
+                  <div className="status muted page-inset">No rows loaded. Fix the filter above, or clear it.</div>
+                ) : (
+                  <div className="status error page-inset">{error}</div>
+                )
               ) : data ? (
                 <DataGrid
                   columns={data.columns}
@@ -136,7 +142,7 @@ export function TableDoc({ client, schema, table, state, onStateChange }: Props)
                 <Loading label="Loading rows…" />
               )}
             </div>
-            {data && selected != null && data.rows[selected] && (
+            {data && !error && selected != null && data.rows[selected] && (
               <Inspector columns={data.columns} row={data.rows[selected]} onClose={() => setSelected(undefined)} />
             )}
           </div>

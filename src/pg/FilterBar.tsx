@@ -8,6 +8,7 @@ import {
   chipLabel,
   defaultOp,
   EMPTY_FILTER_STATE,
+  invalidValue,
   isActive,
   OP_LABEL,
   opForColumn,
@@ -60,11 +61,30 @@ export function FilterBar({ columns, onApply, allowRaw = true, state, onStateCha
   const byName = useMemo(() => new Map(columns.map((c) => [c.name, c])), [columns]);
   const kindOf = (name: string) => typeKind(byName.get(name)?.type);
 
+  const problems = useMemo(() => new Map(rows.map((r) => [r.id, invalidValue(byName.get(r.column)?.type, r)])), [rows, byName]);
+  // Shown once a value is typed, or after an Apply was refused, so a fresh empty row is not flagged.
+  const [tried, setTried] = useState(false);
+  const shownProblem = rows.map((r) => (tried || r.value.trim() || r.value2.trim() ? problems.get(r.id) : undefined)).find(Boolean);
+  // An error belongs to what was last applied; once the conditions are edited it no longer describes them.
+  const dirty = JSON.stringify(toApplied(rows, any, showRaw ? raw : "")) !== JSON.stringify(applied);
+
+  // A failed load with filters applied reopens the editor, so the error shows next to its conditions.
+  useEffect(() => {
+    if (error && isActive(applied)) setOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [error]);
+
   const commit = (next: AppliedFilters) => {
     setApplied(next);
     onApply(next);
   };
   const apply = (next = rows, nextAny = any, nextRaw = raw, nextShowRaw = showRaw) => {
+    if (next.some((r) => invalidValue(byName.get(r.column)?.type, r))) {
+      setTried(true);
+      setOpen(true);
+      return;
+    }
+    setTried(false);
     const a = toApplied(next, nextAny, nextShowRaw ? nextRaw : "");
     commit(a);
     if (isActive(a)) setOpen(false);
@@ -209,12 +229,12 @@ export function FilterBar({ columns, onApply, allowRaw = true, state, onStateCha
                   ))}
                 </select>
                 {r.op !== "is_null" && r.op !== "not_null" && (
-                  <ValueInput kind={kind} op={r.op} value={r.value} onChange={(value) => update(r.id, { value })} autoFocus={i === rows.length - 1} />
+                  <ValueInput kind={kind} op={r.op} value={r.value} invalid={problems.get(r.id)} onChange={(value) => update(r.id, { value })} autoFocus={i === rows.length - 1} />
                 )}
                 {r.op === "between" && (
                   <>
                     <span className="muted small">and</span>
-                    <ValueInput kind={kind} op={r.op} value={r.value2} onChange={(value2) => update(r.id, { value2 })} />
+                    <ValueInput kind={kind} op={r.op} value={r.value2} invalid={problems.get(r.id)} onChange={(value2) => update(r.id, { value2 })} />
                   </>
                 )}
                 <button className="icon-btn sm" aria-label="Remove condition" title="Remove condition" onClick={() => removeRow(r.id)}>
@@ -240,7 +260,13 @@ export function FilterBar({ columns, onApply, allowRaw = true, state, onStateCha
               />
             </div>
           )}
-          {error && count > 0 && <div className="filter-error" role="alert">{error}</div>}
+          {shownProblem ? (
+            <div className="filter-error" role="alert">
+              {shownProblem}
+            </div>
+          ) : (
+            error && count > 0 && !dirty && <div className="filter-error" role="alert">{error}</div>
+          )}
           <div className="filter-actions">
             <button className="btn ghost sm" onClick={add} disabled={!columns.length}>
               <Plus size={12} /> Condition
@@ -266,7 +292,21 @@ export function FilterBar({ columns, onApply, allowRaw = true, state, onStateCha
   );
 }
 
-function ValueInput({ kind, op, value, onChange, autoFocus }: { kind: ReturnType<typeof typeKind>; op: FilterOp; value: string; onChange: (v: string) => void; autoFocus?: boolean }) {
+function ValueInput({
+  kind,
+  op,
+  value,
+  invalid,
+  onChange,
+  autoFocus,
+}: {
+  kind: ReturnType<typeof typeKind>;
+  op: FilterOp;
+  value: string;
+  invalid?: string;
+  onChange: (v: string) => void;
+  autoFocus?: boolean;
+}) {
   if (kind === "bool" && (op === "eq" || op === "ne")) {
     return (
       <select value={value} onChange={(e) => onChange(e.target.value)} aria-label="Value" className="filter-value">
@@ -280,7 +320,9 @@ function ValueInput({ kind, op, value, onChange, autoFocus }: { kind: ReturnType
     op === "in" || op === "not_in" ? "a, b, c" : kind === "date" ? "2024-01-31 or 2024-01-31 12:00" : kind === "number" ? "number" : "value";
   return (
     <input
-      className="mono filter-value"
+      className={`mono filter-value ${invalid && value.trim() ? "invalid" : ""}`}
+      aria-invalid={invalid && value.trim() ? true : undefined}
+      title={invalid && value.trim() ? invalid : undefined}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}

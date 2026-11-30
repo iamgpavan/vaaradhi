@@ -52,4 +52,32 @@ describe("FilterBar", () => {
     fireEvent.keyDown(r.getByLabelText("Value"), { key: "Escape" });
     expect(r.queryByLabelText("Operator")).toBeNull();
   });
+
+  it("refuses to apply a value that does not fit the column type", () => {
+    const onApply = vi.fn();
+    const cols = [{ name: "ref", type: "uuid" }];
+    const r = render(<FilterBar columns={cols} onApply={onApply} />);
+    fireEvent.click(r.getByRole("button", { name: /filter/i }));
+    fireEvent.change(r.getByLabelText("Value"), { target: { value: "2220" } });
+    expect(r.getByRole("alert").textContent).toBe('"2220" is not a uuid');
+    fireEvent.keyDown(r.getByLabelText("Value"), { key: "Enter" });
+    expect(onApply).not.toHaveBeenCalled();
+    fireEvent.change(r.getByLabelText("Value"), { target: { value: "a00a77fd-9a6b-4fda-9771-41722df07793" } });
+    expect(r.queryByRole("alert")).toBeNull();
+    fireEvent.keyDown(r.getByLabelText("Value"), { key: "Enter" });
+    expect(onApply).toHaveBeenCalledTimes(1);
+  });
+
+  it("reopens on a load error and hides it once the conditions are edited", () => {
+    const onApply = vi.fn();
+    const r = render(<FilterBar columns={columns} onApply={onApply} />);
+    fireEvent.click(r.getByRole("button", { name: /filter/i }));
+    fireEvent.change(r.getByLabelText("Value"), { target: { value: "7" } });
+    fireEvent.keyDown(r.getByLabelText("Value"), { key: "Enter" });
+    expect(r.queryByLabelText("Value")).toBeNull();
+    r.rerender(<FilterBar columns={columns} onApply={onApply} error="boom from server" />);
+    expect(r.getByRole("alert").textContent).toBe("boom from server");
+    fireEvent.change(r.getByLabelText("Value"), { target: { value: "8" } });
+    expect(r.queryByRole("alert")).toBeNull();
+  });
 });
