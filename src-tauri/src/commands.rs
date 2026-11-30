@@ -218,25 +218,60 @@ fn resolve(
 }
 
 fn resolve_all(profile: &Profile, input: &SecretsInput) -> AppResult<Secrets> {
+    resolve_for(profile.id, profile.id, input)
+}
+
+/// Resolve secrets, falling back to the Keychain entries of `db_id` / `ssh_id`.
+fn resolve_for(
+    db_id: Option<Uuid>,
+    ssh_id: Option<Uuid>,
+    input: &SecretsInput,
+) -> AppResult<Secrets> {
     Ok(Secrets {
-        db_password: resolve(
-            input.db_password.as_deref(),
-            profile.id,
-            SecretKind::DbPassword,
-        )?,
+        db_password: resolve(input.db_password.as_deref(), db_id, SecretKind::DbPassword)?,
         ssh: SshSecrets {
             password: resolve(
                 input.ssh_password.as_deref(),
-                profile.id,
+                ssh_id,
                 SecretKind::SshPassword,
             )?,
             key_passphrase: resolve(
                 input.ssh_key_passphrase.as_deref(),
-                profile.id,
+                ssh_id,
                 SecretKind::SshKeyPassphrase,
             )?,
         },
     })
+}
+
+fn ssh_endpoint(p: &Profile) -> Option<(&str, u16, &str)> {
+    p.ssh
+        .as_ref()
+        .map(|s| (s.host.as_str(), s.port, s.username.as_str()))
+}
+
+/// Which saved profile's Keychain secrets an unsaved (edited) profile may reuse.
+///
+/// `test_connection` receives the whole profile from the UI. Stored secrets must
+/// only ever go where they were saved for: otherwise a compromised webview could
+/// send a saved profile's id with its own host and receive the password. The DB
+/// password is reused only if the engine, host, port, user, TLS mode and SSH hop
+/// are unchanged; SSH secrets only if the SSH host, port and user are unchanged.
+fn reusable_secret_ids(saved: Option<&Profile>, p: &Profile) -> (Option<Uuid>, Option<Uuid>) {
+    let Some(saved) = saved else {
+        return (None, None);
+    };
+    let same_ssh = ssh_endpoint(saved) == ssh_endpoint(p);
+    let same_db = same_ssh
+        && saved.engine == p.engine
+        && saved.host == p.host
+        && saved.port == p.port
+        && saved.username == p.username
+        && std::mem::discriminant(&saved.tls) == std::mem::discriminant(&p.tls);
+    (
+        same_db.then_some(saved.id).flatten(),
+        (same_ssh && p.ssh.is_some()).then_some(saved.id).flatten(),
+    )
 }
 
 /// Remember an unknown host key so the user can approve it with `trust_host_key`.
@@ -259,7 +294,12 @@ pub async fn test_connection(
 ) -> AppResult<ProbeResult> {
     lock(&state.probes)?.check(std::time::Instant::now())?;
     let profile = profile.validated()?;
-    let resolved = resolve_all(&profile, &secrets.unwrap_or_default())?;
+    let saved = match profile.id {
+        Some(id) => find_profile(&state, id).ok(),
+        None => None,
+    };
+    let (db_id, ssh_id) = reusable_secret_ids(saved.as_ref(), &profile);
+    let resolved = resolve_for(db_id, ssh_id, &secrets.unwrap_or_default())?;
     let known_hosts = state.known_hosts.clone();
 
     // Dedicated single-thread runtime + LocalSet: drivers need not be Send.
@@ -567,6 +607,65 @@ mod rate_limit_tests {
         }
         assert!(rl.check(t0 + Duration::from_secs(59)).is_err());
         rl.check(t0 + Duration::from_secs(60)).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod secret_reuse_tests {
+    use super::*;
+    use crate::profiles::{SshAuth, SshConfig, TlsMode};
+
+    fn saved() -> Profile {
+        let mut p =
+            crate::probe::live::local(Engine::Postgres, 5432, Some("app".into()), Some("orders"));
+        p.id = Some(Uuid::new_v4());
+        p.host = "db.internal".into();
+        p.tls = TlsMode::VerifyFull;
+        p.ssh = Some(SshConfig {
+            host: "bastion.example.com".into(),
+            port: 22,
+            username: "ops".into(),
+            auth: SshAuth::Password,
+        });
+        p
+    }
+
+    #[test]
+    fn unchanged_endpoint_reuses_stored_secrets() {
+        let s = saved();
+        let mut edited = s.clone();
+        edited.name = "renamed".into();
+        edited.database = Some("other_db".into());
+        assert_eq!(reusable_secret_ids(Some(&s), &edited), (s.id, s.id));
+    }
+
+    #[test]
+    fn redirected_host_gets_no_db_password() {
+        let s = saved();
+        let mut evil = s.clone();
+        evil.host = "attacker.example".into();
+        assert_eq!(reusable_secret_ids(Some(&s), &evil), (None, s.id));
+    }
+
+    #[test]
+    fn redirected_ssh_hop_gets_no_secrets_at_all() {
+        let s = saved();
+        let mut evil = s.clone();
+        evil.ssh.as_mut().unwrap().host = "attacker.example".into();
+        assert_eq!(reusable_secret_ids(Some(&s), &evil), (None, None));
+    }
+
+    #[test]
+    fn tls_downgrade_gets_no_db_password() {
+        let s = saved();
+        let mut evil = s.clone();
+        evil.tls = TlsMode::Disable;
+        assert_eq!(reusable_secret_ids(Some(&s), &evil).0, None);
+    }
+
+    #[test]
+    fn unknown_profile_id_gets_nothing() {
+        assert_eq!(reusable_secret_ids(None, &saved()), (None, None));
     }
 }
 
