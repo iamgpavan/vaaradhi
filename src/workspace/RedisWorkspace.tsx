@@ -1,3 +1,4 @@
+import { ReadOnlyTag } from "../ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Clock, Folder, HardDrive, ListTree, Loader2, RefreshCw, Rows3, Search, Terminal } from "lucide-react";
 import { asApiError } from "../api";
@@ -453,7 +454,7 @@ function Console({ client }: { client: SessionClient }) {
         <span className="result-title">
           <Terminal size={12} /> Console
         </span>
-        {client.readOnly && <span className="muted small">Read-only · read commands only</span>}
+        {client.readOnly && <ReadOnlyTag>Read-only · read commands only</ReadOnlyTag>}
       </button>
       {open && (
         <>

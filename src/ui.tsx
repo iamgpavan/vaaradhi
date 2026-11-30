@@ -1,4 +1,4 @@
-import { Database, DatabaseZap, FileBox, Layers, Zap } from "lucide-react";
+import { Database, DatabaseZap, FileBox, Layers, Lock, Zap } from "lucide-react";
 import type { Engine, Environment } from "./types";
 
 const ENGINE_ICON = { postgres: Database, mysql: DatabaseZap, sqlite: FileBox, redis: Zap, mongo: Layers } as const;
@@ -19,4 +19,13 @@ export function EnvBadge({ env }: { env: Environment }) {
 
 export function Kbd({ children }: { children: React.ReactNode }) {
   return <kbd className="kbd">{children}</kbd>;
+}
+
+/** Read-only marker. `pill` in headers; inline elsewhere (toolbars, status lines). */
+export function ReadOnlyTag({ pill = false, children = "Read-only" }: { pill?: boolean; children?: React.ReactNode }) {
+  return (
+    <span className={pill ? "ro-pill" : "ro-tag"} title="Writes are blocked on this connection">
+      <Lock size={pill ? 11 : 10} aria-hidden /> {children}
+    </span>
+  );
 }

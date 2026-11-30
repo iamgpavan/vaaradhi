@@ -6,7 +6,7 @@ import { Inspector } from "../grid/Inspector";
 import type { SessionClient } from "../session";
 import { ENGINES } from "../types";
 import { queryWithConfirm, useConfirm } from "../useConfirm";
-import { Kbd } from "../ui";
+import { Kbd, ReadOnlyTag } from "../ui";
 import { SqlEditor, type SchemaTable, type SqlEditorHandle } from "./SqlEditor";
 import { splitStatements } from "./sql";
 
@@ -191,7 +191,7 @@ export function QueryDoc({ client, active, sql, onSqlChange }: Props) {
             </form>
           ) : (
             <>
-              {client.readOnly && <span className="muted small">Read-only</span>}
+              {client.readOnly && <ReadOnlyTag />}
               {explainSyntax?.analyze && (
                 <label className="toggle small" title={client.readOnly ? "EXPLAIN ANALYZE executes the query" : "Only on read-only connections, because ANALYZE executes the query"}>
                   <input type="checkbox" checked={analyze && client.readOnly} disabled={!client.readOnly} onChange={(e) => setAnalyze(e.target.checked)} />

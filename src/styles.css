@@ -337,6 +337,7 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .workspace.env-stage .ws-head { box-shadow: inset 0 2px 0 var(--env-stage); }
 .ws-name { font-weight: 600; }
 .ws-server { font-size: var(--fs-sm); }
+.ro-tag { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); font-weight: 500; color: var(--warn); white-space: nowrap; }
 .ro-pill { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: var(--radius); font-size: var(--fs-xs); font-weight: 600; color: var(--warn); background: var(--warn-soft); }
 .live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
 

@@ -1,10 +1,10 @@
-import { Lock, Power } from "lucide-react";
+import { Power } from "lucide-react";
 import type { SessionInfo } from "./api";
 import { SqlConnection, type Summary } from "./pg/SqlConnection";
 import { SessionTabs } from "./SessionTabs";
 import type { SessionClient } from "./session";
 import { ENGINES, type Profile } from "./types";
-import { EngineIcon, EnvBadge } from "./ui";
+import { EngineIcon, EnvBadge, ReadOnlyTag } from "./ui";
 
 interface Props {
   profile: Profile;
@@ -26,11 +26,8 @@ export function ConnectionView({ profile, initial, visible, makeClient, onSummar
         <span className="ws-name">{profile.name}</span>
         <EnvBadge env={profile.environment} />
         <span className="ws-server muted">{initial.info.server}</span>
-        {profile.readOnly && (
-          <span className="ro-pill">
-            <Lock size={11} /> Read-only
-          </span>
-        )}
+        {/* The session's flag is what the backend enforces; the profile flag is the user's setting. */}
+        {(initial.readOnly || profile.readOnly) && <ReadOnlyTag pill />}
         <span className="spacer" />
         <button className="btn ghost sm" onClick={onDisconnect}>
           <Power size={12} /> Disconnect
