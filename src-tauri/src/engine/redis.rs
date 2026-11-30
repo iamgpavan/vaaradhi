@@ -469,6 +469,25 @@ pub async fn info_sections(c: &mut Conn, all: bool) -> AppResult<Json> {
     Ok(Json::Object(sections))
 }
 
+/// Value of a `CONFIG GET <name>` reply as a number. `None` when CONFIG is
+/// blocked or renamed (common on managed Redis) or the setting is unknown.
+fn config_number(reply: &Resp) -> Option<i64> {
+    match reply {
+        Resp::Array(Some(v)) => v.get(1).and_then(Resp::text)?.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+/// Slow log settings (read-only CONFIG GET). Fields are null when not readable.
+pub async fn slowlog_config(c: &mut Conn) -> AppResult<Json> {
+    let slower = config_number(
+        &c.call(&["CONFIG", "GET", "slowlog-log-slower-than"])
+            .await?,
+    );
+    let max_len = config_number(&c.call(&["CONFIG", "GET", "slowlog-max-len"]).await?);
+    Ok(json!({ "slowerThanMicros": slower, "maxLen": max_len }))
+}
+
 /// Latest slow commands. Arguments are clipped; they can contain data.
 pub async fn slowlog(c: &mut Conn) -> AppResult<Json> {
     let reply = ok(c.call(&["SLOWLOG", "GET", "64"]).await?)?;
@@ -712,6 +731,7 @@ enum RedisOp {
         all: bool,
     },
     RedisSlowlog,
+    RedisSlowlogConfig,
     Overview,
 }
 
@@ -765,6 +785,7 @@ impl Driver for RedisDriver {
             RedisOp::Databases => databases(c, &self.db).await,
             RedisOp::RedisInfo { all } => info_sections(c, all).await,
             RedisOp::RedisSlowlog => slowlog(c).await,
+            RedisOp::RedisSlowlogConfig => slowlog_config(c).await,
             RedisOp::Overview => super::redis_overview::overview(c).await,
         }
     }
@@ -778,7 +799,21 @@ impl Driver for RedisDriver {
 
 #[cfg(test)]
 mod tests {
-    use super::tokenize;
+    use super::{Resp, config_number, tokenize};
+
+    #[test]
+    fn reads_config_numbers_and_tolerates_blocked_config() {
+        let bulk = |s: &str| Resp::Bulk(Some(s.as_bytes().to_vec()));
+        let reply = Resp::Array(Some(vec![bulk("slowlog-log-slower-than"), bulk("10000")]));
+        assert_eq!(config_number(&reply), Some(10000));
+        // Renamed/blocked CONFIG on managed Redis, or an unknown setting.
+        assert_eq!(
+            config_number(&Resp::Error("ERR unknown command 'CONFIG'".into())),
+            None
+        );
+        assert_eq!(config_number(&Resp::Array(Some(vec![]))), None);
+        assert_eq!(config_number(&Resp::Array(None)), None);
+    }
 
     #[test]
     fn tokenizes_like_redis_cli() {

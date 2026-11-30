@@ -47,6 +47,7 @@ export type Op =
   | { op: "scan"; pattern: string; cursor: string; kind?: string }
   | { op: "redisInfo"; all?: boolean }
   | { op: "redisSlowlog" }
+  | { op: "redisSlowlogConfig" }
   | { op: "aggregate"; db: string; collection: string; pipeline: string; limit: number }
   | { op: "sampleSchema"; db: string; collection: string }
   | { op: "indexes"; db: string; collection: string }

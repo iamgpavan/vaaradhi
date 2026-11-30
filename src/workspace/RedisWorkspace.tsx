@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 import { Splitter } from "../Splitter";
 import { PANES, usePaneWidth } from "../pane";
 import { RedisInfo } from "./RedisInfo";
+import { slowThreshold } from "./redisFormat";
 import { SEP, buildTree, type KeyFolder, type KeyInfo } from "./redisTree";
 import { streamFields } from "./streamFields";
 
@@ -370,28 +371,43 @@ function Value({ type, value }: { type: string; value: unknown }) {
   return <pre className="code-block">{JSON.stringify(value, null, 2)}</pre>;
 }
 
+interface SlowConfig {
+  slowerThanMicros: number | null;
+  maxLen: number | null;
+}
+
 function Slowlog({ client }: { client: SessionClient }) {
   const [entries, setEntries] = useState<SlowEntry[]>();
+  const [config, setConfig] = useState<SlowConfig>();
   const [error, setError] = useState<string>();
-  const load = () =>
+  const load = () => {
+    // Settings are best-effort: managed Redis often blocks CONFIG.
     client
+      .call<SlowConfig>({ op: "redisSlowlogConfig" })
+      .then(setConfig)
+      .catch(() => setConfig({ slowerThanMicros: null, maxLen: null }));
+    return client
       .call<SlowEntry[]>({ op: "redisSlowlog" })
       .then(setEntries)
       .catch((e) => setError(asApiError(e).message));
+  };
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client]);
 
   if (error) return <div className="status error page-inset">{error}</div>;
-  if (!entries)
-    return (
-      <Loading label="Loading slowlog…" />
-    );
+  if (!entries) return <Loading label="Loading slowlog…" />;
+  const threshold = slowThreshold(config?.slowerThanMicros);
+  const kept = config?.maxLen != null ? ` · server keeps ${config.maxLen}` : "";
   return (
     <div className="structure">
       <div className="pipeline-actions">
-        <span className="muted small">{entries.length ? `Latest ${entries.length} ${entries.length === 1 ? "command" : "commands"} slower than the server’s slowlog-log-slower-than setting` : "Commands slower than the server’s slowlog-log-slower-than setting appear here"}</span>
+        <span className="muted small">
+          {entries.length
+            ? `Latest ${entries.length} ${entries.length === 1 ? "command" : "commands"} slower than ${threshold}${kept}`
+            : `Commands slower than ${threshold} appear here${kept}`}
+        </span>
         <span className="spacer" />
         <button className="btn sm" onClick={load}>
           <RefreshCw size={12} /> Refresh

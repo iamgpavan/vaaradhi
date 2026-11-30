@@ -527,6 +527,10 @@ mod live {
                         .unwrap()
                         .is_array()
                 );
+                let cfg = handle(&mut c, &p, json!({ "op": "redisSlowlogConfig" }))
+                    .await
+                    .unwrap();
+                assert!(cfg["slowerThanMicros"].is_i64() || cfg["slowerThanMicros"].is_null());
                 let r = handle(
                     &mut c,
                     &p,

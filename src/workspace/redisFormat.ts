@@ -29,3 +29,11 @@ export function humanize(key: string, value: string, siblings: Record<string, st
 export function unpack(v: string): Record<string, string> {
   return Object.fromEntries(v.split(",").map((p) => p.split("=") as [string, string]).filter((p) => p.length === 2));
 }
+
+/** "10 ms" / "500 µs" for a slowlog-log-slower-than value in microseconds. */
+export function slowThreshold(micros: number | null | undefined): string {
+  if (micros == null) return "the server’s slowlog-log-slower-than setting (not readable here)";
+  if (micros < 0) return "nothing (slow log disabled)";
+  if (micros === 0) return "0 µs (every command is logged)";
+  return micros >= 1000 ? `${+(micros / 1000).toFixed(2)} ms` : `${micros} µs`;
+}
