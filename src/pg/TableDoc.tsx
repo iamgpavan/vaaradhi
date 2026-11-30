@@ -25,6 +25,8 @@ export interface TableState {
   filter: FilterState;
   sort: SortKey[];
   limit: number;
+  /** Column names and types from the last successful load, so restored filters keep their operators even if the next load fails. */
+  columns?: GridColumn[];
 }
 
 interface Props {
@@ -38,7 +40,7 @@ interface Props {
 export function TableDoc({ client, schema, table, state, onStateChange }: Props) {
   const [mode, setMode] = useState<"data" | "structure">(state?.mode ?? "data");
   const [data, setData] = useState<Rows>();
-  const [columns, setColumns] = useState<GridColumn[]>([]);
+  const [columns, setColumns] = useState<GridColumn[]>(state?.columns ?? []);
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);
   const [sort, setSort] = useState<SortKey[]>(state?.sort ?? []);
@@ -71,8 +73,8 @@ export function TableDoc({ client, schema, table, state, onStateChange }: Props)
   const notify = useRef(onStateChange);
   notify.current = onStateChange;
   useEffect(() => {
-    notify.current?.({ mode, filter: filterState, sort, limit });
-  }, [mode, filterState, sort, limit]);
+    notify.current?.({ mode, filter: filterState, sort, limit, columns });
+  }, [mode, filterState, sort, limit, columns]);
 
   const total = data?.total;
   const pageEnd = offset + (data?.rows.length ?? 0);
