@@ -57,6 +57,8 @@ export interface EngineInfo {
   overview?: boolean;
   /** Supports the `schemaGraph` op (ER diagram tab). */
   diagram?: boolean;
+  /** Opt-in live views (stream tail, Pub/Sub, key watch) via `live_start`. */
+  live?: boolean;
   /** EXPLAIN syntax for the query tab. */
   explain?: { plain: string; analyze?: string };
   /** Connection form hints for the database and user fields. */
@@ -82,7 +84,7 @@ export const ENGINES: Record<Engine, EngineInfo> = {
     form: { databasePlaceholder: "optional" },
   },
   redis: {
-    label: "Redis", model: "keyvalue", defaultPort: 6379, network: true, databases: true,
+    label: "Redis", model: "keyvalue", defaultPort: 6379, network: true, databases: true, live: true,
     form: { databaseLabel: "DB index", databasePlaceholder: "0", numericDatabase: true, userPlaceholder: "default" },
     databaseName: (n) => `db${n}`,
   },

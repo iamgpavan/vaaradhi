@@ -1,6 +1,6 @@
 import { ReadOnlyTag, Loading } from "../ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Clock, Folder, HardDrive, ListTree, Loader2, RefreshCw, Rows3, Search, Terminal } from "lucide-react";
+import { ChevronRight, Clock, Eye, Folder, HardDrive, ListTree, Loader2, Radio, RefreshCw, Rows3, Search, Terminal } from "lucide-react";
 import { asApiError } from "../api";
 import { queryWithConfirm, useConfirm } from "../useConfirm";
 import { JsonTree } from "../mongo/JsonTree";
@@ -15,6 +15,10 @@ import { RedisInfo } from "./RedisInfo";
 import { slowThreshold } from "./redisFormat";
 import { SEP, buildTree, type KeyFolder, type KeyInfo } from "./redisTree";
 import { streamFields } from "./streamFields";
+import { ENGINES } from "../types";
+import { clockTime } from "../live";
+import { LiveBadge, PubSub } from "./RedisLive";
+import { useKeyWatch, useStreamTail } from "./redisLiveHooks";
 
 interface ScanPage {
   cursor: string;
@@ -61,21 +65,37 @@ const fmtBytes = (n: number) => {
   return `${n.toFixed(i ? 1 : 0)} ${u[i]}`;
 };
 
-export function RedisWorkspace({ client, header }: { client: SessionClient; header?: React.ReactNode }) {
-  const [mode, setMode] = useState<"keys" | "overview" | "info" | "slowlog">("keys");
+type Mode = "keys" | "overview" | "info" | "slowlog" | "pubsub";
+
+export function RedisWorkspace({ client, header, active = true }: { client: SessionClient; header?: React.ReactNode; active?: boolean }) {
+  const [mode, setMode] = useState<Mode>("keys");
+  const live = !!ENGINES[client.engine].live;
+  // Pub/Sub stays mounted once opened, so a subscription keeps running while you look at INFO.
+  const [pubsubOpened, setPubsubOpened] = useState(false);
+  const [pubsubLive, setPubsubLive] = useState(false);
   const slot = useTabbarSlot();
+  const views: [Mode, string][] = [
+    ["keys", "Keys"],
+    ["overview", "Overview"],
+    ["info", "INFO"],
+    ["slowlog", "Slow log"],
+    ...(live ? ([["pubsub", "Pub/Sub"]] as [Mode, string][]) : []),
+  ];
   const modes = (
     <div className="seg small" role="tablist" aria-label="Redis view">
-      {(
-        [
-          ["keys", "Keys"],
-          ["overview", "Overview"],
-          ["info", "INFO"],
-          ["slowlog", "Slow log"],
-        ] as const
-      ).map(([m, label]) => (
-        <button key={m} role="tab" aria-selected={mode === m} className={mode === m ? "on" : ""} onClick={() => setMode(m)}>
+      {views.map(([m, label]) => (
+        <button
+          key={m}
+          role="tab"
+          aria-selected={mode === m}
+          className={mode === m ? "on" : ""}
+          onClick={() => {
+            setMode(m);
+            if (m === "pubsub") setPubsubOpened(true);
+          }}
+        >
           {label}
+          {m === "pubsub" && pubsubLive && <span className="live-dot" title="Subscribed" aria-label="subscribed" />}
         </button>
       ))}
     </div>
@@ -84,15 +104,20 @@ export function RedisWorkspace({ client, header }: { client: SessionClient; head
     <div className="redis-ws">
       {/* One tab row: the view switch sits in the connection's tab bar when there is one. */}
       {slot ? createPortal(modes, slot) : <div className="doc-toolbar">{modes}</div>}
-      {mode === "keys" && <Keys client={client} header={header} />}
+      {mode === "keys" && <Keys client={client} header={header} active={active} />}
       {mode === "overview" && <OverviewDoc client={client} />}
       {mode === "info" && <RedisInfo client={client} />}
       {mode === "slowlog" && <Slowlog client={client} />}
+      {live && pubsubOpened && (
+        <div className="pubsub-host" hidden={mode !== "pubsub"}>
+          <PubSub client={client} active={active} onLive={setPubsubLive} />
+        </div>
+      )}
     </div>
   );
 }
 
-function Keys({ client, header }: { client: SessionClient; header?: React.ReactNode }) {
+function Keys({ client, header, active }: { client: SessionClient; header?: React.ReactNode; active: boolean }) {
   const [pattern, setPattern] = useState("*");
   const [kind, setKind] = useState("");
   const pane = usePaneWidth(PANES.sidebar);
@@ -137,6 +162,16 @@ function Keys({ client, header }: { client: SessionClient; header?: React.ReactN
       setSelected(await client.call<KeyValue>({ op: "getKey", key }));
     } catch (e) {
       setSelected(undefined);
+      setValueError(asApiError(e).message);
+    }
+  };
+
+  /** Re-read the open key after a live change, keeping it on screen if that fails. */
+  const refreshKey = async (key: string) => {
+    try {
+      setSelected(await client.call<KeyValue>({ op: "getKey", key }));
+      setValueError(undefined);
+    } catch (e) {
       setValueError(asApiError(e).message);
     }
   };
@@ -225,7 +260,11 @@ function Keys({ client, header }: { client: SessionClient; header?: React.ReactN
       <section className="ws-main">
         <div className="value-pane">
           {valueError && <div className="status error page-inset">{valueError}</div>}
-          {selected ? <ValueView v={selected} /> : !valueError && <div className="result-empty muted">Select a key</div>}
+          {selected ? (
+            <ValueView key={selected.key} v={selected} client={client} active={active} refresh={() => refreshKey(selected.key)} />
+          ) : (
+            !valueError && <div className="result-empty muted">Select a key</div>
+          )}
         </div>
         <Console client={client} />
       </section>
@@ -233,13 +272,42 @@ function Keys({ client, header }: { client: SessionClient; header?: React.ReactN
   );
 }
 
-function ValueView({ v }: { v: KeyValue }) {
+function ValueView({ v, client, active, refresh }: { v: KeyValue; client: SessionClient; active: boolean; refresh: () => void }) {
+  const canLive = !!ENGINES[client.engine].live;
+  const isStream = v.type === "stream";
+  const [on, setOn] = useState(false);
+  const tail = useStreamTail(client, v.key, canLive && on && isStream, active);
+  const watch = useKeyWatch(client, v.key, canLive && on && !isStream, active, refresh);
+  const state = isStream ? tail.state : watch.state;
+  const value = useMemo(() => {
+    if (!isStream || !tail.entries.length) return v.value;
+    const base = (v.value as { entries: StreamEntryRow[]; groups: unknown[] }) ?? { entries: [], groups: [] };
+    const seen = new Set(tail.entries.map(([id]) => id));
+    return { ...base, entries: [...tail.entries, ...(base.entries ?? []).filter(([id]) => !seen.has(id))] };
+  }, [isStream, tail.entries, v.value]);
   return (
     <div className="value">
       <header className="value-head">
         <span className={`type-tag t-${v.type}`}>{v.type}</span>
         <h3 className="mono">{v.key}</h3>
         <span className="spacer" />
+        {canLive && (
+          <>
+            <LiveBadge state={state} />
+            <button
+              className={`btn sm ${on ? "on" : ""}`}
+              aria-pressed={on}
+              onClick={() => setOn((x) => !x)}
+              title={
+                isStream
+                  ? "Show new entries as they are added (XREAD BLOCK on its own connection)"
+                  : "Refresh when this key changes: keyspace events if the server sends them, otherwise polling every 2 s"
+              }
+            >
+              {isStream ? <Radio size={12} /> : <Eye size={12} />} {isStream ? "Live tail" : "Watch"}
+            </button>
+          </>
+        )}
         {v.size != null && <span className="muted small">{v.type === "string" ? `${v.size} bytes` : `${v.size} items`}</span>}
         {v.memory != null && (
           <span className="muted small ttl" title="MEMORY USAGE">
@@ -250,14 +318,25 @@ function ValueView({ v }: { v: KeyValue }) {
           <Clock size={12} /> {fmtTtl(v.ttl)}
         </span>
       </header>
+      {!isStream && on && watch.events.length > 0 && (
+        <div className="watch-log muted small" aria-label="Recent changes">
+          {watch.events.slice(0, 6).map((e, i) => (
+            <span key={`${e.at}:${i}`}>
+              <span className="mono">{clockTime(e.at)}</span> {e.event}
+            </span>
+          ))}
+        </div>
+      )}
       <div className="value-body">
-        <Value type={v.type} value={v.value} />
+        <Value type={v.type} value={value} fresh={tail.fresh} />
       </div>
     </div>
   );
 }
 
-function Value({ type, value }: { type: string; value: unknown }) {
+type StreamEntryRow = [string, string[]];
+
+function Value({ type, value, fresh }: { type: string; value: unknown; fresh?: Set<string> }) {
   if (type === "string") {
     const s = String(value ?? "");
     let pretty = s;
@@ -351,7 +430,7 @@ function Value({ type, value }: { type: string; value: unknown }) {
           </thead>
           <tbody>
             {(v.entries ?? []).map(([id, fields], i) => (
-              <tr key={i}>
+              <tr key={id ?? i} className={fresh?.has(id) ? "live-new" : undefined}>
                 <td className="mono nowrap">{id}</td>
                 <td>
                   {streamFields(fields ?? []).map((f, j) => (

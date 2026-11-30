@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, type Channel } from "@tauri-apps/api/core";
 import type { Engine, Profile, SecretsInput } from "./types";
 
 export interface ProbeResult {
@@ -72,6 +72,33 @@ export type Op =
   | { op: "schemaGraph"; schema: string }
   | { op: "completions" };
 
+/** What a live view follows (Redis). Mirrors `LiveSpec` in `redis_live.rs`. */
+export type LiveSpec =
+  | { kind: "stream"; key: string; from?: string }
+  | { kind: "pubSub"; channels: string[]; patterns: string[] }
+  | { kind: "watch"; key: string };
+
+/** "push" = keyspace notifications, "poll" = re-read every 2 s. */
+export type LiveMode = "stream" | "pubsub" | "push" | "poll";
+
+export interface LiveMsg {
+  /** Receive time, Unix ms. */
+  at: number;
+  /** Stream entry id. */
+  id?: string;
+  channel?: string;
+  pattern?: string;
+  /** Key watch: what happened (set, hset, del, expired, changed, deleted…). */
+  event?: string;
+  /** Pub/Sub: message text. Stream: flat [field, value, …]. Watch: null. */
+  payload: unknown;
+}
+
+export type LiveEvent =
+  | { type: "started"; mode: LiveMode }
+  | { type: "batch"; messages: LiveMsg[]; dropped: number }
+  | { type: "error"; message: string };
+
 export interface HistoryEntry {
   id: string;
   profileId: string;
@@ -110,6 +137,9 @@ export const api = {
   openSession: (id: string, database?: string) => invoke<SessionInfo>("open_session", { id, database }),
   call: <T>(sessionId: string, op: Op) => invoke<T>("session_call", { sessionId, op }),
   closeSession: (sessionId: string) => invoke<void>("close_session", { sessionId }),
+  liveStart: (sessionId: string, database: string | undefined, spec: LiveSpec, onEvent: Channel<LiveEvent>) =>
+    invoke<string>("live_start", { sessionId, database: database ?? null, spec, onEvent }),
+  liveStop: (id: string) => invoke<void>("live_stop", { id }),
   historyAdd: (entry: Omit<HistoryEntry, "id" | "at" | "ephemeral">) => invoke<HistoryEntry>("history_add", { entry }),
   historyList: (profileId: string, search?: string) => invoke<HistoryEntry[]>("history_list", { profileId, search: search || null, limit: 200 }),
   historyClear: (profileId: string) => invoke<void>("history_clear", { profileId }),

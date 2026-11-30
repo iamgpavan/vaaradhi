@@ -59,7 +59,7 @@ export function Workspace({ client, active, onOpenInNewTab }: Props) {
       )}
       <ErrorBoundary scope="this tab" resetKey={viewKey}>
         <Suspense fallback={<Loading label="Loading…" />}>
-          <View key={viewKey} client={client} header={picker} />
+          <View key={viewKey} client={client} header={picker} active={active} />
         </Suspense>
       </ErrorBoundary>
     </div>

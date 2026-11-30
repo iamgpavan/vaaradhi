@@ -966,3 +966,32 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .splitter:focus-visible { outline: none; }
 /* While dragging anything: keep the resize cursor and stop text selection. */
 body.resizing, body.resizing * { cursor: col-resize !important; user-select: none !important; }
+
+/* ---------- Redis live views (stream tail, Pub/Sub, key watch) ---------- */
+.live-badge { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-sm, 12px); color: var(--text-2); white-space: nowrap; max-width: 420px; overflow: hidden; text-overflow: ellipsis; }
+.live-badge.live { color: var(--ok); font-weight: 500; }
+.live-badge.error { color: var(--danger); }
+.live-badge .muted { font-weight: 400; }
+.live-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin-left: 4px; animation: live-pulse 1.6s ease-in-out infinite; }
+.live-badge .live-dot { margin-left: 0; }
+@keyframes live-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+.live-dropped { color: var(--warn); }
+.live-error { overflow: hidden; text-overflow: ellipsis; }
+.live-new td { animation: live-flash 2s ease-out; }
+@keyframes live-flash { from { background: var(--accent-soft); } to { background: transparent; } }
+.watch-log { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 6px 16px; border-bottom: 1px solid var(--line); background: var(--bg-subtle); }
+
+.pubsub-host { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pubsub-host[hidden] { display: none; }
+.pubsub { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pubsub-bar { gap: 8px; }
+.pubsub-topics { flex: 0 1 420px; min-width: 0; height: 26px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); font: inherit; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
+.live-empty { max-width: 560px; margin: 0 auto; line-height: 1.5; }
+.pubsub-list { flex: 1; min-height: 0; overflow: auto; }
+.pubsub-row { position: absolute; left: 0; right: 0; top: 0; display: grid; grid-template-columns: 96px minmax(80px, 200px) 1fr; gap: 12px; align-items: center; padding: 0 12px; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--text); text-align: left; font: inherit; font-size: 12px; cursor: default; }
+.pubsub-row:hover { background: var(--bg-hover); }
+.pubsub-row.active { background: var(--accent-soft); }
+.pubsub-channel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.pubsub-payload { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.pubsub-detail { flex: 0 0 auto; max-height: 40%; overflow: auto; border-top: 1px solid var(--line-strong); padding: 8px 12px; background: var(--bg-subtle); }
+.pubsub-detail-head { margin-bottom: 6px; }

@@ -41,7 +41,7 @@ type Target = { db: string; collection: string };
 /** What the main pane shows: one collection, or a server-wide view. */
 type View = { kind: "collection"; target: Target } | { kind: "overview" } | { kind: "diagram" };
 
-export function MongoWorkspace({ client }: { client: SessionClient; header?: React.ReactNode }) {
+export function MongoWorkspace({ client }: { client: SessionClient; header?: React.ReactNode; active?: boolean }) {
   const [view, setView] = useState<View>();
   const [treeFilter, setTreeFilter] = useState("");
   const pane = usePaneWidth(PANES.sidebar);
