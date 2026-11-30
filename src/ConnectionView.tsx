@@ -5,6 +5,7 @@ import { SessionTabs } from "./SessionTabs";
 import type { SessionClient } from "./session";
 import { ENGINES, type Profile } from "./types";
 import { EngineIcon, EnvBadge, ReadOnlyTag } from "./ui";
+import type { Parking } from "./warm";
 
 interface Props {
   profile: Profile;
@@ -13,10 +14,11 @@ interface Props {
   makeClient: (info: SessionInfo) => SessionClient;
   onSummary: (s: Summary) => void;
   onDisconnect: () => void;
+  parking: Parking;
 }
 
 /** One open connection: header + engine-specific body. Owns all its sessions. */
-export function ConnectionView({ profile, initial, visible, makeClient, onSummary, onDisconnect }: Props) {
+export function ConnectionView({ profile, initial, visible, makeClient, onSummary, onDisconnect, parking }: Props) {
   // Chosen by data model, not engine name: every SQL engine shares the document view.
   const Body = ENGINES[profile.engine].model === "sql" ? SqlConnection : SessionTabs;
   return (
@@ -33,7 +35,7 @@ export function ConnectionView({ profile, initial, visible, makeClient, onSummar
           <Power size={12} /> Disconnect
         </button>
       </header>
-      <Body profileId={profile.id!} initial={initial} visible={visible} makeClient={makeClient} onSummary={onSummary} />
+      <Body profileId={profile.id!} initial={initial} visible={visible} makeClient={makeClient} onSummary={onSummary} parking={parking} />
     </div>
   );
 }

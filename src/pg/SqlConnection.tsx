@@ -8,6 +8,7 @@ import { Splitter } from "../Splitter";
 import { PANES, usePaneWidth } from "../pane";
 import { ENGINES } from "../types";
 import { Tree } from "../Tree";
+import type { Parking } from "../warm";
 import { DatabasePicker } from "../workspace/DatabasePicker";
 import { OverviewDoc } from "./OverviewDoc";
 import { QueryDoc } from "./QueryDoc";
@@ -62,27 +63,40 @@ interface Props {
   visible: boolean;
   makeClient: (info: SessionInfo) => SessionClient;
   onSummary: (s: Summary) => void;
+  parking: Parking;
+}
+
+/** Tabs of an unmounted connection, kept in memory so they come back as they were (minus results). */
+interface Snapshot {
+  clients: Record<string, SessionClient>;
+  sideDb: string;
+  docs: Doc[];
+  active: string;
+  queryCount: number;
 }
 
 /** Any SQL engine: sidebar tree for one database + document tabs (tables, queries) across databases. */
-export function SqlConnection({ profileId, initial, visible, makeClient, onSummary }: Props) {
+export function SqlConnection({ profileId, initial, visible, makeClient, onSummary, parking }: Props) {
   const caps = ENGINES[initial.engine];
   const pane = usePaneWidth(PANES.sidebar);
   // Engines without a database picker keep everything on one session (key "").
   const initialDb = caps.databases ? (initial.database ?? "postgres") : "";
-  const [clients, setClients] = useState<Record<string, SessionClient>>({ [initialDb]: initial });
-  const [sideDb, setSideDb] = useState(initialDb);
-  const [docs, setDocs] = useState<Doc[]>(() => [
-    ...(caps.overview ? [{ id: nextId(), db: initialDb, kind: "overview" as const }] : []),
-    { id: nextId(), db: initialDb, kind: "query", title: "Query 1", sql: "SELECT now();" },
-  ]);
-  const [active, setActive] = useState(docs[0].id);
+  const [snap] = useState(() => parking.get<Snapshot>(profileId));
+  const [clients, setClients] = useState<Record<string, SessionClient>>(() => snap?.clients ?? { [initialDb]: initial });
+  const [sideDb, setSideDb] = useState(snap?.sideDb ?? initialDb);
+  const [docs, setDocs] = useState<Doc[]>(() =>
+    snap?.docs ?? [
+      ...(caps.overview ? [{ id: nextId(), db: initialDb, kind: "overview" as const }] : []),
+      { id: nextId(), db: initialDb, kind: "query", title: "Query 1", sql: "SELECT now();" },
+    ],
+  );
+  const [active, setActive] = useState(snap?.active ?? docs[0].id);
   const [filter, setFilter] = useState("");
   const [error, setError] = useState<string>();
   const clientsRef = useRef(clients);
   clientsRef.current = clients;
   const pending = useRef<Record<string, Promise<SessionClient>>>({});
-  const queryCount = useRef(1);
+  const queryCount = useRef(snap?.queryCount ?? 1);
   const mounted = useRef(new Set<string>());
   mounted.current.add(active);
 
@@ -103,8 +117,14 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
     [profileId, makeClient],
   );
 
+  // Park tabs on unmount (connection evicted from the warm set, see warm.ts).
+  const latest = useRef<Snapshot>(null!);
+  latest.current = { clients, sideDb, docs, active, queryCount: queryCount.current };
+  useEffect(() => () => parking.park(profileId, latest.current), [parking, profileId]);
+
   // Restore remembered documents once (StrictMode runs effects twice in dev).
-  const didRestore = useRef(false);
+  // A parked snapshot is already the full picture.
+  const didRestore = useRef(!!snap);
   useEffect(() => {
     if (didRestore.current) return;
     didRestore.current = true;

@@ -9,6 +9,7 @@ import type { Summary } from "./pg/SqlConnection";
 import { Rail } from "./Rail";
 import { SessionClient } from "./session";
 import type { Profile } from "./types";
+import { Parking, touch, warmSet } from "./warm";
 
 const PROD_IDLE_MS = 15 * 60 * 1000;
 
@@ -24,6 +25,12 @@ export default function App() {
   const [order, setOrder] = useState<string[]>([]);
   const [sheet, setSheet] = useState<{ profile?: Profile } | null>(null);
   const [error, setError] = useState<string>();
+  // Most recently viewed connections first; decides which views stay mounted.
+  const [mru, setMru] = useState<string[]>([]);
+  useEffect(() => {
+    if (view !== "home") setMru((m) => (m[0] === view ? m : touch(m, view)));
+  }, [view]);
+  const parking = useMemo(() => new Parking(), []);
   const [, setTick] = useState(0);
   const rerender = useCallback(() => setTick((t) => t + 1), []);
 
@@ -63,6 +70,7 @@ export default function App() {
 
   const onConnected = (p: Profile, info: SessionInfo) => {
     const pid = p.id!;
+    parking.drop(pid); // fresh sessions: never restore tabs bound to closed ones
     setConns((cur) => ({ ...cur, [pid]: { initial: makerFor(pid)(info), summary: { count: 1, status: "ok" } } }));
     setOrder((o) => (o.includes(pid) ? o : [...o, pid]));
     setView(pid);
@@ -72,10 +80,11 @@ export default function App() {
   const disconnect = useCallback((pid: string) => {
     clientsByConn.get(pid)?.forEach((c) => c.close());
     clientsByConn.delete(pid);
+    parking.drop(pid);
     setConns(({ [pid]: _, ...rest }) => rest);
     setOrder((o) => o.filter((x) => x !== pid));
     setView((v) => (v === pid ? "home" : v));
-  }, [clientsByConn]);
+  }, [clientsByConn, parking]);
 
   // Production connections close after 15 idle minutes, so an unattended Mac
   // never sits on an open production session.
@@ -124,6 +133,9 @@ export default function App() {
 
   const byId = useMemo(() => new Map(profiles.map((p) => [p.id!, p])), [profiles]);
   const groups = useMemo(() => [...new Set(profiles.map((p) => p.group).filter(Boolean) as string[])].sort(), [profiles]);
+  const warm = warmSet(mru, Object.keys(conns), view === "home" ? undefined : view, (pid) =>
+    [...(clientsByConn.get(pid) ?? [])].some((c) => c.busy),
+  );
   const connected = useMemo(() => new Set(Object.keys(conns)), [conns]);
   const railItems = order
     .filter((pid) => byId.has(pid) && conns[pid])
@@ -166,7 +178,7 @@ export default function App() {
         )}
         {Object.entries(conns).map(([pid, c]) => {
           const profile = byId.get(pid);
-          if (!profile) return null;
+          if (!profile || !warm.has(pid)) return null;
           return (
             <ErrorBoundary key={pid} scope="this connection">
               <ConnectionView
@@ -176,6 +188,7 @@ export default function App() {
                 makeClient={makerFor(pid)}
                 onSummary={summaryFor(pid)}
                 onDisconnect={() => disconnect(pid)}
+                parking={parking}
               />
             </ErrorBoundary>
           );

@@ -1,4 +1,5 @@
 import { uid } from "./id";
+import type { Parking } from "./warm";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Plus, X } from "lucide-react";
 import { api, asApiError, type SessionInfo } from "./api";
@@ -40,12 +41,20 @@ interface Props {
   visible: boolean;
   makeClient: (info: SessionInfo) => SessionClient;
   onSummary: (s: Summary) => void;
+  parking: Parking;
+}
+
+/** Tabs of an unmounted connection, kept in memory (see warm.ts). */
+interface Snapshot {
+  tabs: Tab[];
+  active: string;
 }
 
 /** Redis / Mongo: one session per tab, each on its own database. */
-export function SessionTabs({ profileId, initial, visible, makeClient, onSummary }: Props) {
-  const [tabs, setTabs] = useState<Tab[]>([{ id: nextId(), client: initial }]);
-  const [active, setActive] = useState(tabs[0].id);
+export function SessionTabs({ profileId, initial, visible, makeClient, onSummary, parking }: Props) {
+  const [snap] = useState(() => parking.get<Snapshot>(profileId));
+  const [tabs, setTabs] = useState<Tab[]>(() => snap?.tabs ?? [{ id: nextId(), client: initial }]);
+  const [active, setActive] = useState(snap?.active ?? tabs[0].id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const tabsRef = useRef(tabs);
@@ -73,7 +82,11 @@ export function SessionTabs({ profileId, initial, visible, makeClient, onSummary
     [profileId, makeClient],
   );
 
-  const didRestore = useRef(false);
+  const latest = useRef<Snapshot>(null!);
+  latest.current = { tabs, active };
+  useEffect(() => () => parking.park(profileId, latest.current), [parking, profileId]);
+
+  const didRestore = useRef(!!snap);
   useEffect(() => {
     if (didRestore.current) return; // StrictMode runs effects twice in dev
     didRestore.current = true;

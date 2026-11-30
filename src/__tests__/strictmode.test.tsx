@@ -8,6 +8,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invoke(...
 
 import { SqlConnection } from "../pg/SqlConnection";
 import { SessionClient } from "../session";
+import { Parking } from "../warm";
 import type { SessionInfo } from "../api";
 
 const info: SessionInfo = { sessionId: "s1", engine: "postgres", server: "PostgreSQL 16", database: "app", readOnly: true };
@@ -25,7 +26,7 @@ describe("connection views under StrictMode", () => {
     await act(async () => {
       render(
         <StrictMode>
-          <SqlConnection profileId="p1" initial={client} visible makeClient={(i) => new SessionClient(i, "p1", () => {})} onSummary={() => {}} />
+          <SqlConnection profileId="p1" initial={client} visible makeClient={(i) => new SessionClient(i, "p1", () => {})} onSummary={() => {}} parking={new Parking()} />
         </StrictMode>,
       );
     });
@@ -39,7 +40,7 @@ describe("connection views under StrictMode", () => {
     await act(async () => {
       view = render(
         <StrictMode>
-          <SqlConnection profileId="p1" initial={client} visible makeClient={(i) => new SessionClient(i, "p1", () => {})} onSummary={() => {}} />
+          <SqlConnection profileId="p1" initial={client} visible makeClient={(i) => new SessionClient(i, "p1", () => {})} onSummary={() => {}} parking={new Parking()} />
         </StrictMode>,
       );
     });
@@ -52,7 +53,7 @@ describe("connection views under StrictMode", () => {
     await act(async () => {
       view = render(
         <StrictMode>
-          <SqlConnection profileId="p1" initial={client} visible makeClient={(i) => new SessionClient(i, "p1", () => {})} onSummary={() => {}} />
+          <SqlConnection profileId="p1" initial={client} visible makeClient={(i) => new SessionClient(i, "p1", () => {})} onSummary={() => {}} parking={new Parking()} />
         </StrictMode>,
       );
     });
@@ -62,5 +63,35 @@ describe("connection views under StrictMode", () => {
     expect(tabs.filter((t) => t.textContent?.includes("Overview"))).toHaveLength(1);
     const saved = JSON.parse(localStorage.getItem("vaaradhi.docs.v1") ?? "{}").p1;
     expect(saved.some((d: { kind: string }) => d.kind === "overview")).toBe(false);
+  });
+});
+
+describe("evicted connection views", () => {
+  beforeEach(() => {
+    cleanup();
+    invoke.mockReset();
+    invoke.mockImplementation(async (cmd: string) => (cmd === "session_call" ? [] : undefined));
+    localStorage.clear();
+  });
+
+  it("come back with the same tabs and query text, without opening or closing sessions", async () => {
+    const parking = new Parking();
+    const client = new SessionClient(info, "p1", () => {});
+    const make = (i: SessionInfo) => new SessionClient(i, "p1", () => {});
+    let first: ReturnType<typeof render> | undefined;
+    await act(async () => {
+      first = render(<SqlConnection profileId="p1" initial={client} visible makeClient={make} onSummary={() => {}} parking={parking} />);
+    });
+    const before = first!.getAllByRole("tab").map((t) => t.textContent);
+    first!.unmount();
+    const snap = parking.get<{ docs: { kind: string; sql?: string }[] }>("p1");
+    expect(snap?.docs.find((d) => d.kind === "query")?.sql).toBe("SELECT now();");
+    invoke.mockClear();
+    let second: ReturnType<typeof render> | undefined;
+    await act(async () => {
+      second = render(<SqlConnection profileId="p1" initial={client} visible makeClient={make} onSummary={() => {}} parking={parking} />);
+    });
+    expect(second!.getAllByRole("tab").map((t) => t.textContent)).toEqual(before);
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === "open_session" || cmd === "close_session")).toHaveLength(0);
   });
 });

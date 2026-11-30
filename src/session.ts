@@ -15,6 +15,7 @@ export class SessionClient {
   database?: string;
   status: SessionStatus = "ok";
   private reconnecting?: Promise<void>;
+  private inflight = 0;
 
   constructor(
     info: SessionInfo,
@@ -30,6 +31,10 @@ export class SessionClient {
   }
   get engine() {
     return this.info.engine;
+  }
+  /** A call (query, scan, ...) is still running. */
+  get busy() {
+    return this.inflight > 0;
   }
 
   /** Record a database switch (used to restore on reconnect and to label the tab). */
@@ -50,6 +55,15 @@ export class SessionClient {
   }
 
   async call<T>(op: Op): Promise<T> {
+    this.inflight++;
+    try {
+      return await this.run<T>(op);
+    } finally {
+      this.inflight--;
+    }
+  }
+
+  private async run<T>(op: Op): Promise<T> {
     try {
       const r = await api.call<T>(this.info.sessionId, op);
       if (this.status !== "ok") this.setStatus("ok");
