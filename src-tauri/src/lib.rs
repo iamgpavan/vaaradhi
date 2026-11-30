@@ -5,6 +5,7 @@ mod engine;
 mod error;
 mod export;
 mod history;
+mod peer;
 mod probe;
 mod profiles;
 mod secrets;
@@ -40,6 +41,7 @@ pub fn run() {
                 tunnels: tokio::sync::Mutex::new(HashMap::new()),
                 history: Mutex::new(history::Store::new(&data_dir)),
                 lives: Mutex::new(HashMap::new()),
+                probes: Mutex::new(commands::RateLimit::for_probes()),
             });
 
             #[cfg(target_os = "macos")]

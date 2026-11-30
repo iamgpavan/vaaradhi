@@ -95,6 +95,7 @@ fn state(dir: &std::path::Path) -> AppState {
         tunnels: tokio::sync::Mutex::new(HashMap::new()),
         history: Mutex::new(crate::history::Store::new(dir)),
         lives: Mutex::new(HashMap::new()),
+        probes: Mutex::new(crate::commands::RateLimit::for_probes()),
     }
 }
 

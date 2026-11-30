@@ -11,7 +11,22 @@ permissions:
   contents: write
 
 jobs:
+  # Never sign or publish a build with a known-vulnerable dependency.
+  supply-chain:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2
+        with:
+          manifest-path: src-tauri/Cargo.toml
+          command: check advisories licenses bans sources
+
   macos:
+    needs: supply-chain
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -26,6 +41,7 @@ jobs:
           toolchain: stable
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - run: npm ci
+      - run: npm audit --audit-level=high
       - run: npm test
       - name: Rust tests
         working-directory: src-tauri

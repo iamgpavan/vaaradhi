@@ -38,6 +38,48 @@ pub struct AppState {
     pub history: Mutex<history::Store>,
     /// Running live subscriptions (Redis stream tail, Pub/Sub, key watch).
     pub lives: Mutex<HashMap<Uuid, LiveEntry>>,
+    /// Throttles `test_connection`, which takes credentials straight from the UI:
+    /// a compromised webview must not turn it into a password-guessing engine.
+    pub probes: Mutex<RateLimit>,
+}
+
+/// Sliding-window limiter: at most `max` hits per `window`.
+pub struct RateLimit {
+    max: usize,
+    window: Duration,
+    hits: std::collections::VecDeque<std::time::Instant>,
+}
+
+impl RateLimit {
+    pub fn new(max: usize, window: Duration) -> Self {
+        Self {
+            max,
+            window,
+            hits: std::collections::VecDeque::new(),
+        }
+    }
+
+    /// Probes allowed per minute; generous for a person clicking "Test".
+    pub fn for_probes() -> Self {
+        Self::new(10, Duration::from_secs(60))
+    }
+
+    fn check(&mut self, now: std::time::Instant) -> AppResult<()> {
+        while self
+            .hits
+            .front()
+            .is_some_and(|t| now.duration_since(*t) >= self.window)
+        {
+            self.hits.pop_front();
+        }
+        if self.hits.len() >= self.max {
+            return Err(AppError::Invalid(
+                "too many connection tests; wait a minute and try again",
+            ));
+        }
+        self.hits.push_back(now);
+        Ok(())
+    }
 }
 
 pub struct LiveEntry {
@@ -187,6 +229,7 @@ pub async fn test_connection(
     profile: Profile,
     secrets: Option<SecretsInput>,
 ) -> AppResult<ProbeResult> {
+    lock(&state.probes)?.check(std::time::Instant::now())?;
     let profile = profile.validated()?;
     let resolved = resolve_all(&profile, &secrets.unwrap_or_default())?;
     let known_hosts = state.known_hosts.clone();
@@ -468,6 +511,23 @@ pub fn export_file(request: tauri::ipc::Request<'_>) -> AppResult<String> {
         .ok_or(AppError::Invalid("file name missing"))?;
     let path = crate::export::save(&crate::export::downloads_dir()?, name, bytes)?;
     Ok(path.display().to_string())
+}
+
+#[cfg(test)]
+mod rate_limit_tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn blocks_past_the_limit_and_recovers_after_the_window() {
+        let mut rl = RateLimit::new(3, Duration::from_secs(60));
+        let t0 = Instant::now();
+        for _ in 0..3 {
+            rl.check(t0).unwrap();
+        }
+        assert!(rl.check(t0 + Duration::from_secs(59)).is_err());
+        rl.check(t0 + Duration::from_secs(60)).unwrap();
+    }
 }
 
 #[cfg(test)]

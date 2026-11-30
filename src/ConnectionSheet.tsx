@@ -25,7 +25,7 @@ const blank: Profile = {
   environment: "dev",
   host: "",
   port: DEFAULT_PORT.postgres,
-  tls: "require",
+  tls: "verify-full",
   readOnly: false,
 };
 
@@ -204,6 +204,13 @@ export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDele
                 <option value="disable">Off</option>
               </select>
             </Row>
+            {p.tls !== "verify-full" && (
+              <p className="hint warn">
+                {p.tls === "require"
+                  ? "Without certificate checks, anyone on the network path can pose as this server and capture the password."
+                  : "The password and all data travel unencrypted unless an SSH tunnel carries them."}
+              </p>
+            )}
             <Row label="">
               <label className="toggle">
                 <input type="checkbox" checked={isProd || p.readOnly} disabled={isProd} onChange={(e) => set("readOnly", e.target.checked)} />

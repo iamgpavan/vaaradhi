@@ -164,27 +164,72 @@ impl Tunnel {
 
     /// Forward an ephemeral loopback port to `host:port`, for drivers that cannot
     /// take a custom stream. Lives as long as the returned guard.
-    pub async fn forward_local(&self, host: &str, port: u16) -> AppResult<(u16, LocalForward)> {
+    ///
+    /// Only connections from this process are relayed (see [`crate::peer`]), so
+    /// other local processes and users cannot ride the tunnel. With `tls`, the
+    /// forwarder itself runs TLS to the target using the real host name for SNI and
+    /// certificate verification; the driver then speaks plaintext over loopback.
+    pub async fn forward_local(
+        &self,
+        host: &str,
+        port: u16,
+        tls: Option<rustls::ClientConfig>,
+    ) -> AppResult<(u16, LocalForward)> {
+        let tls = match tls {
+            Some(cfg) => {
+                let name = rustls::pki_types::ServerName::try_from(host.to_owned())
+                    .map_err(|_| AppError::Invalid("invalid host name for TLS"))?;
+                Some((tokio_rustls::TlsConnector::from(Arc::new(cfg)), name))
+            }
+            None => None,
+        };
+        // Preflight one handshake so certificate problems surface as a clear error
+        // instead of the driver's generic "connection closed".
+        if let Some((connector, name)) = &tls {
+            let s = self.stream(host, port).await?;
+            connector
+                .connect(name.clone(), s)
+                .await
+                .map_err(|e| AppError::Connection(format!("TLS handshake failed: {e}")))?;
+        }
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
-        let local_port = listener.local_addr()?.port();
+        let local = listener.local_addr()?;
         let handle = self.handle.clone();
         let host = host.to_owned();
         let task = tokio::spawn(async move {
-            while let Ok((mut socket, _)) = listener.accept().await {
+            while let Ok((mut socket, peer)) = listener.accept().await {
+                if !crate::peer::is_own_connection(peer, local) {
+                    continue; // dropped: not one of our drivers
+                }
                 let handle = handle.clone();
                 let host = host.clone();
+                let tls = tls.clone();
                 tokio::spawn(async move {
-                    if let Ok(ch) = handle
+                    let Ok(ch) = handle
                         .channel_open_direct_tcpip(host, port.into(), "127.0.0.1", 0)
                         .await
-                    {
-                        let mut remote = ch.into_stream();
-                        let _ = tokio::io::copy_bidirectional(&mut socket, &mut remote).await;
+                    else {
+                        return;
+                    };
+                    let remote = ch.into_stream();
+                    match tls {
+                        None => {
+                            let mut remote = remote;
+                            let _ = tokio::io::copy_bidirectional(&mut socket, &mut remote).await;
+                        }
+                        // A failed handshake (bad cert, wrong host) drops the socket, so
+                        // the driver sees a connection error rather than an insecure link.
+                        Some((connector, name)) => {
+                            if let Ok(mut remote) = connector.connect(name, remote).await {
+                                let _ =
+                                    tokio::io::copy_bidirectional(&mut socket, &mut remote).await;
+                            }
+                        }
                     }
                 });
             }
         });
-        Ok((local_port, LocalForward(task)))
+        Ok((local.port(), LocalForward(task)))
     }
 }
 

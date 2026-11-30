@@ -25,7 +25,10 @@ pub async fn connect(
     let tunneled = tunnel.is_some();
     let (host, port, forward) = match tunnel {
         Some(t) => {
-            let (port, fwd) = t.forward_local(&p.host, p.port).await?;
+            // The driver would dial 127.0.0.1 and could not verify the hostname, so
+            // the forwarder runs TLS itself against the real host.
+            let tls = (!matches!(p.tls, TlsMode::Disable)).then(|| super::client_tls(p.tls));
+            let (port, fwd) = t.forward_local(&p.host, p.port, tls).await?;
             ("127.0.0.1".to_owned(), port, Some(fwd))
         }
         None => (p.host.clone(), p.port, None),
@@ -49,12 +52,13 @@ pub async fn connect(
                 .build(),
         );
     }
-    // Through a tunnel the driver dials 127.0.0.1, so hostname verification cannot pass;
-    // the SSH hop is still authenticated and encrypted end to end.
+    // Through a tunnel TLS is terminated by the forwarder (above), so the driver's
+    // loopback leg stays plaintext inside this process.
     opts.tls = Some(match p.tls {
         TlsMode::Disable => Tls::Disabled,
-        TlsMode::VerifyFull if !tunneled => Tls::Enabled(TlsOptions::default()),
-        _ => Tls::Enabled(
+        _ if tunneled => Tls::Disabled,
+        TlsMode::VerifyFull => Tls::Enabled(TlsOptions::default()),
+        TlsMode::Require => Tls::Enabled(
             TlsOptions::builder()
                 .allow_invalid_certificates(true)
                 .build(),

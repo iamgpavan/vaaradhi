@@ -90,17 +90,19 @@ pub async fn connect(
     let tunneled = tunnel.is_some();
     let (host, port, forward) = match tunnel {
         Some(t) => {
-            let (port, fwd) = t.forward_local(&p.host, p.port).await?;
+            // MySQL upgrades to TLS mid-handshake, so the driver keeps doing TLS itself.
+            let (port, fwd) = t.forward_local(&p.host, p.port, None).await?;
             ("127.0.0.1".to_owned(), port, Some(fwd))
         }
         None => (p.host.clone(), p.port, None),
     };
     let ssl = match p.tls {
         TlsMode::Disable => None,
-        // Via a tunnel the driver sees 127.0.0.1, so the hostname cannot match.
-        TlsMode::VerifyFull => {
-            Some(SslOpts::default().with_danger_skip_domain_validation(tunneled))
-        }
+        // Via a tunnel the driver dials 127.0.0.1; verify the certificate against the
+        // real server name instead, so verify-full stays full through SSH.
+        TlsMode::VerifyFull => Some(
+            SslOpts::default().with_danger_tls_hostname_override(tunneled.then(|| p.host.clone())),
+        ),
         TlsMode::Require => Some(
             SslOpts::default()
                 .with_danger_accept_invalid_certs(true)
