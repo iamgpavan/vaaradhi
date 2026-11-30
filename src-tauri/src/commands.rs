@@ -12,6 +12,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::engine::Secrets;
+use crate::engine::redis_live::{self, LiveEvent, LiveSpec};
 use crate::error::{AppError, AppResult};
 use crate::history::{self, Entry, NewEntry, Saved};
 use crate::probe::{self, ProbeResult};
@@ -21,6 +22,8 @@ use crate::session::{self, Op, Request, SessionTx};
 use crate::tunnel::{self, SshSecrets, Tunnel};
 
 const MAX_SESSIONS: usize = 16;
+/// Live views each hold a server connection; keep them few.
+const MAX_LIVE: usize = 8;
 
 pub struct AppState {
     pub profiles: Mutex<ProfileStore>,
@@ -33,6 +36,20 @@ pub struct AppState {
     /// editing a profile's SSH config never reuses a stale tunnel.
     pub tunnels: tokio::sync::Mutex<HashMap<(Uuid, String), Weak<Tunnel>>>,
     pub history: Mutex<history::Store>,
+    /// Running live subscriptions (Redis stream tail, Pub/Sub, key watch).
+    pub lives: Mutex<HashMap<Uuid, LiveEntry>>,
+}
+
+pub struct LiveEntry {
+    /// Dropping it stops the subscription and closes its connection.
+    stop: oneshot::Sender<()>,
+    session_id: Uuid,
+}
+
+/// Stop every live view started from `session_id`.
+fn stop_lives(state: &AppState, session_id: Uuid) -> AppResult<()> {
+    lock(&state.lives)?.retain(|_, l| l.session_id != session_id);
+    Ok(())
 }
 
 pub struct SessionEntry {
@@ -267,6 +284,7 @@ pub async fn session_call(state: State<'_, AppState>, session_id: Uuid, op: Op) 
     };
     if matches!(res, Err(AppError::Disconnected(_))) {
         lock(&state.sessions)?.remove(&session_id);
+        stop_lives(&state, session_id)?;
     }
     res
 }
@@ -275,6 +293,64 @@ pub async fn session_call(state: State<'_, AppState>, session_id: Uuid, op: Op) 
 pub fn close_session(state: State<AppState>, session_id: Uuid) -> AppResult<()> {
     // Dropping the sender ends the session thread, closing driver and tunnel.
     lock(&state.sessions)?.remove(&session_id);
+    stop_lives(&state, session_id)
+}
+
+// ---------- Live data (Redis) ----------
+
+/// Start an opt-in live view on its own connection to the session's server.
+/// Events arrive on `on_event` in batches; returns the id for `live_stop`.
+#[tauri::command]
+pub async fn live_start(
+    state: State<'_, AppState>,
+    session_id: Uuid,
+    database: Option<String>,
+    spec: LiveSpec,
+    on_event: tauri::ipc::Channel<LiveEvent>,
+) -> AppResult<Uuid> {
+    spec.validate()?;
+    let profile_id = lock(&state.sessions)?
+        .get(&session_id)
+        .map(|e| e.profile_id)
+        .ok_or_else(|| AppError::Disconnected("session not found".into()))?;
+    let mut profile = find_profile(&state, profile_id)?;
+    if profile.engine != Engine::Redis {
+        return Err(AppError::Invalid("live views are only available for Redis"));
+    }
+    {
+        let mut lives = lock(&state.lives)?;
+        // Subscriptions that ended on their own (error, UI gone) drop their receiver.
+        lives.retain(|_, l| !l.stop.is_closed());
+        if lives.len() >= MAX_LIVE {
+            return Err(AppError::Invalid("too many live views; stop one first"));
+        }
+    }
+    if let Some(db) = database.filter(|d| !d.is_empty()) {
+        if db.parse::<u16>().is_err() {
+            return Err(AppError::Invalid("Redis database must be a number"));
+        }
+        profile.database = Some(db);
+    }
+    let secrets = resolve_all(&profile, &SecretsInput::default())?;
+    let tunnel = shared_tunnel(&state, &profile, &secrets).await?;
+    let (stop, ready) = redis_live::spawn(profile, secrets, tunnel, spec, move |e| {
+        on_event.send(e).is_ok()
+    })?;
+    ready
+        .await
+        .map_err(|_| AppError::Invalid("live view failed to start"))??;
+    // The session may have closed while this was connecting; then stop at once.
+    if !lock(&state.sessions)?.contains_key(&session_id) {
+        return Err(AppError::Disconnected("session ended".into()));
+    }
+    let id = Uuid::new_v4();
+    lock(&state.lives)?.insert(id, LiveEntry { stop, session_id });
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn live_stop(state: State<AppState>, id: Uuid) -> AppResult<()> {
+    lock(&state.lives)?.remove(&id);
     Ok(())
 }
 

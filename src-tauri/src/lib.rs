@@ -39,6 +39,7 @@ pub fn run() {
                 sessions: Mutex::new(HashMap::new()),
                 tunnels: tokio::sync::Mutex::new(HashMap::new()),
                 history: Mutex::new(history::Store::new(&data_dir)),
+                lives: Mutex::new(HashMap::new()),
             });
 
             #[cfg(target_os = "macos")]
@@ -57,6 +58,8 @@ pub fn run() {
             commands::open_session,
             commands::session_call,
             commands::close_session,
+            commands::live_start,
+            commands::live_stop,
             commands::history_add,
             commands::history_list,
             commands::history_clear,

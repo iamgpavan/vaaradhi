@@ -94,6 +94,7 @@ fn state(dir: &std::path::Path) -> AppState {
         sessions: Mutex::new(HashMap::new()),
         tunnels: tokio::sync::Mutex::new(HashMap::new()),
         history: Mutex::new(crate::history::Store::new(dir)),
+        lives: Mutex::new(HashMap::new()),
     }
 }
 

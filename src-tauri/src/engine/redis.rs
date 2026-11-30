@@ -201,6 +201,28 @@ impl Conn {
         self.read().await
     }
 
+    /// Send one command without waiting for its reply (Pub/Sub, pipelined setup).
+    pub(super) async fn submit(&mut self, args: &[&str]) -> AppResult<()> {
+        self.send(args).await?;
+        self.io.get_mut().flush().await.map_err(io_err)
+    }
+
+    /// Next reply off the wire, for connections that receive pushed messages.
+    pub(super) async fn reply(&mut self) -> AppResult<Resp> {
+        self.read().await
+    }
+
+    /// Wait up to `wait` for a reply to start arriving. Cancel-safe: nothing is
+    /// consumed, so a timeout never leaves the RESP stream mid-message.
+    pub(super) async fn readable(&mut self, wait: std::time::Duration) -> AppResult<bool> {
+        match tokio::time::timeout(wait, self.io.fill_buf()).await {
+            Err(_) => Ok(false),
+            Ok(Err(e)) => Err(io_err(e)),
+            Ok(Ok([])) => Err(AppError::Disconnected("Redis: connection closed".into())),
+            Ok(Ok(_)) => Ok(true),
+        }
+    }
+
     /// Send many commands, then read all replies (one round trip).
     pub(super) async fn pipeline(&mut self, cmds: &[Vec<&str>]) -> AppResult<Vec<Resp>> {
         for c in cmds {
@@ -601,9 +623,9 @@ const BLOCKED: &[(&str, &str)] = &[
         "KEYS blocks the server; use the key browser (SCAN) instead",
     ),
     ("MONITOR", "MONITOR is not supported"),
-    ("SUBSCRIBE", "Pub/Sub is not supported yet"),
-    ("PSUBSCRIBE", "Pub/Sub is not supported yet"),
-    ("SSUBSCRIBE", "Pub/Sub is not supported yet"),
+    ("SUBSCRIBE", "use the Pub/Sub tab to subscribe"),
+    ("PSUBSCRIBE", "use the Pub/Sub tab to subscribe"),
+    ("SSUBSCRIBE", "sharded Pub/Sub is not supported"),
     ("AUTH", "use the connection settings to authenticate"),
     ("HELLO", "HELLO is not supported"),
     ("SELECT", "use the database picker (⌘K) to switch databases"),
