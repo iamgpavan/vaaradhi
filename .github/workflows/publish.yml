@@ -1,0 +1,104 @@
+name: Publish
+
+# Publishing a draft release here (made by release.yml) mirrors its files to the public
+# downloads repo and points the Homebrew cask at them. The source repo stays private.
+#
+# Needs secret PUBLISH_TOKEN: a fine-grained token with Contents read/write on
+# iamgpavan/vaaradhi-releases and iamgpavan/homebrew-vaaradhi only.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+      TITLE: ${{ github.event.release.name }}
+      PRERELEASE: ${{ github.event.release.prerelease }}
+      DOWNLOADS: iamgpavan/vaaradhi-releases
+    steps:
+      - name: Download the release files
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D dist
+
+      - name: Check checksums
+        working-directory: dist
+        run: shasum -a 256 -c SHA256SUMS
+
+      - name: Mirror to the public downloads repo
+        env:
+          GH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
+          BODY: ${{ github.event.release.body }}
+        run: |
+          set -euo pipefail
+          flags=()
+          [ "$PRERELEASE" = true ] && flags+=(--prerelease)
+          if gh release view "$TAG" -R "$DOWNLOADS" >/dev/null 2>&1; then
+            gh release upload "$TAG" -R "$DOWNLOADS" --clobber dist/*
+          else
+            gh release create "$TAG" -R "$DOWNLOADS" --title "$TITLE" --notes "$BODY" "${flags[@]}" dist/*
+          fi
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: iamgpavan/homebrew-vaaradhi
+          token: ${{ secrets.PUBLISH_TOKEN }}
+          path: tap
+
+      - name: Update the Homebrew cask
+        run: |
+          set -euo pipefail
+          DMG=$(cd dist && ls -- *.dmg)
+          [ "$(echo "$DMG" | wc -l)" -eq 1 ] || { echo "expected one .dmg"; exit 1; }
+          SHA=$(cd dist && shasum -a 256 -- "$DMG" | cut -d' ' -f1)
+          VERSION=${TAG#v}
+          # Unsigned builds: clear the quarantine flag, or Gatekeeper blocks the first
+          # launch. Signed, notarised builds need no workaround.
+          QUARANTINE=""
+          case "$TITLE" in *UNSIGNED*) QUARANTINE='
+            # Not notarised yet: without this, Gatekeeper blocks the first launch.
+            postflight do
+              system_command "/usr/bin/xattr",
+                             args: ["-dr", "com.apple.quarantine", "#{appdir}/Vaaradhi.app"]
+            end
+          ';; esac
+          mkdir -p tap/Casks
+          cat > tap/Casks/vaaradhi.rb <<EOF
+          cask "vaaradhi" do
+            version "$VERSION"
+            sha256 "$SHA"
+
+            url "https://github.com/$DOWNLOADS/releases/download/$TAG/$DMG"
+            name "Vaaradhi"
+            desc "Database client for Postgres, MySQL, MongoDB and Redis"
+            homepage "https://github.com/$DOWNLOADS"
+
+            depends_on macos: ">= :monterey"
+
+            app "Vaaradhi.app"
+          $QUARANTINE
+            zap trash: [
+              "~/Library/Application Support/com.vaaradhi.app",
+              "~/Library/Caches/com.vaaradhi.app",
+              "~/Library/Saved Application State/com.vaaradhi.app.savedState",
+              "~/Library/WebKit/com.vaaradhi.app",
+            ]
+          end
+          EOF
+          cat tap/Casks/vaaradhi.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/vaaradhi.rb
+          git diff --cached --quiet && { echo "cask unchanged"; exit 0; }
+          git commit -m "vaaradhi $VERSION"
+          git push
