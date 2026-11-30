@@ -1,8 +1,9 @@
 name: Release
 
 # Push a tag like v0.1.0-beta.1 to build a universal macOS .dmg into a DRAFT release.
-# Signing + notarisation run automatically when the Apple secrets below exist;
-# without them the build is unsigned (see docs/INSTALL.md).
+# Signing + notarisation run automatically when the Apple secrets below exist and are
+# verified before anything is published. Without them the build is unsigned, and the
+# release is named "(UNSIGNED)" and marked prerelease so it can't pass for production.
 on:
   push:
     tags: ["v*"]
@@ -28,6 +29,12 @@ jobs:
   macos:
     needs: supply-chain
     runs-on: macos-latest
+    permissions:
+      contents: write # create the draft release, upload assets
+      id-token: write # build provenance attestation
+      attestations: write
+    env:
+      BUNDLE: src-tauri/target/universal-apple-darwin/release/bundle
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -40,6 +47,8 @@ jobs:
         with:
           toolchain: stable
           targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Tag matches the app version
+        run: node scripts/version.mjs --check
       - run: npm ci
       - run: npm audit --audit-level=high
       - run: npm test
@@ -65,8 +74,10 @@ jobs:
                 echo "__VAARADHI_EOF__"
               } >> "$GITHUB_ENV"
             done
+            echo "SIGNED=true" >> "$GITHUB_ENV"
             echo "Signing and notarisation enabled."
           else
+            echo "SIGNED=false" >> "$GITHUB_ENV"
             echo "No Apple secrets: building unsigned."
           fi
       - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
@@ -74,8 +85,46 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: Vaaradhi ${{ github.ref_name }}
-          releaseBody: See docs/INSTALL.md for installation and the security model.
+          releaseName: Vaaradhi ${{ github.ref_name }}${{ env.SIGNED != 'true' && ' (UNSIGNED)' || '' }}
+          releaseBody: >-
+            ${{ env.SIGNED != 'true' && 'UNSIGNED BUILD: not notarised, for testing only. ' || '' }}See docs/INSTALL.md
+            to verify the download (SHA256SUMS, `gh attestation verify`) and for the security model.
           releaseDraft: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(github.ref_name, '-') || env.SIGNED != 'true' }}
           args: --target universal-apple-darwin
+
+      # Fail the release if signing or notarisation silently did not happen.
+      - name: Verify signature, hardened runtime and notarisation
+        if: env.SIGNED == 'true'
+        run: |
+          set -euo pipefail
+          APP=$(ls -d "$BUNDLE"/macos/*.app)
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dv "$APP" 2>&1 | grep -Eq 'flags=.*runtime' || { echo "hardened runtime missing"; exit 1; }
+          if codesign -d --entitlements :- "$APP" 2>/dev/null | grep -A1 get-task-allow | grep -q true; then
+            echo "get-task-allow must not be set in a release build"; exit 1
+          fi
+          spctl -a -t exec -vv "$APP"
+          xcrun stapler validate "$APP"
+
+      - name: Checksums and SBOMs
+        run: |
+          set -euo pipefail
+          mkdir -p dist-release
+          cp "$BUNDLE"/dmg/*.dmg dist-release/
+          (cd dist-release && shasum -a 256 -- *.dmg > SHA256SUMS)
+          npm sbom --sbom-format cyclonedx --omit dev > dist-release/npm.cdx.json
+          cargo install cargo-cyclonedx --locked --quiet
+          (cd src-tauri && cargo cyclonedx --format json)
+          cp src-tauri/*.cdx.json dist-release/rust.cdx.json
+
+      # Attestations on private repositories need GitHub Enterprise Cloud.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: ${{ !github.event.repository.private }}
+        with:
+          subject-path: dist-release/*.dmg
+
+      - name: Attach checksums and SBOMs to the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.ref_name }}" dist-release/SHA256SUMS dist-release/*.cdx.json --clobber
