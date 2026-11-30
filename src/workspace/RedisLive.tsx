@@ -5,7 +5,7 @@ import type { LiveMsg, LiveSpec } from "../api";
 import { JsonTree } from "../mongo/JsonTree";
 import type { SessionClient } from "../session";
 import { useDraft } from "../useDraft";
-import { appendCapped, clockTime, parseTopics, usePageVisible, useLive, type LiveState } from "../live";
+import { appendCapped, clockTime, parseTopics, POLL_HINT, trackGap, usePageVisible, useLive, type GapRow, type GapTrack, type LiveState } from "../live";
 
 /** "● Live" / "Paused" / "Connecting…" plus the mode and any dropped messages. */
 export function LiveBadge({ state }: { state: LiveState }) {
@@ -13,7 +13,7 @@ export function LiveBadge({ state }: { state: LiveState }) {
   const mode =
     state.mode === "push" ? "push" : state.mode === "poll" ? "polling every 2s" : undefined;
   return (
-    <span className={`live-badge ${state.status}`} role="status" title={state.error}>
+    <span className={`live-badge ${state.status}`} role="status" title={state.error ?? (state.mode === "poll" ? POLL_HINT : undefined)}>
       {state.status === "live" && <span className="live-dot" aria-hidden />}
       {state.status === "live" ? "Live" : state.status === "paused" ? "Paused" : state.status === "starting" ? "Connecting…" : "Stopped"}
       {mode && state.status === "live" && <span className="muted">· {mode}</span>}
@@ -24,6 +24,9 @@ export function LiveBadge({ state }: { state: LiveState }) {
 }
 
 const ROW_H = 26;
+
+type Row = LiveMsg | GapRow;
+const isGap = (r: Row): r is GapRow => "gap" in r;
 
 function preview(payload: unknown) {
   const s = typeof payload === "string" ? payload : JSON.stringify(payload);
@@ -49,12 +52,21 @@ export function PubSub({ client, active, onLive }: { client: SessionClient; acti
   const [text, setText] = useDraft(client, "redis:pubsub", "");
   const [spec, setSpec] = useState<LiveSpec | null>(null);
   const [paused, setPaused] = useState(false);
-  const [messages, setMessages] = useState<LiveMsg[]>([]);
+  const [messages, setMessages] = useState<Row[]>([]);
   const [selected, setSelected] = useState<LiveMsg>();
   const visible = usePageVisible();
-  const state = useLive(client, spec, !paused && active && visible, (m) => setMessages((prev) => appendCapped(prev, m)));
+  const state = useLive(client, spec, !paused && active && visible, (m) => setMessages((prev) => appendCapped<Row>(prev, m)));
 
   useEffect(() => onLive?.(state.status === "live"), [state.status, onLive]);
+
+  // Pausing (by hand, hidden window or another connection in front)
+  // unsubscribes; mark the gap on resume so missed messages are visible.
+  const gapTrack = useRef<GapTrack>({ wasLive: false });
+  useEffect(() => {
+    const { track, gap } = trackGap(gapTrack.current, state.status, Date.now());
+    gapTrack.current = track;
+    if (gap) setMessages((prev) => appendCapped<Row>(prev, [gap]));
+  }, [state.status]);
 
   const subscribe = () => {
     const topics = parseTopics(text);
@@ -63,6 +75,7 @@ export function PubSub({ client, active, onLive }: { client: SessionClient; acti
     setPaused(false);
   };
 
+  const shown = useMemo(() => messages.filter((m) => !isGap(m)).length, [messages]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const virt = useVirtualizer({ count: messages.length, getScrollElement: () => scrollRef.current, estimateSize: () => ROW_H, overscan: 10 });
   const detailJson = useMemo(() => parseJson(selected?.payload), [selected]);
@@ -104,7 +117,7 @@ export function PubSub({ client, active, onLive }: { client: SessionClient; acti
         </button>
         <span className="spacer" />
         <LiveBadge state={state} />
-        {messages.length > 0 && <span className="muted small">{messages.length.toLocaleString()} shown</span>}
+        {shown > 0 && <span className="muted small">{shown.toLocaleString()} shown</span>}
       </form>
       {messages.length === 0 ? (
         <div className="result-empty muted live-empty">
@@ -117,6 +130,12 @@ export function PubSub({ client, active, onLive }: { client: SessionClient; acti
           <div style={{ height: virt.getTotalSize(), position: "relative" }}>
             {virt.getVirtualItems().map((row) => {
               const m = messages[row.index];
+              if (isGap(m))
+                return (
+                  <div key={row.key} role="listitem" className="pubsub-row pubsub-gap muted small" style={{ transform: `translateY(${row.start}px)`, height: ROW_H }}>
+                    Paused · messages published {clockTime(m.from)} – {clockTime(m.at)} were not received
+                  </div>
+                );
               return (
                 <button
                   key={row.key}

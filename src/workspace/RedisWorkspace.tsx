@@ -18,7 +18,7 @@ import { streamFields } from "./streamFields";
 import { ENGINES } from "../types";
 import { clockTime } from "../live";
 import { LiveBadge, PubSub } from "./RedisLive";
-import { useKeyWatch, useStreamTail } from "./redisLiveHooks";
+import { useKeyWatch, useSelectedKey, useStreamTail } from "./redisLiveHooks";
 
 interface ScanPage {
   cursor: string;
@@ -125,8 +125,7 @@ function Keys({ client, header, active }: { client: SessionClient; header?: Reac
   const [cursor, setCursor] = useState<string>("0");
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string>();
-  const [selected, setSelected] = useState<KeyValue>();
-  const [valueError, setValueError] = useState<string>();
+  const { selected, valueError, openKey, refreshKey } = useSelectedKey<KeyValue>(client);
   const [asTree, setAsTree] = useState(true);
   const [open, setOpen] = useState<Set<string>>(new Set());
 
@@ -155,26 +154,6 @@ function Keys({ client, header, active }: { client: SessionClient; header?: Reac
     scan(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, kind]);
-
-  const openKey = async (key: string) => {
-    setValueError(undefined);
-    try {
-      setSelected(await client.call<KeyValue>({ op: "getKey", key }));
-    } catch (e) {
-      setSelected(undefined);
-      setValueError(asApiError(e).message);
-    }
-  };
-
-  /** Re-read the open key after a live change, keeping it on screen if that fails. */
-  const refreshKey = async (key: string) => {
-    try {
-      setSelected(await client.call<KeyValue>({ op: "getKey", key }));
-      setValueError(undefined);
-    } catch (e) {
-      setValueError(asApiError(e).message);
-    }
-  };
 
   const tree = useMemo(() => buildTree(keys), [keys]);
   const toggle = (path: string) =>
@@ -276,7 +255,8 @@ function ValueView({ v, client, active, refresh }: { v: KeyValue; client: Sessio
   const canLive = !!ENGINES[client.engine].live;
   const isStream = v.type === "stream";
   const [on, setOn] = useState(false);
-  const tail = useStreamTail(client, v.key, canLive && on && isStream, active);
+  const newestShown = isStream ? (v.value as { entries?: StreamEntryRow[] } | undefined)?.entries?.[0]?.[0] : undefined;
+  const tail = useStreamTail(client, v.key, canLive && on && isStream, active, newestShown);
   const watch = useKeyWatch(client, v.key, canLive && on && !isStream, active, refresh);
   const state = isStream ? tail.state : watch.state;
   const value = useMemo(() => {
@@ -301,7 +281,7 @@ function ValueView({ v, client, active, refresh }: { v: KeyValue; client: Sessio
               title={
                 isStream
                   ? "Show new entries as they are added (XREAD BLOCK on its own connection)"
-                  : "Refresh when this key changes: keyspace events if the server sends them, otherwise polling every 2 s"
+                  : "Refresh when this key changes: keyspace events if the server sends them, otherwise polling every 2 s. Polling compares type, size, TTL and the part of the value shown here (first 256 KB or first page of items), so an in-place change further in that keeps the size the same is not noticed."
               }
             >
               {isStream ? <Radio size={12} /> : <Eye size={12} />} {isStream ? "Live tail" : "Watch"}

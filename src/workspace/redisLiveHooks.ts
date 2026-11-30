@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { asApiError } from "../api";
 import type { SessionClient } from "../session";
 import { appendCapped, usePageVisible, useLive } from "../live";
 
@@ -7,13 +8,15 @@ export type StreamEntry = [string, string[]];
 
 /**
  * "Live tail" for a stream key: new entries are prepended above the ones
- * loaded with the key and highlighted briefly.
+ * loaded with the key and highlighted briefly. `newestShown` is the newest
+ * entry already on screen; the first start tails after it, so entries added
+ * between opening the key and turning Live tail on are not skipped.
  */
-export function useStreamTail(client: SessionClient, key: string, on: boolean, active: boolean) {
+export function useStreamTail(client: SessionClient, key: string, on: boolean, active: boolean, newestShown?: string) {
   const visible = usePageVisible();
   const [entries, setEntries] = useState<StreamEntry[]>([]);
   const [fresh, setFresh] = useState<Set<string>>(new Set());
-  const state = useLive(client, on ? { kind: "stream", key } : null, active && visible, (m) => {
+  const state = useLive(client, on ? { kind: "stream", key, from: newestShown } : null, active && visible, (m) => {
     const add = m.filter((x) => x.id).map((x) => [x.id!, (x.payload as string[]) ?? []] as StreamEntry);
     setEntries((prev) => appendCapped(prev, add));
     setFresh(new Set(add.map(([id]) => id)));
@@ -54,4 +57,42 @@ export function useKeyWatch(client: SessionClient, key: string, on: boolean, act
     }
   });
   return { state, events };
+}
+
+/**
+ * The open key's value. Only the key the user asked for last may land: a
+ * slower reply for another key (an earlier click, or a live refresh still in
+ * flight) is dropped instead of replacing what is shown.
+ */
+export function useSelectedKey<V extends { key: string }>(client: SessionClient) {
+  const [selected, setSelected] = useState<V>();
+  const [valueError, setValueError] = useState<string>();
+  const wanted = useRef<string>(undefined);
+
+  const openKey = async (key: string) => {
+    wanted.current = key;
+    setValueError(undefined);
+    try {
+      const v = await client.call<V>({ op: "getKey", key });
+      if (wanted.current === key) setSelected(v);
+    } catch (e) {
+      if (wanted.current !== key) return;
+      setSelected(undefined);
+      setValueError(asApiError(e).message);
+    }
+  };
+
+  /** Re-read the open key after a live change, keeping it on screen if that fails. */
+  const refreshKey = async (key: string) => {
+    try {
+      const v = await client.call<V>({ op: "getKey", key });
+      if (wanted.current !== key) return;
+      setSelected(v);
+      setValueError(undefined);
+    } catch (e) {
+      if (wanted.current === key) setValueError(asApiError(e).message);
+    }
+  };
+
+  return { selected, valueError, openKey, refreshKey };
 }

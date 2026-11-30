@@ -991,6 +991,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .pubsub-row { position: absolute; left: 0; right: 0; top: 0; display: grid; grid-template-columns: 96px minmax(80px, 200px) 1fr; gap: 12px; align-items: center; padding: 0 12px; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--text); text-align: left; font: inherit; font-size: 12px; cursor: default; }
 .pubsub-row:hover { background: var(--bg-hover); }
 .pubsub-row.active { background: var(--accent-soft); }
+.pubsub-row.pubsub-gap { display: flex; justify-content: center; font-style: italic; border-bottom-style: dashed; }
+.pubsub-row.pubsub-gap:hover { background: transparent; }
 .pubsub-channel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .pubsub-payload { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
 .pubsub-detail { flex: 0 0 auto; max-height: 40%; overflow: auto; border-top: 1px solid var(--line-strong); padding: 8px 12px; background: var(--bg-subtle); }

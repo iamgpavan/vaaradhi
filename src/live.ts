@@ -71,6 +71,8 @@ export function useLive(client: SessionClient, spec: LiveSpec | null, running: b
     channel.onmessage = (e) => {
       if (done) return;
       if (e.type === "started") {
+        // The id a stream tails after: resume from it even if no entry arrives before a pause.
+        if (e.from && !mine.id) mine.id = e.from;
         setState((s) => ({ ...s, status: "live", mode: e.mode, error: undefined }));
       } else if (e.type === "batch") {
         const last = e.messages[e.messages.length - 1]?.id;
@@ -100,6 +102,36 @@ export function useLive(client: SessionClient, spec: LiveSpec | null, running: b
   }, [sessionId, key, running]);
 
   return state;
+}
+
+/** What poll-mode Watch can and cannot see. */
+export const POLL_HINT =
+  "Polling every 2 s compares type, size, TTL and the part of the value shown (first 256 KB or first page of items). An in-place change beyond that which keeps the size the same is not noticed.";
+
+/** Marks where a subscription was off, so missed Pub/Sub messages are never silent. */
+export interface GapRow {
+  gap: true;
+  /** When receiving stopped. */
+  from: number;
+  /** When it resumed. */
+  at: number;
+}
+
+export interface GapTrack {
+  wasLive: boolean;
+  offSince?: number;
+}
+
+/**
+ * Follow status changes of a live view. Once it has been live, leaving
+ * "live" (paused, hidden, reconnecting, error) starts a gap; returning to
+ * "live" ends it. "off" (stopped by the user) forgets everything.
+ */
+export function trackGap(t: GapTrack, status: LiveStatus, now: number): { track: GapTrack; gap?: GapRow } {
+  if (status === "live") return { track: { wasLive: true }, gap: t.offSince !== undefined ? { gap: true, from: t.offSince, at: now } : undefined };
+  if (status === "off") return { track: { wasLive: false } };
+  if (t.wasLive && t.offSince === undefined) return { track: { ...t, offSince: now } };
+  return { track: t };
 }
 
 /** Split "orders, events.*" into exact channels and glob patterns. */

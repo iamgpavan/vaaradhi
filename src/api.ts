@@ -95,7 +95,7 @@ export interface LiveMsg {
 }
 
 export type LiveEvent =
-  | { type: "started"; mode: LiveMode }
+  | { type: "started"; mode: LiveMode; from?: string }
   | { type: "batch"; messages: LiveMsg[]; dropped: number }
   | { type: "error"; message: string };
 
