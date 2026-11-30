@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bookmark, CheckCircle2, Clock, FileSearch, Loader2, Play, PlayCircle, Trash2, XCircle } from "lucide-react";
+import { ArrowRightLeft, Bookmark, CheckCircle2, Clock, Database, FileSearch, Loader2, Play, PlayCircle, Trash2, XCircle } from "lucide-react";
 import { api, asApiError, type HistoryEntry, type ResultSet, type SavedQuery } from "../api";
 import { DataGrid } from "../grid/DataGrid";
 import { Inspector } from "../grid/Inspector";
@@ -15,6 +15,12 @@ interface Props {
   active: boolean;
   sql: string;
   onSqlChange: (sql: string) => void;
+  /** Database this tab runs on; shown so it can't be confused with the sidebar's. */
+  database?: string;
+  /** The sidebar's database when it differs from `database`. */
+  sidebarDb?: string;
+  /** Rebind this tab to `sidebarDb`. */
+  onUseSidebarDb?: () => void;
 }
 
 interface Run {
@@ -46,7 +52,7 @@ const ago = (ms: number) => {
   return new Date(ms).toLocaleDateString();
 };
 
-export function QueryDoc({ client, active, sql, onSqlChange }: Props) {
+export function QueryDoc({ client, active, sql, onSqlChange, database, sidebarDb, onUseSidebarDb }: Props) {
   const { confirm, dialog } = useConfirm();
   const editor = useRef<SqlEditorHandle>(null);
   const [runs, setRuns] = useState<Run[]>([]);
@@ -191,6 +197,16 @@ export function QueryDoc({ client, active, sql, onSqlChange }: Props) {
             </form>
           ) : (
             <>
+              {database && (
+                <span className={`db-chip${sidebarDb ? " differs" : ""}`} title={`This tab runs on database “${database}”`}>
+                  <Database size={11} /> {database}
+                </span>
+              )}
+              {sidebarDb && onUseSidebarDb && (
+                <button className="btn ghost sm" onClick={onUseSidebarDb} disabled={running} title={`Run this tab on “${sidebarDb}” instead`}>
+                  <ArrowRightLeft size={12} /> Use {sidebarDb}
+                </button>
+              )}
               {client.readOnly && <ReadOnlyTag />}
               {explainSyntax?.analyze && (
                 <label className="toggle small" title={client.readOnly ? "EXPLAIN ANALYZE executes the query" : "Only on read-only connections, because ANALYZE executes the query"}>

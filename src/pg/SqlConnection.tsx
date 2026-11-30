@@ -179,6 +179,12 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
     else openDoc({ id: nextId(), db: sideDb, kind: "diagram" });
   };
 
+  /** Point a query tab at another database (its text and results stay). */
+  const rebindDoc = (id: string, db: string) =>
+    getClient(db)
+      .then(() => setDocs((cur) => cur.map((x) => (x.id === id && x.kind === "query" ? { ...x, db } : x))))
+      .catch((e) => setError(asApiError(e).message));
+
   const closeDoc = (id: string) => {
     const idx = docs.findIndex((d) => d.id === id);
     if (idx < 0) return;
@@ -345,6 +351,9 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
                       active={visible && d.id === active}
                       sql={d.sql}
                       onSqlChange={(sql) => setDocs((cur) => cur.map((x) => (x.id === d.id && x.kind === "query" ? { ...x, sql } : x)))}
+                      database={caps.databases ? d.db : undefined}
+                      sidebarDb={caps.databases && sideDb !== d.db ? sideDb : undefined}
+                      onUseSidebarDb={() => rebindDoc(d.id, sideDb)}
                     />
                   )}
                 </ErrorBoundary>
