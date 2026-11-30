@@ -1,3 +1,4 @@
+mod auth;
 mod commands;
 #[cfg(test)]
 mod contract_tests;
@@ -42,6 +43,7 @@ pub fn run() {
                 history: Mutex::new(history::Store::new(&data_dir)),
                 lives: Mutex::new(HashMap::new()),
                 probes: Mutex::new(commands::RateLimit::for_probes()),
+                auth: Mutex::new(auth::Gate::default()),
             });
 
             // Backend-enforced idle close for production (the UI has its own timer too).

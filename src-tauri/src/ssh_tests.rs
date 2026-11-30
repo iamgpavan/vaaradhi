@@ -96,6 +96,7 @@ fn state(dir: &std::path::Path) -> AppState {
         history: Mutex::new(crate::history::Store::new(dir)),
         lives: Mutex::new(HashMap::new()),
         probes: Mutex::new(crate::commands::RateLimit::for_probes()),
+        auth: Mutex::new(crate::auth::Gate::default()),
     }
 }
 

@@ -40,6 +40,13 @@ aes-gcm = "0.10"
 rusqlite = { version = "0.41", features = ["bundled"] }
 mysql_async = { version = "0.37", default-features = false, features = ["default-rustls"] }
 
+# Touch ID / device password before production secrets are read (macOS only).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError"] }
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LAPublicDefines"] }
+block2 = "0.6"
+
 [profile.release]
 codegen-units = 1
 lto = true

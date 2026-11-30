@@ -32,7 +32,7 @@
 | Accidental write / DROP on production | Prod forced read-only; write unlock is explicit and per session (planned) |
 | Malicious dependency | Lockfiles, cargo/npm audit in CI and as a gate before release signing, Dependabot, minimal dependency set |
 | Another local user reads profiles | 0700 dir / 0600 file permissions |
-| Stolen laptop | Relies on FileVault + Keychain lock; app can require Touch ID on connect (planned) |
+| Stolen laptop / someone at an unlocked Mac | FileVault + Keychain lock; production secrets are read only after Touch ID (or the login password), reused for 5 minutes; production sessions close after 15 idle minutes in the backend |
 
 ## Out of scope
 

@@ -41,6 +41,19 @@ pub struct AppState {
     /// Throttles `test_connection`, which takes credentials straight from the UI:
     /// a compromised webview must not turn it into a password-guessing engine.
     pub probes: Mutex<RateLimit>,
+    /// Last successful Touch ID / password check (production secrets).
+    pub auth: Mutex<crate::auth::Gate>,
+}
+
+/// Production secrets are read only after the device owner authenticates;
+/// a pass is reused for [`crate::auth::REUSE`].
+async fn require_owner(state: &AppState, prod: bool) -> AppResult<()> {
+    if !prod || lock(&state.auth)?.fresh(std::time::Instant::now(), crate::auth::REUSE) {
+        return Ok(());
+    }
+    crate::auth::authenticate("open a production connection").await?;
+    lock(&state.auth)?.passed(std::time::Instant::now());
+    Ok(())
 }
 
 /// Sliding-window limiter: at most `max` hits per `window`.
@@ -299,6 +312,11 @@ pub async fn test_connection(
         None => None,
     };
     let (db_id, ssh_id) = reusable_secret_ids(saved.as_ref(), &profile);
+    let reads_prod_secrets = (db_id.is_some() || ssh_id.is_some())
+        && saved
+            .as_ref()
+            .is_some_and(|s| s.environment == Environment::Prod);
+    require_owner(&state, reads_prod_secrets).await?;
     let resolved = resolve_for(db_id, ssh_id, &secrets.unwrap_or_default())?;
     let known_hosts = state.known_hosts.clone();
 
@@ -398,9 +416,10 @@ pub async fn open_session(
     {
         profile.database = Some(db);
     }
+    let prod = profile.environment == Environment::Prod;
+    require_owner(&state, prod).await?;
     let secrets = resolve_all(&profile, &SecretsInput::default())?;
     let (engine, read_only) = (profile.engine, profile.read_only);
-    let prod = profile.environment == Environment::Prod;
 
     let tunnel = shared_tunnel(&state, &profile, &secrets).await?;
     let (tx, ready) = session::spawn(profile, secrets, tunnel)?;
@@ -441,6 +460,7 @@ pub async fn session_call(state: State<'_, AppState>, session_id: Uuid, op: Op) 
     // Reconnecting ops get secrets straight from the Keychain; the session never keeps them.
     let secrets = if op.reconnects() {
         let profile = find_profile(&state, profile_id)?;
+        require_owner(&state, profile.environment == Environment::Prod).await?;
         Some(resolve_all(&profile, &SecretsInput::default())?)
     } else {
         None
@@ -518,6 +538,7 @@ async fn start_live(
         }
         profile.database = Some(db);
     }
+    require_owner(state, profile.environment == Environment::Prod).await?;
     let secrets = resolve_all(&profile, &SecretsInput::default())?;
     let tunnel = shared_tunnel(state, &profile, &secrets).await?;
     let (stop, ready) = redis_live::spawn(profile, secrets, tunnel, spec, move |e| {
@@ -685,6 +706,7 @@ mod idle_tests {
             history: Mutex::new(history::Store::new(&dir)),
             lives: Mutex::new(HashMap::new()),
             probes: Mutex::new(RateLimit::for_probes()),
+            auth: Mutex::new(crate::auth::Gate::default()),
         }
     }
 
