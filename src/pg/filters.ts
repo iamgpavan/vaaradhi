@@ -17,6 +17,19 @@ export interface AppliedFilters {
   raw?: string;
 }
 
+/** Everything the filter bar shows, so a table tab can hand it back after a remount. */
+export interface FilterState {
+  rows: FilterRow[];
+  any: boolean;
+  raw: string;
+  showRaw: boolean;
+  /** Last applied filters (what the grid shows). */
+  applied: AppliedFilters;
+}
+
+export const EMPTY_APPLIED: AppliedFilters = { filters: [], any: false };
+export const EMPTY_FILTER_STATE: FilterState = { rows: [], any: false, raw: "", showRaw: false, applied: EMPTY_APPLIED };
+
 export function toApplied(rows: FilterRow[], any: boolean, raw: string): AppliedFilters {
   const split = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
   return {
@@ -33,3 +46,83 @@ export function toApplied(rows: FilterRow[], any: boolean, raw: string): Applied
     ),
   };
 }
+
+export type TypeKind = "text" | "number" | "date" | "bool" | "other";
+
+/** Rough family of a column type, across Postgres, MySQL, SQLite and Mongo type names. */
+export function typeKind(type?: string): TypeKind {
+  const t = (type ?? "").toLowerCase().replace(/\?$/, "").trim();
+  if (!t) return "other";
+  if (/^(bool|boolean|bit\(1\)|tinyint\(1\))/.test(t)) return "bool";
+  if (/(^|\s)(date|time|timestamp|timestamptz|timetz|datetime|year|interval)\b/.test(t) || /^timestamp|^date|^time/.test(t)) return "date";
+  if (/^(small|big|tiny|medium)?int|^integer|^serial|^bigserial|^smallserial|^numeric|^decimal|^real|^double|^float|^money|^number|^long|^oid/.test(t)) return "number";
+  if (/^(text|varchar|character|char|citext|string|name|nvarchar|nchar|longtext|mediumtext|tinytext|enum|clob)/.test(t)) return "text";
+  return "other";
+}
+
+const TEXT_OPS: FilterOp[] = ["contains", "not_contains", "starts_with", "ends_with", "eq", "ne", "in", "not_in", "is_null", "not_null"];
+const ORDERED_OPS: FilterOp[] = ["eq", "ne", "gt", "gte", "lt", "lte", "between", "in", "not_in", "is_null", "not_null"];
+const BOOL_OPS: FilterOp[] = ["eq", "ne", "is_null", "not_null"];
+const OTHER_OPS: FilterOp[] = ["eq", "ne", "contains", "not_contains", "in", "not_in", "is_null", "not_null"];
+
+/** Operators that make sense for a column of this kind, most useful first. */
+export function opsFor(kind: TypeKind): FilterOp[] {
+  switch (kind) {
+    case "text":
+      return TEXT_OPS;
+    case "number":
+    case "date":
+      return ORDERED_OPS;
+    case "bool":
+      return BOOL_OPS;
+    default:
+      return OTHER_OPS;
+  }
+}
+
+export const defaultOp = (kind: TypeKind): FilterOp => (kind === "text" ? "contains" : "eq");
+
+/**
+ * Operator after switching to a column of `kind`. An untouched default follows the new column's
+ * default; a hand-picked operator is kept when the new column supports it.
+ */
+export function opForColumn(current: FilterOp, kind: TypeKind, previous?: TypeKind): FilterOp {
+  if (previous && current === defaultOp(previous)) return defaultOp(kind);
+  return opsFor(kind).includes(current) ? current : defaultOp(kind);
+}
+
+export const OP_LABEL: Record<FilterOp, string> = {
+  eq: "=",
+  ne: "≠",
+  gt: ">",
+  gte: "≥",
+  lt: "<",
+  lte: "≤",
+  contains: "contains",
+  not_contains: "doesn't contain",
+  starts_with: "starts with",
+  ends_with: "ends with",
+  in: "in (a, b, …)",
+  not_in: "not in",
+  between: "between",
+  is_null: "is NULL",
+  not_null: "is not NULL",
+};
+
+const SHORT_OP: Partial<Record<FilterOp, string>> = { in: "in", not_in: "not in", is_null: "is null", not_null: "not null" };
+
+/** One-line label for an applied filter chip, e.g. `status = active`, `age between 1–9`. */
+export function chipLabel(f: AppliedFilters["filters"][number]): string {
+  const op = SHORT_OP[f.op] ?? OP_LABEL[f.op];
+  if (f.op === "is_null" || f.op === "not_null") return `${f.column} ${op}`;
+  if (f.op === "between") return `${f.column} ${op} ${f.values?.[0] ?? ""}–${f.values?.[1] ?? ""}`;
+  if (f.op === "in" || f.op === "not_in") return `${f.column} ${op} (${(f.values ?? []).join(", ")})`;
+  return `${f.column} ${op} ${f.value ?? ""}`;
+}
+
+/** Applied filters without the one at `index`. */
+export function withoutFilter(a: AppliedFilters, index: number): AppliedFilters {
+  return { ...a, filters: a.filters.filter((_, i) => i !== index) };
+}
+
+export const isActive = (a: AppliedFilters) => a.filters.length > 0 || !!a.raw;

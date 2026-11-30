@@ -18,10 +18,17 @@ interface Props {
   onChange: (v: string) => void;
   onRun: () => void;
   onRunAll: () => void;
-  onExplain: () => void;
-  onSave: () => void;
+  onExplain?: () => void;
+  onSave?: () => void;
   schema: SchemaTable[];
   placeholder?: string;
+  /** Columns always offered, e.g. the table a WHERE condition applies to. */
+  columns?: { name: string; type?: string }[];
+  /** Extra class, e.g. "compact" for a short inline editor. */
+  className?: string;
+  ariaLabel?: string;
+  /** Escape with no completion menu open. */
+  onEscape?: () => void;
 }
 
 interface Suggestion {
@@ -37,7 +44,7 @@ const MAX_SUGGESTIONS = 40;
  * Built in-house so it works under the strict CSP (no runtime style injection).
  */
 export const SqlEditor = forwardRef<SqlEditorHandle, Props>(function SqlEditor(
-  { value, onChange, onRun, onRunAll, onExplain, onSave, schema, placeholder },
+  { value, onChange, onRun, onRunAll, onExplain, onSave, schema, placeholder, columns: fixedColumns, className, ariaLabel, onEscape },
   ref,
 ) {
   const area = useRef<HTMLTextAreaElement>(null);
@@ -112,7 +119,12 @@ export const SqlEditor = forwardRef<SqlEditorHandle, Props>(function SqlEditor(
       const referenced = Object.values(alias)
         .map((n) => byName.get(n.toLowerCase()))
         .filter(Boolean) as SchemaTable[];
-      const columns = [...new Map(referenced.flatMap((t) => t.columns.map((c) => [c, { label: c, kind: "column" as const, detail: t.name }]))).values()];
+      const columns = [
+        ...new Map([
+          ...(fixedColumns ?? []).map((c) => [c.name, { label: c.name, kind: "column" as const, detail: c.type }] as const),
+          ...referenced.flatMap((t) => t.columns.map((c) => [c, { label: c, kind: "column" as const, detail: t.name }] as const)),
+        ]).values(),
+      ];
       const keywords = [...KEYWORDS].map((k) => ({ label: k.toUpperCase(), kind: "keyword" as const }));
       items = wantTables ? tables : [...columns, ...tables, ...keywords];
     }
@@ -158,9 +170,15 @@ export const SqlEditor = forwardRef<SqlEditorHandle, Props>(function SqlEditor(
       }
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
         setMenu(null);
         return;
       }
+    }
+    if (e.key === "Escape" && onEscape) {
+      e.preventDefault();
+      onEscape();
+      return;
     }
     if (mod && e.key === "Enter") {
       e.preventDefault();
@@ -168,10 +186,10 @@ export const SqlEditor = forwardRef<SqlEditorHandle, Props>(function SqlEditor(
       else onRun();
     } else if (mod && (e.key === "e" || e.key === "E")) {
       e.preventDefault();
-      onExplain();
+      onExplain?.();
     } else if (mod && (e.key === "s" || e.key === "S")) {
       e.preventDefault();
-      onSave();
+      onSave?.();
     } else if (e.ctrlKey && e.key === " ") {
       e.preventDefault();
       suggest(value, e.currentTarget.selectionStart, true);
@@ -187,7 +205,7 @@ export const SqlEditor = forwardRef<SqlEditorHandle, Props>(function SqlEditor(
   useLayoutEffect(syncScroll);
 
   return (
-    <div className="sqled">
+    <div className={`sqled ${className ?? ""}`}>
       <pre ref={pre} className="sqled-hl" aria-hidden>
         {value ? rendered : <span className="sqled-ph">{placeholder}</span>}
       </pre>
@@ -198,7 +216,7 @@ export const SqlEditor = forwardRef<SqlEditorHandle, Props>(function SqlEditor(
         spellCheck={false}
         autoCapitalize="off"
         autoCorrect="off"
-        aria-label="SQL editor"
+        aria-label={ariaLabel ?? "SQL editor"}
         onChange={(e) => {
           onChange(e.target.value);
           setCursor(e.target.selectionStart);

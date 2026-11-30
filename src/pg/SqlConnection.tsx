@@ -14,14 +14,14 @@ import { autoColor, loadColors, resolveColor, saveColor, tableColorKey, type Col
 import { TabColorMenu } from "../TabColorMenu";
 import { OverviewDoc } from "./OverviewDoc";
 import { QueryDoc } from "./QueryDoc";
-import { TableDoc } from "./TableDoc";
+import { TableDoc, type TableState } from "./TableDoc";
 
 // The diagram pulls in React Flow and the ELK layout engine; load them on first use.
 const DiagramDoc = lazy(() => import("./diagram/DiagramDoc"));
 
 type Doc = (
   | { id: string; db: string; kind: "query"; title: string; sql: string }
-  | { id: string; db: string; kind: "table"; schema: string; table: string }
+  | { id: string; db: string; kind: "table"; schema: string; table: string; view?: TableState }
   | { id: string; db: string; kind: "overview" }
   | { id: string; db: string; kind: "diagram" }
 ) & {
@@ -375,7 +375,13 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
               ) : (
                 <ErrorBoundary scope="this tab">
                   {d.kind === "table" ? (
-                    <TableDoc client={client} schema={d.schema} table={d.table} />
+                    <TableDoc
+                      client={client}
+                      schema={d.schema}
+                      table={d.table}
+                      state={d.view}
+                      onStateChange={(view) => setDocs((cur) => cur.map((x) => (x.id === d.id && x.kind === "table" ? { ...x, view } : x)))}
+                    />
                   ) : d.kind === "overview" ? (
                     <OverviewDoc client={client} />
                   ) : d.kind === "diagram" ? (

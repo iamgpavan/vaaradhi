@@ -1,11 +1,12 @@
 import { ReadOnlyTag, Loading } from "../ui";
-import { useCallback, useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, Loader2, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Loader2, RefreshCw, Rows3, TableProperties } from "lucide-react";
 import { asApiError } from "../api";
 import { DataGrid, type GridColumn, type SortKey } from "../grid/DataGrid";
 import { Inspector } from "../grid/Inspector";
 import type { SessionClient } from "../session";
 import { FilterBar, type AppliedFilters } from "./FilterBar";
+import { EMPTY_FILTER_STATE, type FilterState } from "./filters";
 import { StructureView } from "./StructureView";
 
 interface Rows {
@@ -18,15 +19,32 @@ interface Rows {
 
 const PAGE_SIZES = [100, 200, 500, 1000];
 
-export function TableDoc({ client, schema, table }: { client: SessionClient; schema: string; table: string }) {
-  const [mode, setMode] = useState<"data" | "structure">("data");
+/** What a table tab remembers across a remount (memory only, never written to disk). */
+export interface TableState {
+  mode: "data" | "structure";
+  filter: FilterState;
+  sort: SortKey[];
+  limit: number;
+}
+
+interface Props {
+  client: SessionClient;
+  schema: string;
+  table: string;
+  state?: TableState;
+  onStateChange?: (s: TableState) => void;
+}
+
+export function TableDoc({ client, schema, table, state, onStateChange }: Props) {
+  const [mode, setMode] = useState<"data" | "structure">(state?.mode ?? "data");
   const [data, setData] = useState<Rows>();
   const [columns, setColumns] = useState<GridColumn[]>([]);
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);
-  const [sort, setSort] = useState<SortKey[]>([]);
-  const [filters, setFilters] = useState<AppliedFilters>({ filters: [], any: false });
-  const [limit, setLimit] = useState(200);
+  const [sort, setSort] = useState<SortKey[]>(state?.sort ?? []);
+  const [filterState, setFilterState] = useState<FilterState>(state?.filter ?? EMPTY_FILTER_STATE);
+  const [filters, setFilters] = useState<AppliedFilters>(state?.filter.applied ?? EMPTY_FILTER_STATE.applied);
+  const [limit, setLimit] = useState(state?.limit ?? 200);
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<number>();
 
@@ -49,38 +67,49 @@ export function TableDoc({ client, schema, table }: { client: SessionClient; sch
     if (mode === "data") load();
   }, [load, mode]);
 
+  const notify = useRef(onStateChange);
+  notify.current = onStateChange;
+  useEffect(() => {
+    notify.current?.({ mode, filter: filterState, sort, limit });
+  }, [mode, filterState, sort, limit]);
+
   const total = data?.total;
   const pageEnd = offset + (data?.rows.length ?? 0);
   const hasNext = total != null ? pageEnd < total : (data?.rows.length ?? 0) === limit;
 
+  const viewToggle = (
+    <div className="seg icon-seg" role="group" aria-label="Table view">
+      <button className={mode === "data" ? "on" : ""} onClick={() => setMode("data")} title="Data" aria-label="Data" aria-pressed={mode === "data"}>
+        <Rows3 size={13} />
+      </button>
+      <button className={mode === "structure" ? "on" : ""} onClick={() => setMode("structure")} title="Structure" aria-label="Structure" aria-pressed={mode === "structure"}>
+        <TableProperties size={13} />
+      </button>
+    </div>
+  );
+
   return (
     <div className="doc">
-      <div className="doc-toolbar">
-        <div className="seg">
-          <button className={mode === "data" ? "on" : ""} onClick={() => setMode("data")}>
-            Data
-          </button>
-          <button className={mode === "structure" ? "on" : ""} onClick={() => setMode("structure")}>
-            Structure
-          </button>
-        </div>
-        <span className="doc-title mono">
-          {schema}.<b>{table}</b>
-        </span>
-        <span className="spacer" />
-        {mode === "data" && (
-          <button className="icon-btn" onClick={load} title="Refresh (⌘R)" disabled={loading}>
-            {loading ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
-          </button>
-        )}
-      </div>
-
       {mode === "structure" ? (
-        <StructureView client={client} schema={schema} table={table} />
+        <>
+          <div className="doc-toolbar compact">
+            {viewToggle}
+          </div>
+          <StructureView client={client} schema={schema} table={table} />
+        </>
       ) : (
         <>
           <FilterBar
             columns={columns}
+            state={filterState}
+            onStateChange={setFilterState}
+            error={error}
+            leading={viewToggle}
+            trailing={
+              <button className="icon-btn" onClick={load} title="Refresh (⌘R)" aria-label="Refresh" disabled={loading}>
+                {loading ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
+              </button>
+            }
             onApply={(f) => {
               setOffset(0);
               setFilters(f);

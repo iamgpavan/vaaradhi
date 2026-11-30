@@ -25,3 +25,48 @@ describe("toApplied", () => {
     expect(toApplied([], false, " id > 1 ").raw).toBe("id > 1");
   });
 });
+
+import { chipLabel, opForColumn, opsFor, typeKind, withoutFilter } from "../pg/filters";
+
+describe("column types", () => {
+  it("groups engine type names into families", () => {
+    expect(typeKind("character varying(255)")).toBe("text");
+    expect(typeKind("TEXT")).toBe("text");
+    expect(typeKind("string")).toBe("text");
+    expect(typeKind("bigint")).toBe("number");
+    expect(typeKind("numeric(10,2)?")).toBe("number");
+    expect(typeKind("double")).toBe("number");
+    expect(typeKind("timestamp with time zone")).toBe("date");
+    expect(typeKind("datetime")).toBe("date");
+    expect(typeKind("boolean")).toBe("bool");
+    expect(typeKind("tinyint(1)")).toBe("bool");
+    expect(typeKind("jsonb")).toBe("other");
+    expect(typeKind(undefined)).toBe("other");
+  });
+
+  it("offers type-appropriate operators and keeps a still-valid one", () => {
+    expect(opsFor("text")[0]).toBe("contains");
+    expect(opsFor("number")).toContain("between");
+    expect(opsFor("bool")).not.toContain("contains");
+    expect(opForColumn("gt", "number")).toBe("gt");
+    expect(opForColumn("gt", "text")).toBe("contains");
+    expect(opForColumn("contains", "bool")).toBe("eq");
+    // An untouched default follows the column; a hand-picked one stays.
+    expect(opForColumn("eq", "text", "number")).toBe("contains");
+    expect(opForColumn("ne", "text", "number")).toBe("ne");
+  });
+});
+
+describe("filter chips", () => {
+  it("labels each operator shape", () => {
+    expect(chipLabel({ column: "s", op: "eq", value: "a" })).toBe("s = a");
+    expect(chipLabel({ column: "n", op: "between", values: ["1", "9"] })).toBe("n between 1–9");
+    expect(chipLabel({ column: "n", op: "in", values: ["1", "2"] })).toBe("n in (1, 2)");
+    expect(chipLabel({ column: "d", op: "is_null" })).toBe("d is null");
+  });
+
+  it("drops one filter and keeps the rest", () => {
+    const a = { any: true, filters: [{ column: "a", op: "eq" as const, value: "1" }, { column: "b", op: "eq" as const, value: "2" }] };
+    expect(withoutFilter(a, 0)).toEqual({ any: true, filters: [{ column: "b", op: "eq", value: "2" }] });
+  });
+});

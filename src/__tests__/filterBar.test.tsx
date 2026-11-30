@@ -1,0 +1,55 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { FilterBar } from "../pg/FilterBar";
+import { EMPTY_FILTER_STATE, type FilterState } from "../pg/filters";
+
+const columns = [
+  { name: "id", type: "integer" },
+  { name: "name", type: "text" },
+  { name: "active", type: "boolean" },
+];
+
+describe("FilterBar", () => {
+  beforeEach(() => cleanup());
+
+  it("collapses applied filters into chips and removes one with its ×", () => {
+    const onApply = vi.fn();
+    const r = render(<FilterBar columns={columns} onApply={onApply} />);
+    fireEvent.click(r.getByRole("button", { name: /filter/i }));
+    // The first column is an integer, so the default operator is '='.
+    expect((r.getByLabelText("Operator") as HTMLSelectElement).value).toBe("eq");
+    fireEvent.change(r.getByLabelText("Value"), { target: { value: "7" } });
+    fireEvent.keyDown(r.getByLabelText("Value"), { key: "Enter" });
+    expect(onApply).toHaveBeenLastCalledWith({ any: false, raw: undefined, filters: [{ column: "id", op: "eq", value: "7" }] });
+    // Editor closed, chip shown.
+    expect(r.queryByLabelText("Value")).toBeNull();
+    expect(r.getByText("id = 7")).toBeTruthy();
+    fireEvent.click(r.getByLabelText("Remove filter id = 7"));
+    expect(onApply).toHaveBeenLastCalledWith({ any: false, raw: undefined, filters: [] });
+    expect(r.queryByText("id = 7")).toBeNull();
+  });
+
+  it("restores its state after a remount and reports changes", () => {
+    let saved: FilterState = EMPTY_FILTER_STATE;
+    const onState = (s: FilterState) => (saved = s);
+    const r = render(<FilterBar columns={columns} onApply={() => {}} onStateChange={onState} />);
+    fireEvent.click(r.getByRole("button", { name: /filter/i }));
+    fireEvent.change(r.getByLabelText("Value"), { target: { value: "42" } });
+    fireEvent.keyDown(r.getByLabelText("Value"), { key: "Enter" });
+    r.unmount();
+    const again = render(<FilterBar columns={columns} onApply={() => {}} state={saved} />);
+    expect(again.getByText("id = 42")).toBeTruthy();
+  });
+
+  it("switches operators to fit the picked column and Escape closes the editor", () => {
+    const r = render(<FilterBar columns={columns} onApply={() => {}} />);
+    fireEvent.click(r.getByRole("button", { name: /filter/i }));
+    fireEvent.click(r.getByLabelText("Column"));
+    fireEvent.change(r.getByLabelText("Find column"), { target: { value: "nam" } });
+    fireEvent.keyDown(r.getByLabelText("Find column"), { key: "Enter" });
+    expect((r.getByLabelText("Operator") as HTMLSelectElement).value).toBe("contains");
+    fireEvent.keyDown(r.getByLabelText("Value"), { key: "Escape" });
+    expect(r.queryByLabelText("Operator")).toBeNull();
+  });
+});
