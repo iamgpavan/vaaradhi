@@ -193,7 +193,7 @@ export function RedisInfo({ client }: { client: SessionClient }) {
             >
               <ChevronRight size={13} className="info-caret" />
               {s.name}
-              <span className="muted small">{s.rows.length} fields</span>
+              <span className="muted small">{s.rows.length} {s.rows.length === 1 ? "field" : "fields"}</span>
             </button>
             {(!!q || open.has(s.name)) && (PACKED[s.name] ? (
               <PackedTable spec={PACKED[s.name]} rows={s.rows} q={q} />

@@ -385,14 +385,14 @@ function Slowlog({ client }: { client: SessionClient }) {
   return (
     <div className="structure">
       <div className="pipeline-actions">
-        <span className="muted small">Latest {entries.length} slow commands (threshold: slowlog-log-slower-than)</span>
+        <span className="muted small">{entries.length ? `Latest ${entries.length} ${entries.length === 1 ? "command" : "commands"} slower than the server’s slowlog-log-slower-than setting` : "Commands slower than the server’s slowlog-log-slower-than setting appear here"}</span>
         <span className="spacer" />
         <button className="btn sm" onClick={load}>
           <RefreshCw size={12} /> Refresh
         </button>
       </div>
       {entries.length === 0 ? (
-        <div className="result-empty muted">No slow commands logged</div>
+        <div className="result-empty muted">No slow commands logged yet</div>
       ) : (
         <table className="grid kv structure-table">
           <thead>
