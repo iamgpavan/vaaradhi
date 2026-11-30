@@ -41,9 +41,56 @@ pub struct AppState {
 }
 
 pub struct LiveEntry {
-    /// Dropping it stops the subscription and closes its connection.
-    stop: oneshot::Sender<()>,
+    /// Dropping it stops the subscription and closes its connection. `None`
+    /// while the view is still connecting: the slot is already reserved, so
+    /// the limit holds for concurrent starts and `stop_lives` can cancel it.
+    stop: Option<oneshot::Sender<()>>,
     session_id: Uuid,
+}
+
+/// Reserve a live slot for `session_id`. Called with the `lives` lock held
+/// and `alive` read under it: a session closing at the same time is either
+/// seen as gone here, or its `stop_lives` (which needs this lock) removes the
+/// reservation afterwards.
+fn reserve_live(
+    lives: &mut HashMap<Uuid, LiveEntry>,
+    session_id: Uuid,
+    alive: bool,
+) -> AppResult<Uuid> {
+    if !alive {
+        return Err(AppError::Disconnected("session not found".into()));
+    }
+    // Subscriptions that ended on their own (error, UI gone) drop their receiver.
+    lives.retain(|_, l| l.stop.as_ref().is_none_or(|s| !s.is_closed()));
+    if lives.len() >= MAX_LIVE {
+        return Err(AppError::Invalid("too many live views; stop one first"));
+    }
+    let id = Uuid::new_v4();
+    lives.insert(
+        id,
+        LiveEntry {
+            stop: None,
+            session_id,
+        },
+    );
+    Ok(id)
+}
+
+/// Attach a started subscription to its reservation. If the reservation was
+/// removed meanwhile (its session closed), `stop` is dropped here, which ends
+/// the subscription at once.
+fn fill_live(
+    lives: &mut HashMap<Uuid, LiveEntry>,
+    id: Uuid,
+    stop: oneshot::Sender<()>,
+) -> AppResult<()> {
+    match lives.get_mut(&id) {
+        Some(e) => {
+            e.stop = Some(stop);
+            Ok(())
+        }
+        None => Err(AppError::Disconnected("session ended".into())),
+    }
 }
 
 /// Stop every live view started from `session_id`.
@@ -313,18 +360,35 @@ pub async fn live_start(
         .get(&session_id)
         .map(|e| e.profile_id)
         .ok_or_else(|| AppError::Disconnected("session not found".into()))?;
-    let mut profile = find_profile(&state, profile_id)?;
+    let profile = find_profile(&state, profile_id)?;
     if profile.engine != Engine::Redis {
         return Err(AppError::Invalid("live views are only available for Redis"));
     }
-    {
+    // Reserve the slot before connecting, so concurrent starts cannot exceed
+    // the limit, and a session closing meanwhile cancels the reservation.
+    let id = {
         let mut lives = lock(&state.lives)?;
-        // Subscriptions that ended on their own (error, UI gone) drop their receiver.
-        lives.retain(|_, l| !l.stop.is_closed());
-        if lives.len() >= MAX_LIVE {
-            return Err(AppError::Invalid("too many live views; stop one first"));
+        let alive = lock(&state.sessions)?.contains_key(&session_id);
+        reserve_live(&mut lives, session_id, alive)?
+    };
+    let started = start_live(&state, profile, database, spec, on_event).await;
+    let mut lives = lock(&state.lives)?;
+    match started {
+        Ok(stop) => fill_live(&mut lives, id, stop).map(|()| id),
+        Err(e) => {
+            lives.remove(&id);
+            Err(e)
         }
     }
+}
+
+async fn start_live(
+    state: &AppState,
+    mut profile: Profile,
+    database: Option<String>,
+    spec: LiveSpec,
+    on_event: tauri::ipc::Channel<LiveEvent>,
+) -> AppResult<oneshot::Sender<()>> {
     if let Some(db) = database.filter(|d| !d.is_empty()) {
         if db.parse::<u16>().is_err() {
             return Err(AppError::Invalid("Redis database must be a number"));
@@ -332,20 +396,14 @@ pub async fn live_start(
         profile.database = Some(db);
     }
     let secrets = resolve_all(&profile, &SecretsInput::default())?;
-    let tunnel = shared_tunnel(&state, &profile, &secrets).await?;
+    let tunnel = shared_tunnel(state, &profile, &secrets).await?;
     let (stop, ready) = redis_live::spawn(profile, secrets, tunnel, spec, move |e| {
         on_event.send(e).is_ok()
     })?;
     ready
         .await
         .map_err(|_| AppError::Invalid("live view failed to start"))??;
-    // The session may have closed while this was connecting; then stop at once.
-    if !lock(&state.sessions)?.contains_key(&session_id) {
-        return Err(AppError::Disconnected("session ended".into()));
-    }
-    let id = Uuid::new_v4();
-    lock(&state.lives)?.insert(id, LiveEntry { stop, session_id });
-    Ok(id)
+    Ok(stop)
 }
 
 #[tauri::command]
@@ -410,4 +468,64 @@ pub fn export_file(request: tauri::ipc::Request<'_>) -> AppResult<String> {
         .ok_or(AppError::Invalid("file name missing"))?;
     let path = crate::export::save(&crate::export::downloads_dir()?, name, bytes)?;
     Ok(path.display().to_string())
+}
+
+#[cfg(test)]
+mod live_slot_tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_reservations_cannot_exceed_the_limit() {
+        let mut lives = HashMap::new();
+        let s = Uuid::new_v4();
+        // Starts still connecting hold their slot, so the limit counts them.
+        for _ in 0..MAX_LIVE {
+            reserve_live(&mut lives, s, true).unwrap();
+        }
+        assert!(matches!(
+            reserve_live(&mut lives, s, true),
+            Err(AppError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn a_dead_session_cannot_reserve() {
+        let mut lives = HashMap::new();
+        assert!(reserve_live(&mut lives, Uuid::new_v4(), false).is_err());
+        assert!(lives.is_empty());
+    }
+
+    #[test]
+    fn closing_the_session_mid_start_stops_the_late_subscription() {
+        let mut lives = HashMap::new();
+        let s = Uuid::new_v4();
+        let id = reserve_live(&mut lives, s, true).unwrap();
+        // close_session → stop_lives runs while the view is still connecting.
+        lives.retain(|_, l: &mut LiveEntry| l.session_id != s);
+        let (stop, rx) = oneshot::channel::<()>();
+        assert!(fill_live(&mut lives, id, stop).is_err());
+        assert!(lives.is_empty(), "not inserted after the session closed");
+        // The sender was dropped, which is what ends the subscription thread.
+        let mut rx = rx;
+        assert!(matches!(
+            rx.try_recv(),
+            Err(oneshot::error::TryRecvError::Closed)
+        ));
+    }
+
+    #[test]
+    fn filled_slot_is_kept_and_ended_ones_are_reclaimed() {
+        let mut lives = HashMap::new();
+        let s = Uuid::new_v4();
+        let id = reserve_live(&mut lives, s, true).unwrap();
+        let (stop, rx) = oneshot::channel::<()>();
+        fill_live(&mut lives, id, stop).unwrap();
+        assert!(lives[&id].stop.is_some());
+        // The subscription ended on its own (receiver dropped): its slot frees up.
+        drop(rx);
+        for _ in 0..MAX_LIVE {
+            reserve_live(&mut lives, s, true).unwrap();
+        }
+        assert!(!lives.contains_key(&id));
+    }
 }
