@@ -37,6 +37,11 @@ export class ErrorBoundary extends Component<Props, State> {
         <TriangleAlert size={20} />
         <h3>Something went wrong in {this.props.scope ?? "this view"}</h3>
         <p className="muted">The rest of Vaaradhi is unaffected.</p>
+        {/* Collapsed by default: the message can quote data from the view. */}
+        <details className="crash-details">
+          <summary>Details</summary>
+          <code>{`${this.state.error.name}: ${this.state.error.message}`.slice(0, 500)}</code>
+        </details>
         <button className="btn" onClick={() => this.setState({ error: undefined })}>
           <RotateCcw size={13} /> Reload view
         </button>
