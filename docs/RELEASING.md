@@ -2,14 +2,23 @@
 
 ## Cut a release
 
-1. Bump `version` in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`.
+1. Set the version everywhere (package.json, Cargo.toml, Cargo.lock, tauri.conf.json):
+   ```bash
+   node scripts/version.mjs 0.1.0-beta.1
+   ```
+   CI fails if these ever disagree, and the release fails if the tag does not match.
 2. Commit, then tag and push:
    ```bash
    git tag v0.1.0-beta.1 && git push origin v0.1.0-beta.1
    ```
-3. The **Release** workflow runs the tests, builds a universal `.dmg` and attaches it to a
-   **draft** GitHub release. Review it, add notes and the SHA-256 checksum, then publish.
+3. The **Release** workflow runs cargo-deny, `npm audit` and the tests, builds a universal
+   `.dmg` and attaches it to a **draft** GitHub release, together with `SHA256SUMS` and
+   CycloneDX SBOMs (`npm.cdx.json`, `rust.cdx.json`). Signed builds are verified before
+   that: code signature, hardened runtime, no `get-task-allow`, Gatekeeper and the
+   notarisation ticket. On a public repository the `.dmg` also gets a build provenance
+   attestation. Review the draft, add notes, then publish.
 
+Without the Apple secrets the release is named "(UNSIGNED)" and marked pre-release.
 Tags containing `-` (e.g. `-beta.1`) are marked as pre-releases.
 
 ## Signing and notarisation (one-time setup)

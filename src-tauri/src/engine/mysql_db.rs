@@ -63,6 +63,16 @@ const READ_ONLY_DENY: &[&str] = &[
 ];
 
 pub fn read_only_allowed(sql: &str) -> AppResult<()> {
+    // MySQL runs the body of `/*! … */` (and `/*!50700 … */`) comments, and MariaDB
+    // also `/*M! … */`. The keyword check below skips them like any comment, so
+    // refuse them outright. Optimizer hints (`/*+ … */`) are not executable.
+    let lower = sql.to_ascii_lowercase();
+    if lower.contains("/*!") || lower.contains("/*m!") {
+        return Err(AppError::Connection(
+            "executable comments (/*! … */, /*M! … */) are not allowed on a read-only connection"
+                .into(),
+        ));
+    }
     let kw = sqlgen::first_keyword(sql);
     if READ_ONLY_DENY.contains(&kw.as_str()) {
         return Err(AppError::Connection(format!(
@@ -90,17 +100,19 @@ pub async fn connect(
     let tunneled = tunnel.is_some();
     let (host, port, forward) = match tunnel {
         Some(t) => {
-            let (port, fwd) = t.forward_local(&p.host, p.port).await?;
+            // MySQL upgrades to TLS mid-handshake, so the driver keeps doing TLS itself.
+            let (port, fwd) = t.forward_local(&p.host, p.port, None).await?;
             ("127.0.0.1".to_owned(), port, Some(fwd))
         }
         None => (p.host.clone(), p.port, None),
     };
     let ssl = match p.tls {
         TlsMode::Disable => None,
-        // Via a tunnel the driver sees 127.0.0.1, so the hostname cannot match.
-        TlsMode::VerifyFull => {
-            Some(SslOpts::default().with_danger_skip_domain_validation(tunneled))
-        }
+        // Via a tunnel the driver dials 127.0.0.1; verify the certificate against the
+        // real server name instead, so verify-full stays full through SSH.
+        TlsMode::VerifyFull => Some(
+            SslOpts::default().with_danger_tls_hostname_override(tunneled.then(|| p.host.clone())),
+        ),
         TlsMode::Require => Some(
             SslOpts::default()
                 .with_danger_accept_invalid_certs(true)
@@ -540,6 +552,12 @@ mod tests {
             "/* x */ drop table t",
             "call p()",
             "LOAD DATA INFILE 'x' INTO TABLE t",
+            // Executable comments hide the real statement from the keyword check.
+            "/*!SET SESSION TRANSACTION READ WRITE*/",
+            "/*!50700 DROP TABLE t */",
+            "select 1 /*!, (select 1) */",
+            "/*M!KILL 1234*/",
+            "/*m!100100 SET SESSION TRANSACTION READ WRITE */",
         ] {
             assert!(read_only_allowed(sql).is_err(), "{sql}");
         }
@@ -549,6 +567,7 @@ mod tests {
             "explain select 1",
             "with x as (select 1) select * from x",
             "(select 1)",
+            "SELECT /*+ MAX_EXECUTION_TIME(1000) */ 1",
         ] {
             assert!(read_only_allowed(sql).is_ok(), "{sql}");
         }

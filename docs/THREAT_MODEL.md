@@ -17,7 +17,11 @@
 | Compromised webview calls backend to exfiltrate secrets | No command returns secrets; capability allowlist; backend validates every input |
 | Secrets leaked via logs / crash reports | No secret or query logging; generic IPC errors; no telemetry |
 | MITM on SSH | Strict known_hosts verification, no auto-accept |
-| MITM on DB connection | TLS `require` by default; `verify-full` available |
+| MITM on DB connection | New profiles default to `verify-full`; the form warns that `require` (encrypt, no certificate check) lets an on-path attacker impersonate the server and capture the password. Through SSH, `verify-full` still checks the real host name: MySQL via a TLS host-name override, MongoDB by having the forwarder run TLS itself |
+| Another local process / user rides an open SSH forward | Loopback forwards (MySQL, MongoDB) relay only connections whose other end is a socket owned by Vaaradhi; anything else is dropped |
+| Compromised webview uses "Test connection" to guess passwords | `test_connection` is limited to 10 attempts per minute |
+| Compromised webview redirects a saved profile to its own server to receive the stored password | `test_connection` reuses Keychain secrets only when the endpoint they were saved for is unchanged: the DB password needs the same engine, host, port, user, TLS mode and SSH hop; SSH secrets need the same SSH host, port and user. Otherwise the password must be typed |
+| Driver copies of passwords | MongoDB and MySQL drivers take the password as a plain `String`, which is not zeroized; accepted driver limitation |
 | SQL injection via table filters | Values are bound parameters; columns validated against the catalog and quoted; table browsing always runs in `BEGIN READ ONLY` |
 | Raw `WHERE` / ad-hoc SQL on read-only connections | Single prepared statement (no smuggled statements) inside a read-only transaction; writes are rejected by Postgres. Side-effecting functions that are not writes (e.g. `pg_terminate_backend`) are limited only by the DB user's privileges — use least-privilege users for prod |
 | Writes through Mongo aggregation | `$out` / `$merge` rejected anywhere in the pipeline (including nested `$facet` / `$lookup`) before it is sent |
@@ -25,11 +29,10 @@
 | Writes on read-only MySQL / MariaDB | Session `READ ONLY`, each run in `START TRANSACTION READ ONLY … ROLLBACK`, one statement per run, and statements that change session/transaction state or run DDL (`SET`, `COMMIT`, `CREATE`, `LOAD`, `CALL`, …) refused before sending |
 | Writes on read-only SQLite | File opened with `SQLITE_OPEN_READ_ONLY` plus `PRAGMA query_only`; files are never created and directories are rejected |
 | Query text leaking to disk | Open tabs are remembered (database, table) but query text never is |
-| Accidental write / DROP on production | Prod forced read-only; write unlock is explicit and per session (planned) |
-| Known advisory RUSTSEC-2023-0071 (`rsa` Marvin timing) | Reachable only when signing SSH user auth with an RSA key (local, once per connection). Prefer Ed25519 keys or the SSH agent. Tracked as a documented exception in `deny.toml` until upstream ships a fix |
-| Malicious dependency | Lockfiles, cargo/npm audit in CI, Dependabot, minimal dependency set |
+| Accidental write / DROP on production | Prod forced read-only. "Unlock writes" is per session: a fresh Touch ID / password check (never reused) opens a separate writable session that the backend closes after 15 minutes, after which the UI reconnects read-only. Unlock prompts are limited to 5 per minute; the destructive-statement guard still applies while unlocked |
+| Malicious dependency | Lockfiles, cargo/npm audit in CI and as a gate before release signing, Dependabot, minimal dependency set |
 | Another local user reads profiles | 0700 dir / 0600 file permissions |
-| Stolen laptop | Relies on FileVault + Keychain lock; app can require Touch ID on connect (planned) |
+| Stolen laptop / someone at an unlocked Mac | FileVault + Keychain lock; production secrets are read only after Touch ID (or the login password), reused for 5 minutes; production sessions close after 15 idle minutes in the backend |
 
 ## Out of scope
 

@@ -1,3 +1,4 @@
+mod auth;
 mod commands;
 #[cfg(test)]
 mod contract_tests;
@@ -5,6 +6,7 @@ mod engine;
 mod error;
 mod export;
 mod history;
+mod peer;
 mod probe;
 mod profiles;
 mod secrets;
@@ -40,6 +42,22 @@ pub fn run() {
                 tunnels: tokio::sync::Mutex::new(HashMap::new()),
                 history: Mutex::new(history::Store::new(&data_dir)),
                 lives: Mutex::new(HashMap::new()),
+                probes: Mutex::new(commands::RateLimit::for_probes()),
+                auth: Mutex::new(auth::Gate::default()),
+                auth_flight: tokio::sync::Mutex::new(()),
+                unlocks: Mutex::new(commands::RateLimit::for_unlocks()),
+            });
+
+            // Backend-enforced idle close for production (the UI has its own timer too).
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let mut tick = tokio::time::interval(std::time::Duration::from_secs(30));
+                loop {
+                    tick.tick().await;
+                    let state = handle.state::<AppState>();
+                    let _ =
+                        commands::reap_idle(&state, std::time::Instant::now(), commands::PROD_IDLE);
+                }
             });
 
             #[cfg(target_os = "macos")]
@@ -58,6 +76,7 @@ pub fn run() {
             commands::open_session,
             commands::session_call,
             commands::close_session,
+            commands::unlock_writes,
             commands::live_start,
             commands::live_stop,
             commands::history_add,

@@ -1,4 +1,7 @@
-import { Database, DatabaseZap, FileBox, Layers, Loader2, Lock, Zap } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Database, DatabaseZap, FileBox, Layers, Loader2, Lock, LockOpen, Zap } from "lucide-react";
+import { asApiError } from "./api";
+import type { SessionClient } from "./session";
 import type { Engine, Environment } from "./types";
 
 const ENGINE_ICON = { postgres: Database, mysql: DatabaseZap, sqlite: FileBox, redis: Zap, mongo: Layers } as const;
@@ -26,6 +29,65 @@ export function ReadOnlyTag({ pill = false, children = "Read-only" }: { pill?: b
   return (
     <span className={pill ? "ro-pill" : "ro-tag"} title="Writes are blocked on this connection">
       <Lock size={pill ? 11 : 10} aria-hidden /> {children}
+    </span>
+  );
+}
+
+/**
+ * Read-only marker for a session. On production sessions it offers a Touch ID
+ * write unlock (15 minutes, then read-only again) and shows the time left.
+ */
+export function WriteLock({ client, children }: { client: SessionClient; children?: React.ReactNode }) {
+  const [, setTick] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const until = client.writeUntil;
+  useEffect(() => {
+    if (!until) return;
+    const t = setInterval(() => {
+      if (until <= Date.now()) client.lockWrites().catch(() => {});
+      setTick((n) => n + 1);
+    }, 1000);
+    return () => clearInterval(t);
+  }, [client, until]);
+
+  if (!client.readOnly) {
+    if (!until) return null;
+    const left = Math.max(0, until - Date.now());
+    const clock = `${Math.floor(left / 60000)}:${String(Math.floor(left / 1000) % 60).padStart(2, "0")}`;
+    return (
+      <span className="write-unlocked" title="Writes are allowed on this production session">
+        <LockOpen size={10} aria-hidden /> Writes unlocked · {clock}
+        <button className="btn ghost sm" onClick={() => client.lockWrites().catch(() => {})}>
+          Lock
+        </button>
+      </span>
+    );
+  }
+  const unlock = async () => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await client.unlockWrites();
+    } catch (e) {
+      setError(asApiError(e).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span className="write-lock">
+      <ReadOnlyTag>{children}</ReadOnlyTag>
+      {client.prod && (
+        <button className="btn ghost sm" onClick={unlock} disabled={busy} title="Confirm with Touch ID, then allow writes on this session for 15 minutes">
+          <LockOpen size={12} aria-hidden /> Unlock writes
+        </button>
+      )}
+      {error && (
+        <span className="ro-tag" role="alert">
+          {error}
+        </span>
+      )}
     </span>
   );
 }

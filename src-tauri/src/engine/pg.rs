@@ -45,9 +45,9 @@ pub async fn connect(p: &Profile, s: &Secrets, tunnel: Option<&Tunnel>) -> AppRe
     } else {
         cfg.ssl_mode(SslMode::Require);
         let mut make = MakeRustlsConnect::new(client_tls(p.tls));
-        let tls =
-            <MakeRustlsConnect as MakeTlsConnect<BoxIo>>::make_tls_connect(&mut make, &p.host)
-                .map_err(|e| conn_err("TLS setup failed", e))?;
+        // Infallible: building the connector cannot fail (host names are checked later).
+        let Ok(tls) =
+            <MakeRustlsConnect as MakeTlsConnect<BoxIo>>::make_tls_connect(&mut make, &p.host);
         finish(cfg, stream, tls).await
     }
 }
@@ -82,9 +82,9 @@ pub async fn cancel(token: &CancelToken, p: &Profile, tunnel: Option<&Tunnel>) -
         token.cancel_query_raw(stream, NoTls).await
     } else {
         let mut make = MakeRustlsConnect::new(client_tls(p.tls));
-        let tls =
-            <MakeRustlsConnect as MakeTlsConnect<BoxIo>>::make_tls_connect(&mut make, &p.host)
-                .map_err(|e| conn_err("TLS setup failed", e))?;
+        // Infallible: building the connector cannot fail (host names are checked later).
+        let Ok(tls) =
+            <MakeRustlsConnect as MakeTlsConnect<BoxIo>>::make_tls_connect(&mut make, &p.host);
         token.cancel_query_raw(stream, tls).await
     }
     .map_err(|e| conn_err("cancel failed", e))

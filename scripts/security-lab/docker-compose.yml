@@ -1,0 +1,56 @@
+# Throwaway servers for the manual security lab (see README.md). Non-default host
+# ports, so nothing here touches databases you already run locally.
+name: vaaradhi-security-lab
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: lab
+      POSTGRES_PASSWORD: LabCanary-pg-7f3c
+      POSTGRES_DB: lab
+    ports: ["127.0.0.1:15432:5432"]
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: LabCanary-my-7f3c
+      MYSQL_DATABASE: lab
+    ports: ["127.0.0.1:13306:3306"]
+
+  redis:
+    image: redis:8
+    command: ["redis-server", "--requirepass", "LabCanary-rd-7f3c"]
+
+  mongo:
+    image: mongo:8
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: lab
+      MONGO_INITDB_ROOT_PASSWORD: LabCanary-mg-7f3c
+    ports: ["127.0.0.1:17017:27017"]
+
+  # An impostor in front of Redis: terminates TLS with a self-signed certificate and
+  # prints the decrypted traffic (-v), as an attacker on the network path would.
+  # Connect Vaaradhi to 127.0.0.1:16380 with TLS "require" vs "verify-full".
+  redis-mitm:
+    image: alpine/socat:1.8.0.3
+    depends_on: [redis, mitm-cert]
+    volumes: ["mitm-cert:/cert:ro"]
+    command:
+      - -v
+      - OPENSSL-LISTEN:6380,reuseaddr,fork,cert=/cert/mitm.pem,verify=0
+      - TCP:redis:6379
+    ports: ["127.0.0.1:16380:6380"]
+
+  mitm-cert:
+    image: alpine/openssl:3.5.4
+    volumes: ["mitm-cert:/cert"]
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        [ -f /cert/mitm.pem ] || openssl req -x509 -newkey rsa:2048 -nodes -days 7
+        -subj /CN=localhost -keyout /cert/key.pem -out /cert/crt.pem &&
+        cat /cert/key.pem /cert/crt.pem > /cert/mitm.pem
+
+volumes:
+  mitm-cert:

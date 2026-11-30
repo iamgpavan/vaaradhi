@@ -20,10 +20,18 @@ Only do this for a build you downloaded from the official repository:
 - **Finder:** right-click Vaaradhi in Applications → **Open** → **Open**. macOS remembers the choice.
 - **Or Terminal:** `xattr -dr com.apple.quarantine /Applications/Vaaradhi.app`
 
-Verify what you installed matches the release checksum first:
+Verify what you installed matches the release checksum first. Download `SHA256SUMS`
+from the same release, then:
 
 ```bash
-shasum -a 256 ~/Downloads/Vaaradhi_*_universal.dmg
+cd ~/Downloads && shasum -a 256 -c SHA256SUMS --ignore-missing
+```
+
+When the repository is public, also check that the `.dmg` was built by the release
+workflow (needs the GitHub CLI):
+
+```bash
+gh attestation verify ~/Downloads/Vaaradhi_*_universal.dmg --repo iamgpavan/vaaradhi
 ```
 
 ## Where data lives

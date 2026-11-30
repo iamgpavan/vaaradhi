@@ -38,6 +38,79 @@ pub struct AppState {
     pub history: Mutex<history::Store>,
     /// Running live subscriptions (Redis stream tail, Pub/Sub, key watch).
     pub lives: Mutex<HashMap<Uuid, LiveEntry>>,
+    /// Throttles `test_connection`, which takes credentials straight from the UI:
+    /// a compromised webview must not turn it into a password-guessing engine.
+    pub probes: Mutex<RateLimit>,
+    /// Last successful Touch ID / password check (production secrets).
+    pub auth: Mutex<crate::auth::Gate>,
+    /// Held while a production-open prompt is on screen, so concurrent opens
+    /// share one prompt instead of each showing their own.
+    pub auth_flight: tokio::sync::Mutex<()>,
+    /// Throttles `unlock_writes` prompts.
+    pub unlocks: Mutex<RateLimit>,
+}
+
+/// Production secrets are read only after the device owner authenticates;
+/// a pass is reused for [`crate::auth::REUSE`].
+async fn require_owner(state: &AppState, prod: bool) -> AppResult<()> {
+    let fresh = || -> AppResult<bool> {
+        Ok(lock(&state.auth)?.fresh(std::time::Instant::now(), crate::auth::REUSE))
+    };
+    if !prod || fresh()? {
+        return Ok(());
+    }
+    let _flight = state.auth_flight.lock().await;
+    // Another caller may have passed the prompt while this one waited.
+    if fresh()? {
+        return Ok(());
+    }
+    crate::auth::authenticate("open a production connection").await?;
+    lock(&state.auth)?.passed(std::time::Instant::now());
+    Ok(())
+}
+
+/// Sliding-window limiter: at most `max` hits per `window`.
+pub struct RateLimit {
+    max: usize,
+    window: Duration,
+    hits: std::collections::VecDeque<std::time::Instant>,
+}
+
+impl RateLimit {
+    pub fn new(max: usize, window: Duration) -> Self {
+        Self {
+            max,
+            window,
+            hits: std::collections::VecDeque::new(),
+        }
+    }
+
+    /// Probes allowed per minute; generous for a person clicking "Test".
+    pub fn for_probes() -> Self {
+        Self::new(10, Duration::from_secs(60))
+    }
+
+    /// Write-unlock prompts allowed per minute.
+    pub fn for_unlocks() -> Self {
+        Self::new(5, Duration::from_secs(60))
+    }
+
+    fn check(&mut self, now: std::time::Instant) -> AppResult<()> {
+        while self
+            .hits
+            .front()
+            .is_some_and(|t| now.duration_since(*t) >= self.window)
+        {
+            self.hits.pop_front();
+        }
+        if self.hits.len() >= self.max {
+            return Err(AppError::Invalid(
+                "too many connection tests; wait a minute and try again",
+            ));
+        }
+        self.hits.push_back(now);
+        Ok(())
+    }
 }
 
 pub struct LiveEntry {
@@ -102,6 +175,59 @@ fn stop_lives(state: &AppState, session_id: Uuid) -> AppResult<()> {
 pub struct SessionEntry {
     tx: SessionTx,
     profile_id: Uuid,
+    /// Production sessions are closed by [`reap_idle`] when unused.
+    prod: bool,
+    last_used: std::time::Instant,
+    /// Writable production session (see `unlock_writes`): no new ops after this
+    /// instant, and closed once nothing is running.
+    write_until: Option<std::time::Instant>,
+    /// Calls currently running. A session with one in flight is never reaped,
+    /// so the running op can still be cancelled.
+    in_flight: usize,
+}
+
+/// Counts one running `session_call`; on drop, marks the session used now.
+struct InFlight<'a> {
+    state: &'a AppState,
+    id: Uuid,
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut sessions) = lock(&self.state.sessions)
+            && let Some(e) = sessions.get_mut(&self.id)
+        {
+            e.in_flight = e.in_flight.saturating_sub(1);
+            e.last_used = std::time::Instant::now();
+        }
+    }
+}
+
+/// Production sessions unused this long are closed by the backend, whatever the UI
+/// does, so an unattended Mac never sits on an open production connection.
+pub const PROD_IDLE: Duration = Duration::from_secs(15 * 60);
+
+/// Close production sessions (and their live views) idle for at least `max_idle`.
+/// Returns the closed ids. The UI reopens a session on next use ("disconnected").
+pub fn reap_idle(
+    state: &AppState,
+    now: std::time::Instant,
+    max_idle: Duration,
+) -> AppResult<Vec<Uuid>> {
+    let mut closed = Vec::new();
+    lock(&state.sessions)?.retain(|id, e| {
+        let idle = e.in_flight == 0
+            && (e.prod && now.duration_since(e.last_used) >= max_idle
+                || e.write_until.is_some_and(|t| now >= t));
+        if idle {
+            closed.push(*id);
+        }
+        !idle
+    });
+    for id in &closed {
+        stop_lives(state, *id)?;
+    }
+    Ok(closed)
 }
 
 /// Poisoning only means another thread panicked mid-update; the maps stay
@@ -115,15 +241,39 @@ pub fn list_profiles(state: State<AppState>) -> AppResult<Vec<Profile>> {
     lock(&state.profiles)?.list()
 }
 
+/// Save a profile. Editing a production profile needs the device owner, since
+/// it could otherwise be turned into a dev one and opened without a prompt.
+/// When the endpoint changes, the stored secrets it no longer matches are
+/// deleted, so they can never follow the profile to a new host.
 #[tauri::command]
-pub fn save_profile(
-    state: State<AppState>,
+pub async fn save_profile(
+    state: State<'_, AppState>,
     profile: Profile,
     secrets: Option<SecretsInput>,
 ) -> AppResult<Profile> {
+    let old = profile.id.and_then(|id| find_profile(&state, id).ok());
+    require_owner(
+        &state,
+        old.as_ref()
+            .is_some_and(|o| o.environment == Environment::Prod),
+    )
+    .await?;
     let saved = lock(&state.profiles)?.upsert(profile)?;
-    if let (Some(id), Some(input)) = (saved.id, secrets) {
-        secrets::store(id, &input)?;
+    if let Some(id) = saved.id {
+        if old.is_some() {
+            let (db_ok, ssh_ok) = reusable_secret_ids(old.as_ref(), &saved);
+            let mut stale = Vec::new();
+            if db_ok.is_none() {
+                stale.push(SecretKind::DbPassword);
+            }
+            if ssh_ok.is_none() {
+                stale.extend([SecretKind::SshPassword, SecretKind::SshKeyPassphrase]);
+            }
+            secrets::delete_kinds(id, &stale)?;
+        }
+        if let Some(input) = secrets {
+            secrets::store(id, &input)?;
+        }
     }
     Ok(saved)
 }
@@ -148,25 +298,60 @@ fn resolve(
 }
 
 fn resolve_all(profile: &Profile, input: &SecretsInput) -> AppResult<Secrets> {
+    resolve_for(profile.id, profile.id, input)
+}
+
+/// Resolve secrets, falling back to the Keychain entries of `db_id` / `ssh_id`.
+fn resolve_for(
+    db_id: Option<Uuid>,
+    ssh_id: Option<Uuid>,
+    input: &SecretsInput,
+) -> AppResult<Secrets> {
     Ok(Secrets {
-        db_password: resolve(
-            input.db_password.as_deref(),
-            profile.id,
-            SecretKind::DbPassword,
-        )?,
+        db_password: resolve(input.db_password.as_deref(), db_id, SecretKind::DbPassword)?,
         ssh: SshSecrets {
             password: resolve(
                 input.ssh_password.as_deref(),
-                profile.id,
+                ssh_id,
                 SecretKind::SshPassword,
             )?,
             key_passphrase: resolve(
                 input.ssh_key_passphrase.as_deref(),
-                profile.id,
+                ssh_id,
                 SecretKind::SshKeyPassphrase,
             )?,
         },
     })
+}
+
+fn ssh_endpoint(p: &Profile) -> Option<(&str, u16, &str)> {
+    p.ssh
+        .as_ref()
+        .map(|s| (s.host.as_str(), s.port, s.username.as_str()))
+}
+
+/// Which saved profile's Keychain secrets an unsaved (edited) profile may reuse.
+///
+/// `test_connection` receives the whole profile from the UI. Stored secrets must
+/// only ever go where they were saved for: otherwise a compromised webview could
+/// send a saved profile's id with its own host and receive the password. The DB
+/// password is reused only if the engine, host, port, user, TLS mode and SSH hop
+/// are unchanged; SSH secrets only if the SSH host, port and user are unchanged.
+fn reusable_secret_ids(saved: Option<&Profile>, p: &Profile) -> (Option<Uuid>, Option<Uuid>) {
+    let Some(saved) = saved else {
+        return (None, None);
+    };
+    let same_ssh = ssh_endpoint(saved) == ssh_endpoint(p);
+    let same_db = same_ssh
+        && saved.engine == p.engine
+        && saved.host == p.host
+        && saved.port == p.port
+        && saved.username == p.username
+        && std::mem::discriminant(&saved.tls) == std::mem::discriminant(&p.tls);
+    (
+        same_db.then_some(saved.id).flatten(),
+        (same_ssh && p.ssh.is_some()).then_some(saved.id).flatten(),
+    )
 }
 
 /// Remember an unknown host key so the user can approve it with `trust_host_key`.
@@ -187,8 +372,19 @@ pub async fn test_connection(
     profile: Profile,
     secrets: Option<SecretsInput>,
 ) -> AppResult<ProbeResult> {
+    lock(&state.probes)?.check(std::time::Instant::now())?;
     let profile = profile.validated()?;
-    let resolved = resolve_all(&profile, &secrets.unwrap_or_default())?;
+    let saved = match profile.id {
+        Some(id) => find_profile(&state, id).ok(),
+        None => None,
+    };
+    let (db_id, ssh_id) = reusable_secret_ids(saved.as_ref(), &profile);
+    let reads_prod_secrets = (db_id.is_some() || ssh_id.is_some())
+        && saved
+            .as_ref()
+            .is_some_and(|s| s.environment == Environment::Prod);
+    require_owner(&state, reads_prod_secrets).await?;
+    let resolved = resolve_for(db_id, ssh_id, &secrets.unwrap_or_default())?;
     let known_hosts = state.known_hosts.clone();
 
     // Dedicated single-thread runtime + LocalSet: drivers need not be Send.
@@ -235,6 +431,10 @@ pub struct SessionInfo {
     server: String,
     database: Option<String>,
     read_only: bool,
+    /// Production profile: read-only unless writes are unlocked for this session.
+    prod: bool,
+    /// Milliseconds until an unlocked (writable) production session relocks.
+    write_ms_left: Option<u64>,
 }
 
 fn find_profile(state: &AppState, id: Uuid) -> AppResult<Profile> {
@@ -277,47 +477,132 @@ pub async fn open_session(
     id: Uuid,
     database: Option<String>,
 ) -> AppResult<SessionInfo> {
-    if lock(&state.sessions)?.len() >= MAX_SESSIONS {
+    let profile = find_profile(&state, id)?;
+    let prod = profile.environment == Environment::Prod;
+    require_owner(&state, prod).await?;
+    open(&state, profile, database, None, false).await
+}
+
+/// Production sessions are read-only. This opens a separate *writable* session for
+/// the same profile and database after a fresh Touch ID / password check (never a
+/// reused one). It closes itself after [`WRITE_UNLOCK`]; the UI then reconnects
+/// read-only. The destructive-statement guard still applies.
+#[tauri::command]
+pub async fn unlock_writes(
+    state: State<'_, AppState>,
+    session_id: Uuid,
+    database: Option<String>,
+) -> AppResult<SessionInfo> {
+    let (profile_id, prod) = lock(&state.sessions)?
+        .get(&session_id)
+        .map(|e| (e.profile_id, e.prod))
+        .ok_or_else(|| AppError::Disconnected("session not found".into()))?;
+    if !prod {
+        return Err(AppError::Invalid("only production sessions are locked"));
+    }
+    lock(&state.unlocks)?.check(std::time::Instant::now())?;
+    crate::auth::authenticate("unlock writes on a production connection").await?;
+    lock(&state.auth)?.passed(std::time::Instant::now());
+    let mut profile = find_profile(&state, profile_id)?;
+    profile.read_only = false;
+    let info = open(
+        &state,
+        profile,
+        database,
+        Some(std::time::Instant::now() + WRITE_UNLOCK),
+        true,
+    )
+    .await?;
+    // The read-only session is replaced; the UI switches to the writable one.
+    lock(&state.sessions)?.remove(&session_id);
+    stop_lives(&state, session_id)?;
+    Ok(info)
+}
+
+/// How long production writes stay unlocked.
+pub const WRITE_UNLOCK: Duration = Duration::from_secs(15 * 60);
+
+/// Connect a session for `profile` (already authorised by the caller).
+/// `replaces`: the caller closes one existing session right after, so the new
+/// one does not count against the limit.
+async fn open(
+    state: &AppState,
+    mut profile: Profile,
+    database: Option<String>,
+    write_until: Option<std::time::Instant>,
+    replaces: bool,
+) -> AppResult<SessionInfo> {
+    if lock(&state.sessions)?.len() >= MAX_SESSIONS + usize::from(replaces) {
         return Err(AppError::Invalid("too many open connections"));
     }
-    let mut profile = find_profile(&state, id)?;
+    let id = profile.id.ok_or(AppError::ProfileNotFound)?;
     // Reconnects restore the database the user had switched to.
     if let Some(db) = database.filter(|d| !d.is_empty())
         && profile.engine != Engine::Mongo
     {
         profile.database = Some(db);
     }
+    let prod = profile.environment == Environment::Prod;
     let secrets = resolve_all(&profile, &SecretsInput::default())?;
     let (engine, read_only) = (profile.engine, profile.read_only);
 
-    let tunnel = shared_tunnel(&state, &profile, &secrets).await?;
+    let tunnel = shared_tunnel(state, &profile, &secrets).await?;
     let (tx, ready) = session::spawn(profile, secrets, tunnel)?;
     let ready = ready
         .await
         .map_err(|_| AppError::Invalid("connection task failed"))?
-        .map_err(|e| remember_host_key(&state, e))?;
+        .map_err(|e| remember_host_key(state, e))?;
 
     let session_id = Uuid::new_v4();
-    lock(&state.sessions)?.insert(session_id, SessionEntry { tx, profile_id: id });
+    let now = std::time::Instant::now();
+    lock(&state.sessions)?.insert(
+        session_id,
+        SessionEntry {
+            tx,
+            profile_id: id,
+            prod,
+            last_used: now,
+            write_until,
+            in_flight: 0,
+        },
+    );
     Ok(SessionInfo {
         session_id,
         engine,
         server: ready.server,
         database: ready.database,
         read_only,
+        prod,
+        write_ms_left: write_until.map(|t| t.saturating_duration_since(now).as_millis() as u64),
     })
 }
 
 #[tauri::command]
 pub async fn session_call(state: State<'_, AppState>, session_id: Uuid, op: Op) -> AppResult<Json> {
-    let (tx, profile_id) = lock(&state.sessions)?
-        .get(&session_id)
-        .map(|e| (e.tx.clone(), e.profile_id))
+    let (tx, profile_id) = {
+        let mut sessions = lock(&state.sessions)?;
         // Unknown id = session already gone; "disconnected" makes the client reopen it.
-        .ok_or_else(|| AppError::Disconnected("session not found".into()))?;
+        let e = sessions
+            .get_mut(&session_id)
+            .ok_or_else(|| AppError::Disconnected("session not found".into()))?;
+        let now = std::time::Instant::now();
+        // Past the write-unlock deadline only a cancel still gets through; the
+        // reaper closes the session once the running op is done.
+        if e.write_until.is_some_and(|t| now >= t) && !op.is_cancel() {
+            return Err(AppError::Disconnected("write unlock expired".into()));
+        }
+        e.last_used = now;
+        e.in_flight += 1;
+        (e.tx.clone(), e.profile_id)
+    };
+    let _in_flight = InFlight {
+        state: &state,
+        id: session_id,
+    };
     // Reconnecting ops get secrets straight from the Keychain; the session never keeps them.
     let secrets = if op.reconnects() {
         let profile = find_profile(&state, profile_id)?;
+        require_owner(&state, profile.environment == Environment::Prod).await?;
         Some(resolve_all(&profile, &SecretsInput::default())?)
     } else {
         None
@@ -395,6 +680,7 @@ async fn start_live(
         }
         profile.database = Some(db);
     }
+    require_owner(state, profile.environment == Environment::Prod).await?;
     let secrets = resolve_all(&profile, &SecretsInput::default())?;
     let tunnel = shared_tunnel(state, &profile, &secrets).await?;
     let (stop, ready) = redis_live::spawn(profile, secrets, tunnel, spec, move |e| {
@@ -468,6 +754,177 @@ pub fn export_file(request: tauri::ipc::Request<'_>) -> AppResult<String> {
         .ok_or(AppError::Invalid("file name missing"))?;
     let path = crate::export::save(&crate::export::downloads_dir()?, name, bytes)?;
     Ok(path.display().to_string())
+}
+
+#[cfg(test)]
+mod rate_limit_tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn blocks_past_the_limit_and_recovers_after_the_window() {
+        let mut rl = RateLimit::new(3, Duration::from_secs(60));
+        let t0 = Instant::now();
+        for _ in 0..3 {
+            rl.check(t0).unwrap();
+        }
+        assert!(rl.check(t0 + Duration::from_secs(59)).is_err());
+        rl.check(t0 + Duration::from_secs(60)).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod secret_reuse_tests {
+    use super::*;
+    use crate::profiles::{SshAuth, SshConfig, TlsMode};
+
+    fn saved() -> Profile {
+        let mut p =
+            crate::probe::live::local(Engine::Postgres, 5432, Some("app".into()), Some("orders"));
+        p.id = Some(Uuid::new_v4());
+        p.host = "db.internal".into();
+        p.tls = TlsMode::VerifyFull;
+        p.ssh = Some(SshConfig {
+            host: "bastion.example.com".into(),
+            port: 22,
+            username: "ops".into(),
+            auth: SshAuth::Password,
+        });
+        p
+    }
+
+    #[test]
+    fn unchanged_endpoint_reuses_stored_secrets() {
+        let s = saved();
+        let mut edited = s.clone();
+        edited.name = "renamed".into();
+        edited.database = Some("other_db".into());
+        assert_eq!(reusable_secret_ids(Some(&s), &edited), (s.id, s.id));
+    }
+
+    #[test]
+    fn redirected_host_gets_no_db_password() {
+        let s = saved();
+        let mut evil = s.clone();
+        evil.host = "attacker.example".into();
+        assert_eq!(reusable_secret_ids(Some(&s), &evil), (None, s.id));
+    }
+
+    #[test]
+    fn redirected_ssh_hop_gets_no_secrets_at_all() {
+        let s = saved();
+        let mut evil = s.clone();
+        evil.ssh.as_mut().unwrap().host = "attacker.example".into();
+        assert_eq!(reusable_secret_ids(Some(&s), &evil), (None, None));
+    }
+
+    #[test]
+    fn tls_downgrade_gets_no_db_password() {
+        let s = saved();
+        let mut evil = s.clone();
+        evil.tls = TlsMode::Disable;
+        assert_eq!(reusable_secret_ids(Some(&s), &evil).0, None);
+    }
+
+    #[test]
+    fn unknown_profile_id_gets_nothing() {
+        assert_eq!(reusable_secret_ids(None, &saved()), (None, None));
+    }
+}
+
+#[cfg(test)]
+mod idle_tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn state() -> AppState {
+        let dir = std::env::temp_dir().join(format!("vaaradhi-idle-{}", Uuid::new_v4()));
+        AppState {
+            profiles: Mutex::new(ProfileStore::new(&dir).unwrap()),
+            known_hosts: dir.join("known_hosts"),
+            pending_host_keys: Mutex::new(HashMap::new()),
+            sessions: Mutex::new(HashMap::new()),
+            tunnels: tokio::sync::Mutex::new(HashMap::new()),
+            history: Mutex::new(history::Store::new(&dir)),
+            lives: Mutex::new(HashMap::new()),
+            probes: Mutex::new(RateLimit::for_probes()),
+            auth: Mutex::new(crate::auth::Gate::default()),
+            auth_flight: tokio::sync::Mutex::new(()),
+            unlocks: Mutex::new(RateLimit::for_unlocks()),
+        }
+    }
+
+    fn add(state: &AppState, prod: bool, last_used: Instant) -> Uuid {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let id = Uuid::new_v4();
+        lock(&state.sessions).unwrap().insert(
+            id,
+            SessionEntry {
+                tx,
+                profile_id: Uuid::new_v4(),
+                prod,
+                last_used,
+                write_until: None,
+                in_flight: 0,
+            },
+        );
+        id
+    }
+
+    #[test]
+    fn idle_prod_sessions_and_their_lives_are_closed_others_kept() {
+        let s = state();
+        let t0 = Instant::now();
+        let later = t0 + PROD_IDLE;
+        let idle_prod = add(&s, true, t0);
+        let busy_prod = add(&s, true, later - Duration::from_secs(1));
+        let idle_dev = add(&s, false, t0);
+        let live = reserve_live(&mut lock(&s.lives).unwrap(), idle_prod, true).unwrap();
+
+        assert_eq!(reap_idle(&s, later, PROD_IDLE).unwrap(), vec![idle_prod]);
+        let sessions = lock(&s.sessions).unwrap();
+        assert!(!sessions.contains_key(&idle_prod));
+        assert!(sessions.contains_key(&busy_prod));
+        assert!(sessions.contains_key(&idle_dev));
+        assert!(!lock(&s.lives).unwrap().contains_key(&live));
+    }
+
+    #[test]
+    fn unlocked_write_session_closes_at_its_deadline_even_when_busy() {
+        let s = state();
+        let t0 = Instant::now();
+        let id = add(&s, true, t0);
+        lock(&s.sessions).unwrap().get_mut(&id).unwrap().write_until = Some(t0 + WRITE_UNLOCK);
+        // Used a second ago, so not idle, but the unlock window is over.
+        let at = t0 + WRITE_UNLOCK;
+        lock(&s.sessions).unwrap().get_mut(&id).unwrap().last_used = at - Duration::from_secs(1);
+        assert!(
+            reap_idle(&s, at - Duration::from_secs(1), PROD_IDLE)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(reap_idle(&s, at, PROD_IDLE).unwrap(), vec![id]);
+    }
+
+    #[test]
+    fn a_session_with_a_running_call_is_never_reaped() {
+        let s = state();
+        let t0 = Instant::now();
+        let id = add(&s, true, t0);
+        {
+            let mut sessions = lock(&s.sessions).unwrap();
+            let e = sessions.get_mut(&id).unwrap();
+            e.write_until = Some(t0 + WRITE_UNLOCK);
+            e.in_flight = 1;
+        }
+        let late = t0 + PROD_IDLE + WRITE_UNLOCK;
+        assert!(reap_idle(&s, late, PROD_IDLE).unwrap().is_empty());
+        // The call finishes: the guard releases it and marks it used.
+        drop(InFlight { state: &s, id });
+        assert_eq!(lock(&s.sessions).unwrap()[&id].in_flight, 0);
+        // Still past the write deadline, so the next sweep closes it.
+        assert_eq!(reap_idle(&s, late, PROD_IDLE).unwrap(), vec![id]);
+    }
 }
 
 #[cfg(test)]

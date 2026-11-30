@@ -22,6 +22,10 @@ export interface SessionInfo {
   server: string;
   database?: string | null;
   readOnly: boolean;
+  /** Production profile: read-only unless writes are unlocked for this session. */
+  prod?: boolean;
+  /** Milliseconds until an unlocked production session relocks. */
+  writeMsLeft?: number | null;
 }
 
 export interface TreeNode {
@@ -137,6 +141,8 @@ export const api = {
   openSession: (id: string, database?: string) => invoke<SessionInfo>("open_session", { id, database }),
   call: <T>(sessionId: string, op: Op) => invoke<T>("session_call", { sessionId, op }),
   closeSession: (sessionId: string) => invoke<void>("close_session", { sessionId }),
+  /** Touch ID, then a writable session replacing `sessionId` for 15 minutes. */
+  unlockWrites: (sessionId: string, database?: string) => invoke<SessionInfo>("unlock_writes", { sessionId, database }),
   liveStart: (sessionId: string, database: string | undefined, spec: LiveSpec, onEvent: Channel<LiveEvent>) =>
     invoke<string>("live_start", { sessionId, database: database ?? null, spec, onEvent }),
   liveStop: (id: string) => invoke<void>("live_stop", { id }),

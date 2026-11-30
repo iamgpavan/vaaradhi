@@ -1,4 +1,4 @@
-import { ReadOnlyTag, Loading } from "../ui";
+import { WriteLock, Loading } from "../ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Clock, Eye, Folder, HardDrive, ListTree, Loader2, Radio, RefreshCw, Rows3, Search, Terminal } from "lucide-react";
 import { asApiError } from "../api";
@@ -528,13 +528,15 @@ function Console({ client }: { client: SessionClient }) {
   return (
     <div className={`console ${open ? "" : "closed"}`}>
       {dialog}
-      <button className="result-bar console-toggle" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <ChevronRight size={12} className={`chev ${open ? "open" : ""}`} />
-        <span className="result-title">
-          <Terminal size={12} /> Console
-        </span>
-        {client.readOnly && <ReadOnlyTag>Read-only · read commands only</ReadOnlyTag>}
-      </button>
+      <div className="result-bar console-head">
+        <button className="console-toggle" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+          <ChevronRight size={12} className={`chev ${open ? "open" : ""}`} />
+          <span className="result-title">
+            <Terminal size={12} /> Console
+          </span>
+        </button>
+        <WriteLock client={client}>Read-only · read commands only</WriteLock>
+      </div>
       {open && (
         <>
           <div className="console-out">

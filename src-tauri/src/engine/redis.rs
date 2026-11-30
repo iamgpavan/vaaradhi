@@ -61,6 +61,16 @@ pub struct Conn {
     io: BufReader<BoxIo>,
 }
 
+/// Largest bulk string accepted: Redis's own `proto-max-bulk-len` default.
+const MAX_BULK: u64 = 512 << 20;
+/// Deepest array nesting accepted; real replies nest a few levels.
+const MAX_DEPTH: usize = 64;
+/// Most bytes one reply may hold in total (bulks, lines and per-item overhead),
+/// so a hostile server cannot declare a huge array of large bulks.
+const MAX_REPLY: u64 = 1 << 30;
+/// Longest type line (`+OK`, `-ERR …`, `$5`, …).
+const MAX_LINE: u64 = 1 << 20;
+
 pub async fn connect(p: &Profile, s: &Secrets, tunnel: Option<&Tunnel>) -> AppResult<Conn> {
     let stream = raw(p, tunnel).await?;
     let stream: BoxIo = if matches!(p.tls, TlsMode::Disable) {
@@ -153,16 +163,42 @@ impl Conn {
             .map_err(io_err)
     }
 
-    fn read(&mut self) -> Pin<Box<dyn Future<Output = AppResult<Resp>> + '_>> {
+    async fn read(&mut self) -> AppResult<Resp> {
+        let mut budget = MAX_REPLY;
+        self.read_nested(0, &mut budget).await
+    }
+
+    /// Decode one reply. Everything here comes from the server (or whoever sits on
+    /// the path), so sizes are bounded: an allocation failure or stack overflow
+    /// would abort the whole app, which `panic = "unwind"` cannot contain.
+    fn read_nested<'a>(
+        &'a mut self,
+        depth: usize,
+        budget: &'a mut u64,
+    ) -> Pin<Box<dyn Future<Output = AppResult<Resp>> + 'a>> {
         Box::pin(async move {
+            let bad = || AppError::Connection("Redis: unexpected reply".into());
+            let too_large = || AppError::Connection("Redis: reply too large".into());
+            if depth > MAX_DEPTH {
+                return Err(AppError::Connection(
+                    "Redis: reply nested too deeply".into(),
+                ));
+            }
             let mut line = String::new();
-            tokio::time::timeout(TIMEOUT * 3, self.io.read_line(&mut line))
-                .await
-                .map_err(|_| AppError::Timeout)?
-                .map_err(io_err)?;
+            tokio::time::timeout(
+                TIMEOUT * 3,
+                (&mut self.io).take(MAX_LINE).read_line(&mut line),
+            )
+            .await
+            .map_err(|_| AppError::Timeout)?
+            .map_err(io_err)?;
+            if line.len() as u64 >= MAX_LINE && !line.ends_with('\n') {
+                return Err(AppError::Connection("Redis: reply line too long".into()));
+            }
+            let cost = line.len() as u64 + std::mem::size_of::<Resp>() as u64;
+            *budget = budget.checked_sub(cost).ok_or_else(too_large)?;
             let line = line.trim_end_matches(['\r', '\n']);
             let (kind, rest) = line.split_at(line.len().min(1));
-            let bad = || AppError::Connection("Redis: unexpected reply".into());
             Ok(match kind {
                 "+" => Resp::Simple(rest.to_owned()),
                 "-" => Resp::Error(rest.to_owned()),
@@ -172,8 +208,26 @@ impl Conn {
                     if len < 0 {
                         Resp::Bulk(None)
                     } else {
-                        let mut buf = vec![0; len as usize + 2];
-                        self.io.read_exact(&mut buf).await.map_err(io_err)?;
+                        let len = len as u64;
+                        if len > MAX_BULK {
+                            return Err(too_large());
+                        }
+                        *budget = budget.checked_sub(len).ok_or_else(too_large)?;
+                        // Grow with the data actually received, never up front. A
+                        // server that stalls mid-body must not hang the session:
+                        // allow the usual wait plus one second per MiB.
+                        let wait = TIMEOUT * 3 + std::time::Duration::from_secs(len >> 20);
+                        let mut buf = Vec::with_capacity(len.min(64 << 10) as usize + 2);
+                        tokio::time::timeout(
+                            wait,
+                            (&mut self.io).take(len + 2).read_to_end(&mut buf),
+                        )
+                        .await
+                        .map_err(|_| AppError::Timeout)?
+                        .map_err(io_err)?;
+                        if buf.len() as u64 != len + 2 {
+                            return Err(AppError::Disconnected("Redis: reply cut short".into()));
+                        }
                         buf.truncate(len as usize);
                         Resp::Bulk(Some(buf))
                     }
@@ -185,7 +239,7 @@ impl Conn {
                     } else {
                         let mut items = Vec::with_capacity(len.min(1024) as usize);
                         for _ in 0..len {
-                            items.push(self.read().await?);
+                            items.push(self.read_nested(depth + 1, budget).await?);
                         }
                         Resp::Array(Some(items))
                     }
@@ -816,6 +870,131 @@ impl Driver for RedisDriver {
         select(&mut self.conn, name).await?;
         self.db = name.to_owned();
         Ok(json!({ "database": name }))
+    }
+}
+
+#[cfg(test)]
+mod hostile_reply_tests {
+    //! Replies a malicious server (or an attacker on a `require`-mode link) could
+    //! send. Each must end in an error, never an abort, hang or huge allocation.
+    use super::*;
+
+    async fn decode(bytes: Vec<u8>) -> AppResult<Resp> {
+        let (mut server, client) = tokio::io::duplex(1 << 16);
+        let mut c = Conn {
+            io: BufReader::new(Box::new(client)),
+        };
+        tokio::spawn(async move {
+            let _ = server.write_all(&bytes).await;
+            let _ = server.shutdown().await;
+        });
+        c.read().await
+    }
+
+    fn msg(r: AppResult<Resp>) -> String {
+        r.expect_err("must be refused").to_string()
+    }
+
+    #[tokio::test]
+    async fn huge_bulk_length_is_refused_without_allocating() {
+        assert!(msg(decode(b"$99999999999\r\n".to_vec()).await).contains("too large"));
+    }
+
+    #[tokio::test]
+    async fn deep_nesting_is_refused() {
+        let deep = b"*1\r\n".repeat(100_000);
+        assert!(msg(decode(deep).await).contains("nested too deeply"));
+    }
+
+    #[tokio::test]
+    async fn endless_line_is_refused() {
+        let mut long = vec![b'+'];
+        long.extend(std::iter::repeat_n(b'a', 2 << 20));
+        assert!(msg(decode(long).await).contains("line too long"));
+    }
+
+    #[tokio::test]
+    async fn truncated_bulk_is_an_error() {
+        assert!(decode(b"$10\r\nabc".to_vec()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn total_reply_size_is_bounded_across_items() {
+        let (mut server, client) = tokio::io::duplex(1 << 16);
+        let mut c = Conn {
+            io: BufReader::new(Box::new(client)),
+        };
+        server.write_all(b"*3\r\n$100\r\n").await.unwrap();
+        server.write_all(&[b'x'; 102]).await.unwrap();
+        server.write_all(b"$100\r\n").await.unwrap();
+        // Room for the array header and one bulk, not a second one.
+        let mut budget = 200;
+        let r = c.read_nested(0, &mut budget).await;
+        assert!(msg(r).contains("too large"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_bulk_body_times_out() {
+        let (mut server, client) = tokio::io::duplex(1 << 16);
+        let mut c = Conn {
+            io: BufReader::new(Box::new(client)),
+        };
+        server.write_all(b"$100\r\nabc").await.unwrap();
+        // `server` stays open: the body never completes.
+        assert!(matches!(c.read().await, Err(AppError::Timeout)));
+        drop(server);
+    }
+
+    #[tokio::test]
+    async fn normal_nested_reply_still_decodes() {
+        let r = decode(b"*2\r\n$3\r\nfoo\r\n*1\r\n:42\r\n".to_vec())
+            .await
+            .unwrap();
+        let Resp::Array(Some(items)) = r else {
+            panic!("array expected")
+        };
+        assert_eq!(items.len(), 2);
+    }
+
+    /// Seeded random streams stitched from RESP fragments: decoding must always
+    /// finish with a value or an error. Change SEED to explore; failures reproduce.
+    #[tokio::test]
+    async fn random_streams_never_panic_or_hang() {
+        const SEED: u64 = 0x005E_ED0F_5AFE;
+        const PARTS: &[&[u8]] = &[
+            b"*",
+            b"$",
+            b"+",
+            b"-",
+            b":",
+            b"\r\n",
+            b"-1",
+            b"0",
+            b"3",
+            b"99999999999999",
+            b"-99999",
+            b"abc",
+            b"\xff\xfe",
+            b"*1\r\n",
+            b"$3\r\nfoo\r\n",
+            b"\n",
+            b"\r",
+        ];
+        let mut x = SEED;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for _ in 0..5_000 {
+            let n = (next() % 24) as usize;
+            let bytes: Vec<u8> = (0..n)
+                .flat_map(|_| PARTS[(next() as usize) % PARTS.len()].iter().copied())
+                .collect();
+            let done = tokio::time::timeout(std::time::Duration::from_secs(5), decode(bytes)).await;
+            assert!(done.is_ok(), "decoder hung");
+        }
     }
 }
 

@@ -7,13 +7,7 @@ all-features = false
 [advisories]
 # Known vulnerabilities fail the build; unmaintained crates are reported for review.
 yanked = "deny"
-ignore = [
-    # Marvin timing side-channel in `rsa` (via russh/ssh-key); no fixed release exists.
-    # Exposure: only local RSA *private-key* signing during SSH user auth, once per
-    # connection — not a remotely observable decryption oracle. Ed25519 keys and the
-    # SSH agent avoid it entirely. Revisit when `rsa` ships a constant-time release.
-    { id = "RUSTSEC-2023-0071", reason = "no fix upstream; local one-shot signing only, see THREAT_MODEL.md" },
-]
+ignore = []
 
 [licenses]
 confidence-threshold = 0.9

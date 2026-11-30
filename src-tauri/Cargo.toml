@@ -23,7 +23,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 keyring = { version = "3", features = ["apple-native"] }
 zeroize = { version = "1", features = ["derive"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
-russh = "0.64.1"
+russh = "0.65.4"
 tokio-postgres = "0.7.18"
 tokio-postgres-rustls = "0.14.0"
 tokio-rustls = "0.26.6"
@@ -33,11 +33,19 @@ webpki-roots = "1.0.11"
 mongodb = "3.9.1"
 window-vibrancy = "0.8.1"
 home = "0.5.12"
+libc = "0.2"
 futures-util = "0.3.34"
 async-trait = "0.1.92"
 aes-gcm = "0.10"
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 mysql_async = { version = "0.37", default-features = false, features = ["default-rustls"] }
+
+# Touch ID / device password before production secrets are read (macOS only).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError"] }
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LAPublicDefines"] }
+block2 = "0.6"
 
 [profile.release]
 codegen-units = 1
@@ -49,3 +57,7 @@ strip = true
 
 [dev-dependencies]
 rand = "0.10"
+# Paused clock for timeout tests.
+tokio = { version = "1.54.1", features = ["test-util"] }
+# Throwaway certificates for the TLS interception (MITM) tests.
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
