@@ -113,7 +113,27 @@ export interface Layout {
 }
 
 let elk: InstanceType<typeof ELK> | undefined;
+// The worker holds ELK's whole runtime in memory; let it go when diagrams sit idle.
+const WORKER_IDLE_MS = 60_000;
+let running = 0;
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
+function releaseWorkerLater() {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    if (running > 0 || !elk) return;
+    elk.terminateWorker();
+    elk = undefined;
+  }, WORKER_IDLE_MS);
+}
+
+// Layouts are cached by graph shape; keep only the most recent few.
+const CACHE_MAX = 16;
 const cache = new Map<string, Layout>();
+function remember(key: string, l: Layout) {
+  cache.delete(key);
+  cache.set(key, l);
+  while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!);
+}
 
 /**
  * Positions and edge routes, computed off the main thread and cached by the
@@ -126,7 +146,11 @@ const cache = new Map<string, Layout>();
 export async function layout(boxes: Box[], links: Link[]): Promise<Layout> {
   const key = boxes.map((b) => `${b.id}:${b.height}`).join("|") + "#" + links.map((l) => l.id).join("|");
   const hit = cache.get(key);
-  if (hit) return hit;
+  if (hit) {
+    remember(key, hit); // refresh its place in the LRU order
+    return hit;
+  }
+  clearTimeout(idleTimer);
   elk ??= new ELK({ workerUrl: elkWorkerUrl });
   const ids = new Set(boxes.map((b) => b.id));
   const input: ElkNode = {
@@ -147,7 +171,14 @@ export async function layout(boxes: Box[], links: Link[]): Promise<Layout> {
     // Self-references are drawn as loops by the canvas, not routed.
     edges: links.filter((l) => l.source !== l.target && ids.has(l.source) && ids.has(l.target)).map((l) => ({ id: l.id, sources: [l.source], targets: [l.target] })),
   };
-  const res = await elk.layout(input);
+  running++;
+  let res: ElkNode;
+  try {
+    res = await elk.layout(input);
+  } finally {
+    running--;
+    releaseWorkerLater();
+  }
   const out: Layout = {
     pos: new Map((res.children ?? []).map((c) => [c.id, { x: c.x ?? 0, y: c.y ?? 0 }])),
     routes: new Map(
@@ -159,6 +190,6 @@ export async function layout(boxes: Box[], links: Link[]): Promise<Layout> {
     width: res.width ?? 0,
     height: res.height ?? 0,
   };
-  cache.set(key, out);
+  remember(key, out);
   return out;
 }
