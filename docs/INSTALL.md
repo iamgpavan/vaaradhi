@@ -9,8 +9,9 @@
 With Homebrew:
 
 ```bash
-brew install iamgpavan/vaaradhi/vaaradhi
-brew upgrade vaaradhi        # later, for updates
+brew tap iamgpavan/vaaradhi    # once
+brew install vaaradhi
+brew upgrade vaaradhi          # later, for updates
 ```
 
 Or by hand:
