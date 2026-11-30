@@ -69,11 +69,19 @@ function Item({ node, path, depth, ...rest }: Props & { node: TreeNode; path: st
       <button
         className={`tree-item ${rest.selected === id ? "active" : ""} kind-${node.kind}`}
         style={{ paddingLeft: 8 + depth * 14 }}
-        onClick={() => {
+        onClick={(e) => {
+          // A double-click is two clicks: act on the first only, so it does not open then collapse.
+          if (e.detail > 1) return;
           if (!node.leaf) setOpen((o) => !o);
           rest.onOpen(path, node);
         }}
+        onKeyDown={(e) => {
+          if (node.leaf) return;
+          if (e.key === "ArrowRight" && !open) (e.preventDefault(), setOpen(true));
+          else if (e.key === "ArrowLeft" && open) (e.preventDefault(), setOpen(false));
+        }}
         title={node.detail ? `${node.name} · ${node.detail}` : node.name}
+        aria-expanded={node.leaf ? undefined : open}
       >
         <ChevronRight size={12} className={`chev ${open ? "open" : ""} ${node.leaf ? "hidden" : ""}`} />
         <Icon size={13} className="tree-icon" />

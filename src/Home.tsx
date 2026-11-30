@@ -22,6 +22,8 @@ interface Props {
 export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, onToggleFavorite }: Props) {
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string>();
+  /** Profile to connect as soon as its detail pane is up (double-click or Enter). */
+  const [pendingConnect, setPendingConnect] = useState<string>();
   const pane = usePaneWidth(PANES.home);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -52,6 +54,13 @@ export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, 
   }, [profiles, query]);
 
   const selected = profiles.find((p) => p.id === selectedId);
+
+  /** Open a connected profile, or select and connect one that is not. */
+  const activate = (p: Profile) => {
+    if (connected.has(p.id!)) return onOpen(p);
+    setSelectedId(p.id);
+    setPendingConnect(p.id);
+  };
 
   if (profiles.length === 0) {
     return (
@@ -95,9 +104,16 @@ export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, 
                   role="button"
                   tabIndex={0}
                   className={`home-row ${selectedId === p.id ? "active" : ""}`}
+                  title="Double-click or press Enter to connect"
                   onClick={() => setSelectedId(p.id)}
-                  onDoubleClick={() => (connected.has(p.id!) ? onOpen(p) : setSelectedId(p.id))}
-                  onKeyDown={(e) => e.key === "Enter" && setSelectedId(p.id)}
+                  onDoubleClick={() => activate(p)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") activate(p);
+                    else if (e.key === " ") {
+                      e.preventDefault();
+                      setSelectedId(p.id);
+                    }
+                  }}
                 >
                   <button
                     className={`star ${p.favorite ? "on" : ""}`}
@@ -132,13 +148,20 @@ export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, 
               </button>
             </div>
           ) : (
-            <Detail key={selected.id} profile={selected} onEdit={() => onEdit(selected)} onConnected={(s) => onConnected(selected, s)} />
+            <Detail
+              key={selected.id}
+              profile={selected}
+              onEdit={() => onEdit(selected)}
+              onConnected={(s) => onConnected(selected, s)}
+              autoConnect={pendingConnect === selected.id}
+              onAutoConnect={() => setPendingConnect(undefined)}
+            />
           )
         ) : (
           <div className="empty small-empty">
             <p className="muted">Select a connection</p>
             <p className="muted small">
-              <Kbd>⌘K</Kbd> to search, or <b>New</b> to add one
+              <Kbd>⌘K</Kbd> to search, double-click to connect, or <b>New</b> to add one
             </p>
           </div>
         )}

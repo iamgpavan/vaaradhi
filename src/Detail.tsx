@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { KeyRound, Loader2, Lock, LockOpen, Network, Pencil, Plug, Power, ShieldCheck, ShieldOff } from "lucide-react";
 import { api, asApiError, type ApiError, type SessionInfo } from "./api";
 import { TestStatus } from "./TestStatus";
@@ -13,9 +13,12 @@ interface Props {
   profile: Profile;
   onEdit: () => void;
   onConnected: (s: SessionInfo) => void;
+  /** Connect right away (double-click / Enter in the list); `onAutoConnect` acknowledges it. */
+  autoConnect?: boolean;
+  onAutoConnect?: () => void;
 }
 
-export function Detail({ profile: p, onEdit, onConnected }: Props) {
+export function Detail({ profile: p, onEdit, onConnected, autoConnect, onAutoConnect }: Props) {
   const test = useConnectionTest();
   const runTest = () => test.run(p);
   const [connecting, setConnecting] = useState(false);
@@ -34,6 +37,20 @@ export function Detail({ profile: p, onEdit, onConnected }: Props) {
       setConnecting(false);
     }
   };
+
+  // One request → one connect, even when StrictMode runs the effect twice.
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!autoConnect) {
+      autoStarted.current = false;
+      return;
+    }
+    if (autoStarted.current) return;
+    autoStarted.current = true;
+    onAutoConnect?.();
+    connect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoConnect]);
 
   return (
     <div className="detail">
