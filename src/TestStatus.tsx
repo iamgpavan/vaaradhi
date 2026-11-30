@@ -1,34 +1,13 @@
 import { useState } from "react";
 import { CheckCircle2, Loader2, ShieldAlert, XCircle } from "lucide-react";
-import { api, asApiError, type ApiError, type ProbeResult } from "./api";
-import type { Profile, SecretsInput } from "./types";
-
-type State =
-  | { kind: "idle" }
-  | { kind: "running" }
-  | { kind: "ok"; result: ProbeResult }
-  | { kind: "error"; error: ApiError };
-
-export function useConnectionTest() {
-  const [state, setState] = useState<State>({ kind: "idle" });
-
-  const run = async (profile: Profile, secrets?: SecretsInput) => {
-    setState({ kind: "running" });
-    try {
-      setState({ kind: "ok", result: await api.testConnection(profile, secrets) });
-    } catch (e) {
-      setState({ kind: "error", error: asApiError(e) });
-    }
-  };
-
-  return { state, run, reset: () => setState({ kind: "idle" }) };
-}
+import { api } from "./api";
+import type { ConnectionTestState } from "./useConnectionTest";
 
 export function TestStatus({
   state,
   onRetry,
 }: {
-  state: ReturnType<typeof useConnectionTest>["state"];
+  state: ConnectionTestState;
   onRetry: () => void;
 }) {
   const [trusting, setTrusting] = useState(false);

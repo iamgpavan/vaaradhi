@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 
-import { queryWithConfirm } from "../Confirm";
+import { queryWithConfirm } from "../useConfirm";
 import { SessionClient } from "../session";
 
 const client = () => new SessionClient({ sessionId: "s1", engine: "sqlite", server: "SQLite", database: "main", readOnly: false }, "p1", () => {});

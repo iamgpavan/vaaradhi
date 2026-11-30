@@ -1,3 +1,4 @@
+import { uid } from "./id";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Plus, X } from "lucide-react";
 import { api, asApiError, type SessionInfo } from "./api";
@@ -14,8 +15,7 @@ interface Tab {
 
 const TABS_KEY = "vaaradhi.tabs.v1";
 const MAX_TABS = 8;
-let seq = 0;
-const nextId = () => `s${++seq}`;
+const nextId = () => uid("s");
 
 function loadDbs(pid: string): (string | null)[] {
   try {

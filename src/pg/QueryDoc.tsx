@@ -5,7 +5,7 @@ import { DataGrid } from "../grid/DataGrid";
 import { Inspector } from "../grid/Inspector";
 import type { SessionClient } from "../session";
 import { ENGINES } from "../types";
-import { queryWithConfirm, useConfirm } from "../Confirm";
+import { queryWithConfirm, useConfirm } from "../useConfirm";
 import { Kbd } from "../ui";
 import { SqlEditor, type SchemaTable, type SqlEditorHandle } from "./SqlEditor";
 import { splitStatements } from "./sql";

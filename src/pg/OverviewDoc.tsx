@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
 import { asApiError } from "../api";
 import type { SessionClient } from "../session";
-import { fmtBytes } from "./StructureView";
+import { fmtBytes } from "../format";
 
 type Level = "ok" | "warn" | "danger";
 interface Meter {

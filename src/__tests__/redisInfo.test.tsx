@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { RedisInfo, humanize, unpack, type Info } from "../workspace/RedisInfo";
+import { RedisInfo, type Info } from "../workspace/RedisInfo";
+import { humanize, unpack } from "../workspace/redisFormat";
 import type { SessionClient } from "../session";
 
 const first: Info = {

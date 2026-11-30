@@ -1,25 +1,10 @@
+import { uid } from "../id";
 import { useState } from "react";
 import { Code2, Filter as FilterIcon, Plus, X } from "lucide-react";
 import type { GridColumn } from "../grid/DataGrid";
+import { toApplied, type AppliedFilters, type FilterOp, type FilterRow } from "./filters";
 
-export type FilterOp =
-  | "eq" | "ne" | "gt" | "gte" | "lt" | "lte"
-  | "contains" | "not_contains" | "starts_with" | "ends_with"
-  | "in" | "not_in" | "is_null" | "not_null" | "between";
-
-export interface FilterRow {
-  id: number;
-  column: string;
-  op: FilterOp;
-  value: string;
-  value2: string;
-}
-
-export interface AppliedFilters {
-  filters: { column: string; op: FilterOp; value?: string; values?: string[] }[];
-  any: boolean;
-  raw?: string;
-}
+export type { AppliedFilters, FilterOp, FilterRow } from "./filters";
 
 const OPS: { op: FilterOp; label: string }[] = [
   { op: "eq", label: "=" },
@@ -39,24 +24,6 @@ const OPS: { op: FilterOp; label: string }[] = [
   { op: "not_null", label: "is not NULL" },
 ];
 
-let seq = 0;
-
-export function toApplied(rows: FilterRow[], any: boolean, raw: string): AppliedFilters {
-  const split = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
-  return {
-    any,
-    raw: raw.trim() || undefined,
-    filters: rows.map((r) =>
-      r.op === "in" || r.op === "not_in"
-        ? { column: r.column, op: r.op, values: split(r.value) }
-        : r.op === "between"
-          ? { column: r.column, op: r.op, values: [r.value, r.value2] }
-          : r.op === "is_null" || r.op === "not_null"
-            ? { column: r.column, op: r.op }
-            : { column: r.column, op: r.op, value: r.value },
-    ),
-  };
-}
 
 interface Props {
   columns: GridColumn[];
@@ -73,8 +40,8 @@ export function FilterBar({ columns, onApply, allowRaw = true }: Props) {
   const [showRaw, setShowRaw] = useState(false);
 
   const apply = (next = rows, nextAny = any, nextRaw = raw) => onApply(toApplied(next, nextAny, showRaw ? nextRaw : ""));
-  const update = (id: number, patch: Partial<FilterRow>) => setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)));
-  const add = () => setRows((rs) => [...rs, { id: ++seq, column: columns[0]?.name ?? "", op: "eq", value: "", value2: "" }]);
+  const update = (id: string, patch: Partial<FilterRow>) => setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  const add = () => setRows((rs) => [...rs, { id: uid(), column: columns[0]?.name ?? "", op: "eq", value: "", value2: "" }]);
   const clear = () => {
     setRows([]);
     setRaw("");

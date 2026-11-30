@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Search, ShieldCheck, Star } from "lucide-react";
 import { Detail } from "./Detail";
-import { PANES, Splitter, usePaneWidth } from "./Splitter";
+import { Splitter } from "./Splitter";
+import { PANES, usePaneWidth } from "./pane";
 import type { SessionInfo } from "./api";
 import { EngineIcon, EnvBadge, Kbd } from "./ui";
 import type { Environment, Profile } from "./types";

@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { FileBox, KeyRound, Lock, Network, Plug, Trash2, X } from "lucide-react";
 import { api, asApiError } from "./api";
-import { TestStatus, useConnectionTest } from "./TestStatus";
+import { TestStatus } from "./TestStatus";
+import { useConnectionTest } from "./useConnectionTest";
 import { EngineIcon } from "./ui";
 import {
   DEFAULT_PORT,

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-import { buildTree } from "../workspace/RedisWorkspace";
+import { buildTree } from "../workspace/redisTree";
 
 const k = (key: string) => ({ key, type: "string", ttl: -1 });
 

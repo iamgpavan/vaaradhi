@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { toApplied, type FilterRow } from "../pg/FilterBar";
+import { toApplied, type FilterRow } from "../pg/filters";
 
-const row = (p: Partial<FilterRow>): FilterRow => ({ id: 1, column: "c", op: "eq", value: "", value2: "", ...p });
+const row = (p: Partial<FilterRow>): FilterRow => ({ id: "r1", column: "c", op: "eq", value: "", value2: "", ...p });
 
 describe("toApplied", () => {
   it("maps simple comparisons to a single value", () => {

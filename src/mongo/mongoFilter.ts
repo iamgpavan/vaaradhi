@@ -1,4 +1,4 @@
-import type { AppliedFilters } from "../pg/FilterBar";
+import type { AppliedFilters } from "../pg/filters";
 
 /** Field path → sampled BSON type names, most common first. */
 export type FieldTypes = Record<string, string[]>;

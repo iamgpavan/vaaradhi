@@ -1,9 +1,11 @@
+import { uid } from "../id";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Code2, Gauge, Network, Plus, Search, Table2, X } from "lucide-react";
 import { api, asApiError, type SessionInfo, type TreeNode } from "../api";
 import { ErrorBoundary } from "../ErrorBoundary";
 import type { SessionClient } from "../session";
-import { PANES, Splitter, usePaneWidth } from "../Splitter";
+import { Splitter } from "../Splitter";
+import { PANES, usePaneWidth } from "../pane";
 import { ENGINES } from "../types";
 import { Tree } from "../Tree";
 import { DatabasePicker } from "../workspace/DatabasePicker";
@@ -47,8 +49,7 @@ function saveDocs(pid: string, docs: Doc[]) {
 const docTitle = (d: Doc) =>
   d.kind === "table" ? `${d.schema}.${d.table}` : d.kind === "query" ? d.title : d.kind === "overview" ? "Overview" : "Schema diagram";
 
-let seq = 0;
-const nextId = () => `d${++seq}`;
+const nextId = () => uid("d");
 
 export interface Summary {
   count: number;

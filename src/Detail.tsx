@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { KeyRound, Loader2, Lock, LockOpen, Network, Pencil, Plug, Power, ShieldCheck, ShieldOff } from "lucide-react";
 import { api, asApiError, type ApiError, type SessionInfo } from "./api";
-import { TestStatus, useConnectionTest } from "./TestStatus";
+import { TestStatus } from "./TestStatus";
+import { useConnectionTest } from "./useConnectionTest";
 import { EngineIcon, EnvBadge } from "./ui";
 import { ENGINE_LABEL, type Profile } from "./types";
 

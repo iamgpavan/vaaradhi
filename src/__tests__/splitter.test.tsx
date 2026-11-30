@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Splitter, usePaneWidth } from "../Splitter";
+import { Splitter } from "../Splitter";
+import { usePaneWidth } from "../pane";
 
 const PANE = { key: "test", initial: 300, min: 200, max: 400 };
 
