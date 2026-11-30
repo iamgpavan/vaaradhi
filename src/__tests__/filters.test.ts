@@ -90,3 +90,16 @@ describe("value checks before apply", () => {
     expect(invalidValue(undefined, row("eq", "x"))).toBeUndefined();
   });
 });
+
+describe("typeKind edge cases", () => {
+  it("does not treat ranges or arrays as numbers", () => {
+    for (const t of ["int4range", "int8range", "numrange", "integer[]", "int4[]", "_int4"]) expect(typeKind(t)).toBe("other");
+    for (const t of ["int", "int4", "integer", "bigint", "smallint", "numeric(10,2)", "double precision", "float8", "serial"]) expect(typeKind(t)).toBe("number");
+    expect(invalidValue("int4range", { op: "eq", value: "[1,5)", value2: "" })).toBeUndefined();
+  });
+
+  it("flags an unchosen boolean value", () => {
+    expect(invalidValue("boolean", { op: "eq", value: "", value2: "" })).toBe("Choose true or false");
+    expect(invalidValue("boolean", { op: "eq", value: "true", value2: "" })).toBeUndefined();
+  });
+});

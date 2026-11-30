@@ -14,7 +14,9 @@ import {
   opForColumn,
   opsFor,
   toApplied,
+  toRows,
   typeKind,
+  withoutFilter,
   type AppliedFilters,
   type FilterOp,
   type FilterRow,
@@ -100,12 +102,20 @@ export function FilterBar({ columns, onApply, allowRaw = true, state, onStateCha
     setRows(next);
     apply(next);
   };
-  /** Remove the chip at `index`: applied filters map one-to-one onto rows. */
-  const removeAt = (index: number) => {
-    const next = rows.filter((_, j) => j !== index);
-    setRows(next);
-    apply(next);
+  /**
+   * Chips show what is applied, so removing one starts from `applied`, never from the editor rows,
+   * which may hold edits that were closed without applying. Those edits are discarded.
+   */
+  const commitFromChips = (next: AppliedFilters) => {
+    setRows(toRows(next, uid));
+    setAny(next.any);
+    setRaw(next.raw ?? "");
+    setShowRaw(!!next.raw);
+    setTried(false);
+    commit(next);
   };
+  const removeAt = (index: number) => commitFromChips(withoutFilter(applied, index));
+  const removeRaw = () => commitFromChips({ ...applied, raw: undefined });
   const clear = () => {
     setRows([]);
     setRaw("");
@@ -183,10 +193,7 @@ export function FilterBar({ columns, onApply, allowRaw = true, state, onStateCha
                 <button
                   className="chip-x"
                   aria-label="Remove WHERE condition"
-                  onClick={() => {
-                    setShowRaw(false);
-                    apply(rows, any, raw, false);
-                  }}
+                  onClick={removeRaw}
                 >
                   <X size={11} />
                 </button>

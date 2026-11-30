@@ -30,6 +30,27 @@ describe("FilterBar", () => {
     expect(r.queryByText("id = 7")).toBeNull();
   });
 
+  it("removing a chip uses the applied filters, not edits closed without applying", () => {
+    const onApply = vi.fn();
+    const applied = { any: false, filters: [{ column: "id", op: "eq" as const, value: "1" }, { column: "name", op: "contains" as const, value: "x" }] };
+    const state: FilterState = {
+      // The editor holds an edit (id = 5) and an extra row that were never applied.
+      rows: [
+        { id: "a", column: "id", op: "eq", value: "5", value2: "" },
+        { id: "b", column: "name", op: "contains", value: "x", value2: "" },
+        { id: "c", column: "name", op: "eq", value: "zzz", value2: "" },
+      ],
+      any: false,
+      raw: "",
+      showRaw: false,
+      applied,
+    };
+    const r = render(<FilterBar columns={columns} onApply={onApply} state={state} />);
+    fireEvent.click(r.getByLabelText("Remove filter name contains x"));
+    expect(onApply).toHaveBeenLastCalledWith({ any: false, filters: [{ column: "id", op: "eq", value: "1" }] });
+    expect(r.getByText("id = 1")).toBeTruthy();
+  });
+
   it("restores its state after a remount and reports changes", () => {
     let saved: FilterState = EMPTY_FILTER_STATE;
     const onState = (s: FilterState) => (saved = s);

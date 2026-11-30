@@ -55,7 +55,9 @@ export function typeKind(type?: string): TypeKind {
   if (!t) return "other";
   if (/^(bool|boolean|bit\(1\)|tinyint\(1\))/.test(t)) return "bool";
   if (/(^|\s)(date|time|timestamp|timestamptz|timetz|datetime|year|interval)\b/.test(t) || /^timestamp|^date|^time/.test(t)) return "date";
-  if (/^(small|big|tiny|medium)?int|^integer|^serial|^bigserial|^smallserial|^numeric|^decimal|^real|^double|^float|^money|^number|^long|^oid/.test(t)) return "number";
+  // Ranges (int4range) and arrays (integer[]) take literals like `[1,5)` or `{1,2}`, so they are not numbers.
+  if (/range\b|\[\]$|^_/.test(t)) return "other";
+  if (/^((small|big|tiny|medium)?int(eger|[248])?|serial[248]?|(big|small)serial|numeric|decimal|real|double( precision)?|float[48]?|money|number|long|oid)(\s|\(|$)/.test(t)) return "number";
   if (/^(text|varchar|character|char|citext|string|name|nvarchar|nchar|longtext|mediumtext|tinytext|enum|clob)/.test(t)) return "text";
   return "other";
 }
@@ -120,6 +122,17 @@ export function chipLabel(f: AppliedFilters["filters"][number]): string {
   return `${f.column} ${op} ${f.value ?? ""}`;
 }
 
+/** Editor rows that reproduce applied filters, e.g. to discard unapplied edits. */
+export function toRows(a: AppliedFilters, makeId: () => string): FilterRow[] {
+  return a.filters.map((f) => ({
+    id: makeId(),
+    column: f.column,
+    op: f.op,
+    value: f.op === "in" || f.op === "not_in" ? (f.values ?? []).join(", ") : f.op === "between" ? (f.values?.[0] ?? "") : (f.value ?? ""),
+    value2: f.op === "between" ? (f.values?.[1] ?? "") : "",
+  }));
+}
+
 /** Applied filters without the one at `index`. */
 export function withoutFilter(a: AppliedFilters, index: number): AppliedFilters {
   return { ...a, filters: a.filters.filter((_, i) => i !== index) };
@@ -139,6 +152,7 @@ export function invalidValue(type: string | undefined, row: Pick<FilterRow, "op"
   if (!TYPED_OPS.has(row.op)) return;
   const t = (type ?? "").toLowerCase();
   const kind = typeKind(type);
+  if (kind === "bool" && (row.op === "eq" || row.op === "ne") && !row.value.trim()) return "Choose true or false";
   const check = kind === "number" ? NUMBER_RE : /^uuid\b/.test(t) ? UUID_RE : undefined;
   if (!check) return;
   const values =
