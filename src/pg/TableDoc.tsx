@@ -1,4 +1,4 @@
-import { ReadOnlyTag, Loading } from "../ui";
+import { WriteLock, Loading } from "../ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Loader2, RefreshCw, Rows3, TableProperties } from "lucide-react";
 import { asApiError } from "../api";
@@ -157,7 +157,7 @@ export function TableDoc({ client, schema, table, state, onStateChange }: Props)
                 {data.elapsedMs} ms
               </span>
             )}
-            {client.readOnly && <ReadOnlyTag />}
+            <WriteLock client={client} />
             <span className="spacer" />
             <select value={limit} onChange={(e) => (setOffset(0), setLimit(Number(e.target.value)))} aria-label="Rows per page">
               {PAGE_SIZES.map((n) => (

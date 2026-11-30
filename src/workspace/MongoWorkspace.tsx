@@ -13,7 +13,7 @@ import type { SessionClient } from "../session";
 import { uid } from "../id";
 import { useDraft } from "../useDraft";
 import { Tree } from "../Tree";
-import { Kbd, Loading } from "../ui";
+import { Kbd, Loading, WriteLock } from "../ui";
 
 // Loaded on first use, as in SQL connections.
 const DiagramDoc = lazy(() => import("../pg/diagram/DiagramDoc"));
@@ -116,6 +116,7 @@ function CollectionView({ client, target }: { client: SessionClient; target: Tar
         <span className="doc-title mono">
           {target.db}.<b>{target.collection}</b>
         </span>
+        <WriteLock client={client} />
       </div>
       {mode === "documents" && (
         // Keyed per collection so its drafts (filter, sort, limit) are read for that collection, not carried over.

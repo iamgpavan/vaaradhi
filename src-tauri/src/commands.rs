@@ -43,6 +43,8 @@ pub struct AppState {
     pub probes: Mutex<RateLimit>,
     /// Last successful Touch ID / password check (production secrets).
     pub auth: Mutex<crate::auth::Gate>,
+    /// Throttles `unlock_writes` prompts.
+    pub unlocks: Mutex<RateLimit>,
 }
 
 /// Production secrets are read only after the device owner authenticates;
@@ -75,6 +77,11 @@ impl RateLimit {
     /// Probes allowed per minute; generous for a person clicking "Test".
     pub fn for_probes() -> Self {
         Self::new(10, Duration::from_secs(60))
+    }
+
+    /// Write-unlock prompts allowed per minute.
+    pub fn for_unlocks() -> Self {
+        Self::new(5, Duration::from_secs(60))
     }
 
     fn check(&mut self, now: std::time::Instant) -> AppResult<()> {
@@ -160,6 +167,8 @@ pub struct SessionEntry {
     /// Production sessions are closed by [`reap_idle`] when unused.
     prod: bool,
     last_used: std::time::Instant,
+    /// Writable production session (see `unlock_writes`): closed at this instant.
+    write_until: Option<std::time::Instant>,
 }
 
 /// Production sessions unused this long are closed by the backend, whatever the UI
@@ -175,7 +184,8 @@ pub fn reap_idle(
 ) -> AppResult<Vec<Uuid>> {
     let mut closed = Vec::new();
     lock(&state.sessions)?.retain(|id, e| {
-        let idle = e.prod && now.duration_since(e.last_used) >= max_idle;
+        let idle = e.prod && now.duration_since(e.last_used) >= max_idle
+            || e.write_until.is_some_and(|t| now >= t);
         if idle {
             closed.push(*id);
         }
@@ -364,6 +374,10 @@ pub struct SessionInfo {
     server: String,
     database: Option<String>,
     read_only: bool,
+    /// Production profile: read-only unless writes are unlocked for this session.
+    prod: bool,
+    /// Milliseconds until an unlocked (writable) production session relocks.
+    write_ms_left: Option<u64>,
 }
 
 fn find_profile(state: &AppState, id: Uuid) -> AppResult<Profile> {
@@ -406,10 +420,61 @@ pub async fn open_session(
     id: Uuid,
     database: Option<String>,
 ) -> AppResult<SessionInfo> {
+    let profile = find_profile(&state, id)?;
+    let prod = profile.environment == Environment::Prod;
+    require_owner(&state, prod).await?;
+    open(&state, profile, database, None).await
+}
+
+/// Production sessions are read-only. This opens a separate *writable* session for
+/// the same profile and database after a fresh Touch ID / password check (never a
+/// reused one). It closes itself after [`WRITE_UNLOCK`]; the UI then reconnects
+/// read-only. The destructive-statement guard still applies.
+#[tauri::command]
+pub async fn unlock_writes(
+    state: State<'_, AppState>,
+    session_id: Uuid,
+    database: Option<String>,
+) -> AppResult<SessionInfo> {
+    let (profile_id, prod) = lock(&state.sessions)?
+        .get(&session_id)
+        .map(|e| (e.profile_id, e.prod))
+        .ok_or_else(|| AppError::Disconnected("session not found".into()))?;
+    if !prod {
+        return Err(AppError::Invalid("only production sessions are locked"));
+    }
+    lock(&state.unlocks)?.check(std::time::Instant::now())?;
+    crate::auth::authenticate("unlock writes on a production connection").await?;
+    lock(&state.auth)?.passed(std::time::Instant::now());
+    let mut profile = find_profile(&state, profile_id)?;
+    profile.read_only = false;
+    let info = open(
+        &state,
+        profile,
+        database,
+        Some(std::time::Instant::now() + WRITE_UNLOCK),
+    )
+    .await?;
+    // The read-only session is replaced; the UI switches to the writable one.
+    lock(&state.sessions)?.remove(&session_id);
+    stop_lives(&state, session_id)?;
+    Ok(info)
+}
+
+/// How long production writes stay unlocked.
+pub const WRITE_UNLOCK: Duration = Duration::from_secs(15 * 60);
+
+/// Connect a session for `profile` (already authorised by the caller).
+async fn open(
+    state: &AppState,
+    mut profile: Profile,
+    database: Option<String>,
+    write_until: Option<std::time::Instant>,
+) -> AppResult<SessionInfo> {
     if lock(&state.sessions)?.len() >= MAX_SESSIONS {
         return Err(AppError::Invalid("too many open connections"));
     }
-    let mut profile = find_profile(&state, id)?;
+    let id = profile.id.ok_or(AppError::ProfileNotFound)?;
     // Reconnects restore the database the user had switched to.
     if let Some(db) = database.filter(|d| !d.is_empty())
         && profile.engine != Engine::Mongo
@@ -417,25 +482,26 @@ pub async fn open_session(
         profile.database = Some(db);
     }
     let prod = profile.environment == Environment::Prod;
-    require_owner(&state, prod).await?;
     let secrets = resolve_all(&profile, &SecretsInput::default())?;
     let (engine, read_only) = (profile.engine, profile.read_only);
 
-    let tunnel = shared_tunnel(&state, &profile, &secrets).await?;
+    let tunnel = shared_tunnel(state, &profile, &secrets).await?;
     let (tx, ready) = session::spawn(profile, secrets, tunnel)?;
     let ready = ready
         .await
         .map_err(|_| AppError::Invalid("connection task failed"))?
-        .map_err(|e| remember_host_key(&state, e))?;
+        .map_err(|e| remember_host_key(state, e))?;
 
     let session_id = Uuid::new_v4();
+    let now = std::time::Instant::now();
     lock(&state.sessions)?.insert(
         session_id,
         SessionEntry {
             tx,
             profile_id: id,
             prod,
-            last_used: std::time::Instant::now(),
+            last_used: now,
+            write_until,
         },
     );
     Ok(SessionInfo {
@@ -444,6 +510,8 @@ pub async fn open_session(
         server: ready.server,
         database: ready.database,
         read_only,
+        prod,
+        write_ms_left: write_until.map(|t| t.saturating_duration_since(now).as_millis() as u64),
     })
 }
 
@@ -707,6 +775,7 @@ mod idle_tests {
             lives: Mutex::new(HashMap::new()),
             probes: Mutex::new(RateLimit::for_probes()),
             auth: Mutex::new(crate::auth::Gate::default()),
+            unlocks: Mutex::new(RateLimit::for_unlocks()),
         }
     }
 
@@ -720,6 +789,7 @@ mod idle_tests {
                 profile_id: Uuid::new_v4(),
                 prod,
                 last_used,
+                write_until: None,
             },
         );
         id
@@ -741,6 +811,23 @@ mod idle_tests {
         assert!(sessions.contains_key(&busy_prod));
         assert!(sessions.contains_key(&idle_dev));
         assert!(!lock(&s.lives).unwrap().contains_key(&live));
+    }
+
+    #[test]
+    fn unlocked_write_session_closes_at_its_deadline_even_when_busy() {
+        let s = state();
+        let t0 = Instant::now();
+        let id = add(&s, true, t0);
+        lock(&s.sessions).unwrap().get_mut(&id).unwrap().write_until = Some(t0 + WRITE_UNLOCK);
+        // Used a second ago, so not idle, but the unlock window is over.
+        let at = t0 + WRITE_UNLOCK;
+        lock(&s.sessions).unwrap().get_mut(&id).unwrap().last_used = at - Duration::from_secs(1);
+        assert!(
+            reap_idle(&s, at - Duration::from_secs(1), PROD_IDLE)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(reap_idle(&s, at, PROD_IDLE).unwrap(), vec![id]);
     }
 }
 

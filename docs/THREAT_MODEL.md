@@ -29,7 +29,7 @@
 | Writes on read-only MySQL / MariaDB | Session `READ ONLY`, each run in `START TRANSACTION READ ONLY … ROLLBACK`, one statement per run, and statements that change session/transaction state or run DDL (`SET`, `COMMIT`, `CREATE`, `LOAD`, `CALL`, …) refused before sending |
 | Writes on read-only SQLite | File opened with `SQLITE_OPEN_READ_ONLY` plus `PRAGMA query_only`; files are never created and directories are rejected |
 | Query text leaking to disk | Open tabs are remembered (database, table) but query text never is |
-| Accidental write / DROP on production | Prod forced read-only; write unlock is explicit and per session (planned) |
+| Accidental write / DROP on production | Prod forced read-only. "Unlock writes" is per session: a fresh Touch ID / password check (never reused) opens a separate writable session that the backend closes after 15 minutes, after which the UI reconnects read-only. Unlock prompts are limited to 5 per minute; the destructive-statement guard still applies while unlocked |
 | Malicious dependency | Lockfiles, cargo/npm audit in CI and as a gate before release signing, Dependabot, minimal dependency set |
 | Another local user reads profiles | 0700 dir / 0600 file permissions |
 | Stolen laptop / someone at an unlocked Mac | FileVault + Keychain lock; production secrets are read only after Touch ID (or the login password), reused for 5 minutes; production sessions close after 15 idle minutes in the backend |

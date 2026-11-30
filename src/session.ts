@@ -32,8 +32,28 @@ export class SessionClient {
     this.database = info.database ?? undefined;
   }
 
+  /** When unlocked production writes end (ms since epoch). */
+  writeUntil?: number;
+
   get readOnly() {
     return this.info.readOnly;
+  }
+  get prod() {
+    return this.info.prod ?? false;
+  }
+
+  /** Production only: Touch ID, then switch to a writable session (15 minutes). */
+  async unlockWrites() {
+    this.info = await api.unlockWrites(this.info.sessionId, this.database);
+    this.writeUntil = this.info.writeMsLeft != null ? Date.now() + this.info.writeMsLeft : undefined;
+    this.onChange();
+  }
+
+  /** Relock: drop the writable session and reconnect read-only. */
+  async lockWrites() {
+    this.writeUntil = undefined;
+    await this.close();
+    await this.reconnect();
   }
   get engine() {
     return this.info.engine;
@@ -97,6 +117,7 @@ export class SessionClient {
       for (const wait of BACKOFF_MS) {
         try {
           this.info = await api.openSession(this.profileId, this.database);
+          this.writeUntil = undefined; // a reopened session is read-only again
           this.setStatus("ok");
           return;
         } catch (e) {

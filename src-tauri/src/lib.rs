@@ -44,6 +44,7 @@ pub fn run() {
                 lives: Mutex::new(HashMap::new()),
                 probes: Mutex::new(commands::RateLimit::for_probes()),
                 auth: Mutex::new(auth::Gate::default()),
+                unlocks: Mutex::new(commands::RateLimit::for_unlocks()),
             });
 
             // Backend-enforced idle close for production (the UI has its own timer too).
@@ -74,6 +75,7 @@ pub fn run() {
             commands::open_session,
             commands::session_call,
             commands::close_session,
+            commands::unlock_writes,
             commands::live_start,
             commands::live_stop,
             commands::history_add,
