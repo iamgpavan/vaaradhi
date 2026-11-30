@@ -1,11 +1,14 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Loader2, RotateCcw } from "lucide-react";
 import { ErrorBoundary } from "../ErrorBoundary";
 import type { SessionClient } from "../session";
 import { ENGINES } from "../types";
 import { DatabasePicker } from "./DatabasePicker";
-import { MongoWorkspace } from "./MongoWorkspace";
-import { RedisWorkspace } from "./RedisWorkspace";
+import { Loading } from "../ui";
+
+// Only the engine a connection uses gets loaded.
+const RedisWorkspace = lazy(() => import("./RedisWorkspace").then((m) => ({ default: m.RedisWorkspace })));
+const MongoWorkspace = lazy(() => import("./MongoWorkspace").then((m) => ({ default: m.MongoWorkspace })));
 
 interface Props {
   client: SessionClient;
@@ -55,7 +58,9 @@ export function Workspace({ client, active, onOpenInNewTab }: Props) {
         </div>
       )}
       <ErrorBoundary scope="this tab" resetKey={viewKey}>
-        <View key={viewKey} client={client} header={picker} />
+        <Suspense fallback={<Loading label="Loading…" />}>
+          <View key={viewKey} client={client} header={picker} />
+        </Suspense>
       </ErrorBoundary>
     </div>
   );

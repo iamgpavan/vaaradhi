@@ -1,11 +1,16 @@
+import { lazy, Suspense } from "react";
 import { Power } from "lucide-react";
 import type { SessionInfo } from "./api";
-import { SqlConnection, type Summary } from "./pg/SqlConnection";
-import { SessionTabs } from "./SessionTabs";
+import type { Summary } from "./pg/SqlConnection";
 import type { SessionClient } from "./session";
 import { ENGINES, type Profile } from "./types";
-import { EngineIcon, EnvBadge, ReadOnlyTag } from "./ui";
+import { EngineIcon, EnvBadge, Loading, ReadOnlyTag } from "./ui";
 import type { Parking } from "./warm";
+
+// Each data model's view (and everything under it: grids, editors, the Redis
+// and Mongo workspaces) is its own chunk, loaded when a connection first needs it.
+const SqlConnection = lazy(() => import("./pg/SqlConnection").then((m) => ({ default: m.SqlConnection })));
+const SessionTabs = lazy(() => import("./SessionTabs").then((m) => ({ default: m.SessionTabs })));
 
 interface Props {
   profile: Profile;
@@ -35,7 +40,9 @@ export function ConnectionView({ profile, initial, visible, makeClient, onSummar
           <Power size={12} /> Disconnect
         </button>
       </header>
-      <Body profileId={profile.id!} initial={initial} visible={visible} makeClient={makeClient} onSummary={onSummary} parking={parking} />
+      <Suspense fallback={<Loading label="Opening…" />}>
+        <Body profileId={profile.id!} initial={initial} visible={visible} makeClient={makeClient} onSummary={onSummary} parking={parking} />
+      </Suspense>
     </div>
   );
 }

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const invoke = vi.fn();
@@ -27,7 +27,8 @@ describe("Redis connection", () => {
       view = render(<SessionTabs profileId="p1" initial={client} visible makeClient={(i) => new SessionClient(i, "p1", () => {})} onSummary={() => {}} parking={new Parking()} />);
     });
     const slot = view.container.querySelector(".tabbar .tabbar-slot")!;
-    expect(slot.textContent).toContain("Keys");
+    // The Redis view is a lazy chunk.
+    await waitFor(() => expect(slot.textContent).toContain("Keys"));
     expect(slot.textContent).toContain("Slow log");
     expect(view.container.querySelectorAll(".redis-ws > .doc-toolbar")).toHaveLength(0);
   });
