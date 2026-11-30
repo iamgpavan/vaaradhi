@@ -1,4 +1,4 @@
-import { Database, DatabaseZap, FileBox, Layers, Lock, Zap } from "lucide-react";
+import { Database, DatabaseZap, FileBox, Layers, Loader2, Lock, Zap } from "lucide-react";
 import type { Engine, Environment } from "./types";
 
 const ENGINE_ICON = { postgres: Database, mysql: DatabaseZap, sqlite: FileBox, redis: Zap, mongo: Layers } as const;
@@ -27,5 +27,14 @@ export function ReadOnlyTag({ pill = false, children = "Read-only" }: { pill?: b
     <span className={pill ? "ro-pill" : "ro-tag"} title="Writes are blocked on this connection">
       <Lock size={pill ? 11 : 10} aria-hidden /> {children}
     </span>
+  );
+}
+
+/** Centered loading state for a whole view: spinner plus what is loading. */
+export function Loading({ label }: { label: string }) {
+  return (
+    <div className="result-empty loading" role="status">
+      <Loader2 size={14} className="spin" aria-hidden /> {label}
+    </div>
   );
 }

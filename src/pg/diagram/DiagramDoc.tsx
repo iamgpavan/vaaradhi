@@ -1,3 +1,4 @@
+import { Loading } from "../../ui";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Download, Eye, KeyRound, Link2, Loader2, RefreshCw, Table2, X } from "lucide-react";
 import { asApiError, type TreeNode } from "../../api";
@@ -198,9 +199,7 @@ export default function DiagramDoc({ client, onOpenTable }: Props) {
       {error ? (
         <div className="status error page-inset">{error}</div>
       ) : !graph ? (
-        <div className="result-empty">
-          <Loader2 size={14} className="spin" />
-        </div>
+        <Loading label="Reading schema…" />
       ) : graph.tables.length === 0 ? (
         <div className="result-empty muted">No {noun} here.</div>
       ) : !built ? (

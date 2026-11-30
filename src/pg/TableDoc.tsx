@@ -1,4 +1,4 @@
-import { ReadOnlyTag } from "../ui";
+import { ReadOnlyTag, Loading } from "../ui";
 import { useCallback, useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Loader2, RefreshCw } from "lucide-react";
 import { asApiError } from "../api";
@@ -104,9 +104,7 @@ export function TableDoc({ client, schema, table }: { client: SessionClient; sch
                   onSelect={setSelected}
                 />
               ) : (
-                <div className="result-empty">
-                  <Loader2 size={14} className="spin" />
-                </div>
+                <Loading label="Loading rows…" />
               )}
             </div>
             {data && selected != null && data.rows[selected] && (

@@ -1,4 +1,4 @@
-import { ReadOnlyTag } from "../ui";
+import { ReadOnlyTag, Loading } from "../ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Clock, Folder, HardDrive, ListTree, Loader2, RefreshCw, Rows3, Search, Terminal } from "lucide-react";
 import { asApiError } from "../api";
@@ -380,9 +380,7 @@ function Slowlog({ client }: { client: SessionClient }) {
   if (error) return <div className="status error page-inset">{error}</div>;
   if (!entries)
     return (
-      <div className="result-empty">
-        <Loader2 size={14} className="spin" />
-      </div>
+      <Loading label="Loading slowlog…" />
     );
   return (
     <div className="structure">

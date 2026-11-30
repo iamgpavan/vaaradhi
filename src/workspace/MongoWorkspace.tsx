@@ -11,7 +11,7 @@ import { Splitter } from "../Splitter";
 import { PANES, usePaneWidth } from "../pane";
 import type { SessionClient } from "../session";
 import { Tree } from "../Tree";
-import { Kbd } from "../ui";
+import { Kbd, Loading } from "../ui";
 
 // Loaded on first use, as in SQL connections.
 const DiagramDoc = lazy(() => import("../pg/diagram/DiagramDoc"));
@@ -243,9 +243,7 @@ function Documents({ client, target, schema, types }: { client: SessionClient; t
       ) : result ? (
         <DocsView docs={result.documents} />
       ) : (
-        <div className="result-empty">
-          <Loader2 size={14} className="spin" />
-        </div>
+        <Loading label="Loading documents…" />
       )}
       <footer className="statusbar">
         {result && !error && (
@@ -389,9 +387,7 @@ function Aggregate({ client, target }: { client: SessionClient; target: Target }
 function SchemaView({ schema }: { schema?: Schema }) {
   if (!schema)
     return (
-      <div className="result-empty">
-        <Loader2 size={14} className="spin" />
-      </div>
+      <Loading label="Sampling documents…" />
     );
   if (!schema.fields.length) return <div className="result-empty muted">No documents to sample</div>;
   return (
@@ -444,9 +440,7 @@ function Indexes({ client, target }: { client: SessionClient; target: Target }) 
   if (error) return <div className="status error page-inset">{error}</div>;
   if (!list)
     return (
-      <div className="result-empty">
-        <Loader2 size={14} className="spin" />
-      </div>
+      <Loading label="Loading indexes…" />
     );
   return (
     <div className="structure">

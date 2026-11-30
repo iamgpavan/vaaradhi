@@ -1,5 +1,6 @@
+import { Loading } from "../ui";
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
+import { AlertTriangle, RefreshCw } from "lucide-react";
 import { asApiError } from "../api";
 import type { SessionClient } from "../session";
 import { fmtBytes } from "../format";
@@ -51,9 +52,7 @@ export function OverviewDoc({ client }: { client: SessionClient }) {
   if (error) return <div className="status error page-inset">{error}</div>;
   if (!sections)
     return (
-      <div className="result-empty">
-        <Loader2 size={14} className="spin" />
-      </div>
+      <Loading label="Loading overview…" />
     );
 
   return (

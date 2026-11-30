@@ -1,5 +1,6 @@
+import { Loading } from "../ui";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy, Loader2, RefreshCw, Search, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy, RefreshCw, Search, X } from "lucide-react";
 import { asApiError } from "../api";
 import { humanize, micros, num, unpack } from "./redisFormat";
 import type { SessionClient } from "../session";
@@ -126,9 +127,7 @@ export function RedisInfo({ client }: { client: SessionClient }) {
   if (error && !info) return <div className="status error page-inset">{error}</div>;
   if (!info)
     return (
-      <div className="result-empty">
-        <Loader2 size={14} className="spin" />
-      </div>
+      <Loading label="Loading INFO…" />
     );
 
   const allOpen = sections.every((s) => open.has(s.name));

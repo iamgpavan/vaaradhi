@@ -1,5 +1,6 @@
+import { Loading } from "../ui";
 import { useEffect, useState } from "react";
-import { KeyRound, Loader2 } from "lucide-react";
+import { KeyRound } from "lucide-react";
 import { asApiError } from "../api";
 import { fmtBytes } from "../format";
 import type { SessionClient } from "../session";
@@ -31,9 +32,7 @@ export function StructureView({ client, schema, table }: { client: SessionClient
   if (error) return <div className="status error page-inset">{error}</div>;
   if (!s)
     return (
-      <div className="result-empty">
-        <Loader2 size={14} className="spin" />
-      </div>
+      <Loading label="Loading structure…" />
     );
 
   return (
