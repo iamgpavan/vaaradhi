@@ -256,7 +256,7 @@ pub async fn query(c: &Conn, sql: &str) -> AppResult<Json> {
     c.run(move |db| {
         let started = Instant::now();
         let mut st = db.prepare(&sql).map_err(err)?;
-        let columns: Vec<String> = st.column_names().into_iter().map(str::to_owned).collect();
+        let columns: Vec<String> = st.column_names().map(str::to_owned).collect();
         if columns.is_empty() {
             let n = st.execute([]).map_err(err)?;
             return Ok(json!({ "columns": [], "rows": [], "rowCount": 0, "truncated": false, "affected": n, "elapsedMs": started.elapsed().as_millis() as u64 }));

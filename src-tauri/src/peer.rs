@@ -102,5 +102,6 @@ mod tests {
                 .unwrap();
         assert!(!is_own_connection(peer, addr));
         let _ = child.kill();
+        let _ = child.wait();
     }
 }
