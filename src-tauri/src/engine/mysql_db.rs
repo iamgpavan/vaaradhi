@@ -63,6 +63,14 @@ const READ_ONLY_DENY: &[&str] = &[
 ];
 
 pub fn read_only_allowed(sql: &str) -> AppResult<()> {
+    // MySQL runs the body of `/*! … */` (and `/*!50700 … */`) comments, which the
+    // keyword check below skips like any comment, so refuse them outright.
+    // Optimizer hints (`/*+ … */`) are not executable and stay allowed.
+    if sql.contains("/*!") {
+        return Err(AppError::Connection(
+            "executable comments (/*! … */) are not allowed on a read-only connection".into(),
+        ));
+    }
     let kw = sqlgen::first_keyword(sql);
     if READ_ONLY_DENY.contains(&kw.as_str()) {
         return Err(AppError::Connection(format!(
@@ -542,6 +550,10 @@ mod tests {
             "/* x */ drop table t",
             "call p()",
             "LOAD DATA INFILE 'x' INTO TABLE t",
+            // Executable comments hide the real statement from the keyword check.
+            "/*!SET SESSION TRANSACTION READ WRITE*/",
+            "/*!50700 DROP TABLE t */",
+            "select 1 /*!, (select 1) */",
         ] {
             assert!(read_only_allowed(sql).is_err(), "{sql}");
         }
@@ -551,6 +563,7 @@ mod tests {
             "explain select 1",
             "with x as (select 1) select * from x",
             "(select 1)",
+            "SELECT /*+ MAX_EXECUTION_TIME(1000) */ 1",
         ] {
             assert!(read_only_allowed(sql).is_ok(), "{sql}");
         }
