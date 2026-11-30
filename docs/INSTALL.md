@@ -6,7 +6,17 @@
 
 ## Install
 
-1. Download `Vaaradhi_<version>_universal.dmg` from the GitHub release.
+With Homebrew:
+
+```bash
+brew install iamgpavan/vaaradhi/vaaradhi
+brew upgrade vaaradhi        # later, for updates
+```
+
+Or by hand:
+
+1. Download `Vaaradhi_<version>_universal.dmg` from
+   [iamgpavan/vaaradhi-releases](https://github.com/iamgpavan/vaaradhi-releases/releases).
 2. Open the `.dmg` and drag **Vaaradhi** to **Applications**.
 3. Launch it from Applications.
 
@@ -15,9 +25,11 @@
 Until builds are signed and notarised with an Apple Developer ID, macOS Gatekeeper
 blocks the first launch ("Vaaradhi can't be opened because Apple cannot check it…").
 
-Only do this for a build you downloaded from the official repository:
+The Homebrew cask clears this for unsigned builds. For a manual download, and only
+for a build from [iamgpavan/vaaradhi-releases](https://github.com/iamgpavan/vaaradhi-releases):
 
-- **Finder:** right-click Vaaradhi in Applications → **Open** → **Open**. macOS remembers the choice.
+- **System Settings:** try to open Vaaradhi once, then **Privacy & Security** → **Open Anyway**.
+  (macOS 15 removed the right-click → Open shortcut.)
 - **Or Terminal:** `xattr -dr com.apple.quarantine /Applications/Vaaradhi.app`
 
 Verify what you installed matches the release checksum first. Download `SHA256SUMS`
@@ -27,12 +39,8 @@ from the same release, then:
 cd ~/Downloads && shasum -a 256 -c SHA256SUMS --ignore-missing
 ```
 
-When the repository is public, also check that the `.dmg` was built by the release
-workflow (needs the GitHub CLI):
-
-```bash
-gh attestation verify ~/Downloads/Vaaradhi_*_universal.dmg --repo iamgpavan/vaaradhi
-```
+Build provenance attestations (`gh attestation verify`) are not available while the
+source repository is private.
 
 ## Where data lives
 

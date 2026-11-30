@@ -17,6 +17,17 @@
    that: code signature, hardened runtime, no `get-task-allow`, Gatekeeper and the
    notarisation ticket. On a public repository the `.dmg` also gets a build provenance
    attestation. Review the draft, add notes, then publish.
+4. Publishing runs the **Publish** workflow: it checks `SHA256SUMS`, copies the release to
+   the public [iamgpavan/vaaradhi-releases](https://github.com/iamgpavan/vaaradhi-releases)
+   repo, and updates the cask in
+   [iamgpavan/homebrew-vaaradhi](https://github.com/iamgpavan/homebrew-vaaradhi).
+   Unsigned builds get a cask step that clears the quarantine flag; signed ones don't.
+
+### Publish token (one-time setup)
+
+Create a fine-grained personal access token: resource owner `iamgpavan`, only the
+repositories `vaaradhi-releases` and `homebrew-vaaradhi`, permission **Contents: Read and
+write**. Save it as the `PUBLISH_TOKEN` secret of this repository.
 
 Without the Apple secrets the release is named "(UNSIGNED)" and marked pre-release.
 Tags containing `-` (e.g. `-beta.1`) are marked as pre-releases.
