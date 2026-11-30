@@ -144,6 +144,34 @@ fn stop_lives(state: &AppState, session_id: Uuid) -> AppResult<()> {
 pub struct SessionEntry {
     tx: SessionTx,
     profile_id: Uuid,
+    /// Production sessions are closed by [`reap_idle`] when unused.
+    prod: bool,
+    last_used: std::time::Instant,
+}
+
+/// Production sessions unused this long are closed by the backend, whatever the UI
+/// does, so an unattended Mac never sits on an open production connection.
+pub const PROD_IDLE: Duration = Duration::from_secs(15 * 60);
+
+/// Close production sessions (and their live views) idle for at least `max_idle`.
+/// Returns the closed ids. The UI reopens a session on next use ("disconnected").
+pub fn reap_idle(
+    state: &AppState,
+    now: std::time::Instant,
+    max_idle: Duration,
+) -> AppResult<Vec<Uuid>> {
+    let mut closed = Vec::new();
+    lock(&state.sessions)?.retain(|id, e| {
+        let idle = e.prod && now.duration_since(e.last_used) >= max_idle;
+        if idle {
+            closed.push(*id);
+        }
+        !idle
+    });
+    for id in &closed {
+        stop_lives(state, *id)?;
+    }
+    Ok(closed)
 }
 
 /// Poisoning only means another thread panicked mid-update; the maps stay
@@ -332,6 +360,7 @@ pub async fn open_session(
     }
     let secrets = resolve_all(&profile, &SecretsInput::default())?;
     let (engine, read_only) = (profile.engine, profile.read_only);
+    let prod = profile.environment == Environment::Prod;
 
     let tunnel = shared_tunnel(&state, &profile, &secrets).await?;
     let (tx, ready) = session::spawn(profile, secrets, tunnel)?;
@@ -341,7 +370,15 @@ pub async fn open_session(
         .map_err(|e| remember_host_key(&state, e))?;
 
     let session_id = Uuid::new_v4();
-    lock(&state.sessions)?.insert(session_id, SessionEntry { tx, profile_id: id });
+    lock(&state.sessions)?.insert(
+        session_id,
+        SessionEntry {
+            tx,
+            profile_id: id,
+            prod,
+            last_used: std::time::Instant::now(),
+        },
+    );
     Ok(SessionInfo {
         session_id,
         engine,
@@ -354,8 +391,11 @@ pub async fn open_session(
 #[tauri::command]
 pub async fn session_call(state: State<'_, AppState>, session_id: Uuid, op: Op) -> AppResult<Json> {
     let (tx, profile_id) = lock(&state.sessions)?
-        .get(&session_id)
-        .map(|e| (e.tx.clone(), e.profile_id))
+        .get_mut(&session_id)
+        .map(|e| {
+            e.last_used = std::time::Instant::now();
+            (e.tx.clone(), e.profile_id)
+        })
         // Unknown id = session already gone; "disconnected" makes the client reopen it.
         .ok_or_else(|| AppError::Disconnected("session not found".into()))?;
     // Reconnecting ops get secrets straight from the Keychain; the session never keeps them.
@@ -527,6 +567,59 @@ mod rate_limit_tests {
         }
         assert!(rl.check(t0 + Duration::from_secs(59)).is_err());
         rl.check(t0 + Duration::from_secs(60)).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod idle_tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn state() -> AppState {
+        let dir = std::env::temp_dir().join(format!("vaaradhi-idle-{}", Uuid::new_v4()));
+        AppState {
+            profiles: Mutex::new(ProfileStore::new(&dir).unwrap()),
+            known_hosts: dir.join("known_hosts"),
+            pending_host_keys: Mutex::new(HashMap::new()),
+            sessions: Mutex::new(HashMap::new()),
+            tunnels: tokio::sync::Mutex::new(HashMap::new()),
+            history: Mutex::new(history::Store::new(&dir)),
+            lives: Mutex::new(HashMap::new()),
+            probes: Mutex::new(RateLimit::for_probes()),
+        }
+    }
+
+    fn add(state: &AppState, prod: bool, last_used: Instant) -> Uuid {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let id = Uuid::new_v4();
+        lock(&state.sessions).unwrap().insert(
+            id,
+            SessionEntry {
+                tx,
+                profile_id: Uuid::new_v4(),
+                prod,
+                last_used,
+            },
+        );
+        id
+    }
+
+    #[test]
+    fn idle_prod_sessions_and_their_lives_are_closed_others_kept() {
+        let s = state();
+        let t0 = Instant::now();
+        let later = t0 + PROD_IDLE;
+        let idle_prod = add(&s, true, t0);
+        let busy_prod = add(&s, true, later - Duration::from_secs(1));
+        let idle_dev = add(&s, false, t0);
+        let live = reserve_live(&mut lock(&s.lives).unwrap(), idle_prod, true).unwrap();
+
+        assert_eq!(reap_idle(&s, later, PROD_IDLE).unwrap(), vec![idle_prod]);
+        let sessions = lock(&s.sessions).unwrap();
+        assert!(!sessions.contains_key(&idle_prod));
+        assert!(sessions.contains_key(&busy_prod));
+        assert!(sessions.contains_key(&idle_dev));
+        assert!(!lock(&s.lives).unwrap().contains_key(&live));
     }
 }
 

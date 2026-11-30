@@ -44,6 +44,18 @@ pub fn run() {
                 probes: Mutex::new(commands::RateLimit::for_probes()),
             });
 
+            // Backend-enforced idle close for production (the UI has its own timer too).
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let mut tick = tokio::time::interval(std::time::Duration::from_secs(30));
+                loop {
+                    tick.tick().await;
+                    let state = handle.state::<AppState>();
+                    let _ =
+                        commands::reap_idle(&state, std::time::Instant::now(), commands::PROD_IDLE);
+                }
+            });
+
             #[cfg(target_os = "macos")]
             if let Some(window) = app.get_webview_window("main") {
                 use window_vibrancy::{NSVisualEffectMaterial, apply_vibrancy};
