@@ -10,6 +10,8 @@ import { ENGINES } from "../types";
 import { Tree } from "../Tree";
 import type { Parking } from "../warm";
 import { DatabasePicker } from "../workspace/DatabasePicker";
+import { autoColor, loadColors, resolveColor, saveColor, tableColorKey, type ColorChoice, type TabColor } from "../tabColors";
+import { TabColorMenu } from "../TabColorMenu";
 import { OverviewDoc } from "./OverviewDoc";
 import { QueryDoc } from "./QueryDoc";
 import { TableDoc } from "./TableDoc";
@@ -17,11 +19,15 @@ import { TableDoc } from "./TableDoc";
 // The diagram pulls in React Flow and the ELK layout engine; load them on first use.
 const DiagramDoc = lazy(() => import("./diagram/DiagramDoc"));
 
-type Doc =
+type Doc = (
   | { id: string; db: string; kind: "query"; title: string; sql: string }
   | { id: string; db: string; kind: "table"; schema: string; table: string }
   | { id: string; db: string; kind: "overview" }
-  | { id: string; db: string; kind: "diagram" };
+  | { id: string; db: string; kind: "diagram" }
+) & {
+  /** Hand-picked color for a non-table tab (memory only; table colors are saved per table). */
+  color?: ColorChoice;
+};
 
 type Remembered = { db: string; kind: "query" } | { db: string; kind: "table"; schema: string; table: string };
 
@@ -46,6 +52,9 @@ function saveDocs(pid: string, docs: Doc[]) {
     /* best-effort */
   }
 }
+
+/** Inline style that sets a tab's color token. */
+const swatch = (c: TabColor) => ({ "--tc": `var(--tc-${c})` }) as React.CSSProperties;
 
 const docTitle = (d: Doc) =>
   d.kind === "table" ? `${d.schema}.${d.table}` : d.kind === "query" ? d.title : d.kind === "overview" ? "Overview" : "Schema diagram";
@@ -93,6 +102,8 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
   const [active, setActive] = useState(snap?.active ?? docs[0].id);
   const [filter, setFilter] = useState("");
   const [error, setError] = useState<string>();
+  const [colors, setColors] = useState(() => loadColors(profileId));
+  const [colorMenu, setColorMenu] = useState<{ id: string; x: number; y: number }>();
   const clientsRef = useRef(clients);
   clientsRef.current = clients;
   const pending = useRef<Record<string, Promise<SessionClient>>>({});
@@ -225,6 +236,18 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  // Auto colors only help once tabs span more than one database.
+  const multiDb = new Set(docs.map((d) => d.db)).size > 1;
+  const choiceOf = (d: Doc): ColorChoice | undefined => (d.kind === "table" ? colors[tableColorKey(d.db, d.schema, d.table)] : d.color);
+  const colorOf = (d: Doc): TabColor | undefined => resolveColor(choiceOf(d), multiDb ? autoColor(d.db) : undefined);
+  const setChoice = (d: Doc, c: ColorChoice | undefined) => {
+    if (d.kind === "table") setColors(saveColor(profileId, tableColorKey(d.db, d.schema, d.table), c));
+    else setDocs((ds) => ds.map((x) => (x.id === d.id ? { ...x, color: c } : x)));
+  };
+  const menuDoc = colorMenu && docs.find((d) => d.id === colorMenu.id);
+  const sideColor = multiDb ? autoColor(sideDb) : undefined;
+
+  const closeColorMenu = useCallback(() => setColorMenu(undefined), []);
   const sideClient = clients[sideDb];
   const load = useMemo(
     () => (path: string[]) => (sideClient ? sideClient.call<TreeNode[]>({ op: "browse", path }) : Promise.resolve([])),
@@ -236,6 +259,7 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
       <Splitter state={pane} label="Resize sidebar" />
       <aside className="ws-side">
         <div className="ws-side-head">
+          {sideColor && <span className="db-swatch" style={swatch(sideColor)} title="Tabs on this database use this color" />}
           {sideClient && caps.databases && (
             <DatabasePicker
               client={sideClient}
@@ -280,14 +304,22 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
 
       <section className="pgc-main">
         <div className="tabbar" role="tablist">
-          {docs.map((d) => (
+          {docs.map((d) => {
+            const color = colorOf(d);
+            return (
             <div
               key={d.id}
               role="tab"
               aria-selected={d.id === active}
               className={`tab ${d.id === active ? "active" : ""}`}
-              onMouseDown={(e) => (e.button === 1 ? closeDoc(d.id) : activate(d.id))}
-              title={`${d.db} · ${docTitle(d)}`}
+              data-color={color}
+              style={color ? swatch(color) : undefined}
+              onMouseDown={(e) => (e.button === 1 ? closeDoc(d.id) : e.button === 0 ? activate(d.id) : undefined)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setColorMenu({ id: d.id, x: e.clientX, y: e.clientY });
+              }}
+              title={`${d.db} · ${docTitle(d)} — right-click for a color`}
             >
               {d.kind === "table" ? <Table2 size={12} className="tab-icon" /> : d.kind === "overview" ? <Gauge size={12} className="tab-icon" /> : d.kind === "diagram" ? <Network size={12} className="tab-icon" /> : <Code2 size={12} className="tab-icon" />}
               <span className="tab-label">{d.kind === "table" ? d.table : docTitle(d)}</span>
@@ -297,7 +329,8 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
                 <X size={11} />
               </button>
             </div>
-          ))}
+            );
+          })}
           <button className="tab-new" onClick={() => newQuery()} title="New query (⌘T)">
             <Plus size={13} />
           </button>
@@ -312,6 +345,10 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
             </button>
           )}
         </div>
+
+        {menuDoc && colorMenu && (
+          <TabColorMenu x={colorMenu.x} y={colorMenu.y} current={choiceOf(menuDoc)} onPick={(c) => setChoice(menuDoc, c)} onClose={closeColorMenu} />
+        )}
 
         {error && (
           <div className="status error page-inset">

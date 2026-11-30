@@ -38,7 +38,7 @@
 
 /* Floating surfaces blur the app content beneath them. Kept off large scrolling
  * regions: backdrop blur is expensive there. */
-[data-appearance="glass"] :is(.sheet, .palette, .confirm, .sqled-menu, .toast) {
+[data-appearance="glass"] :is(.sheet, .palette, .confirm, .sqled-menu, .tab-menu, .toast) {
   background: var(--float-bg);
   -webkit-backdrop-filter: blur(28px) saturate(1.6);
   backdrop-filter: blur(28px) saturate(1.6);
