@@ -1,7 +1,7 @@
 /* ---------- Glass appearance ----------
  * The window is transparent with a native macOS blur behind it (lib.rs).
  * Panels get translucent tints, strongest where data is read (grid, editor),
- * lightest on navigation. Sticky headers stay near-opaque so rows never show
+ * lightest on navigation. Sticky headers are opaque so rows never show
  * through them. Environment colours (prod/stage edges, badges) are untouched.
  */
 :root[data-appearance="glass"] {
@@ -10,7 +10,7 @@
   --bg-subtle: rgb(247 247 248 / 0.58);
   --line: rgb(0 0 0 / 0.09);
   --data-bg: rgb(255 255 255 / 0.9);
-  --sticky-bg: rgb(247 247 248 / 0.97);
+  --sticky-bg: rgb(247 247 248);
   --float-bg: rgb(255 255 255 / 0.72);
   --glass-edge: inset 0 1px 0 rgb(255 255 255 / 0.6);
 }
@@ -22,7 +22,7 @@
     --bg-subtle: rgb(26 26 30 / 0.5);
     --line: rgb(255 255 255 / 0.09);
     --data-bg: rgb(17 17 19 / 0.9);
-    --sticky-bg: rgb(26 26 30 / 0.97);
+    --sticky-bg: rgb(26 26 30);
     --float-bg: rgb(30 30 34 / 0.7);
     --glass-edge: inset 0 1px 0 rgb(255 255 255 / 0.07);
   }
@@ -38,7 +38,7 @@
 
 /* Floating surfaces blur the app content beneath them. Kept off large scrolling
  * regions: backdrop blur is expensive there. */
-[data-appearance="glass"] :is(.sheet, .palette, .confirm, .sqled-menu, .tab-menu, .toast) {
+[data-appearance="glass"] :is(.sheet, .palette, .confirm, .sqled-menu, .tab-menu, .toast, .col-picker-pop) {
   background: var(--float-bg);
   -webkit-backdrop-filter: blur(28px) saturate(1.6);
   backdrop-filter: blur(28px) saturate(1.6);
