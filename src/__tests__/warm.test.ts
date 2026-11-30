@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { KEEP_WARM, Parking, touch, warmSet } from "../warm";
+import { holdUnseen, KEEP_WARM, Parking, touch, warmSet } from "../warm";
 
 const idle = () => false;
 
@@ -43,5 +43,43 @@ describe("Parking", () => {
     expect(p.get("p1")).toEqual({ n: 1 });
     p.drop("p1");
     expect(p.get("p1")).toBeUndefined();
+  });
+});
+
+describe("holdUnseen", () => {
+  it("holds a connection left busy until it is viewed again", () => {
+    const held = new Set<string>();
+    let busy = true;
+    holdUnseen(held, ["a", "b"], "b", (id) => id === "a" && busy); // switched away from a mid-query
+    expect(held.has("a")).toBe(true);
+    busy = false; // query finished while a was hidden
+    holdUnseen(held, ["a", "b"], "b", () => false);
+    expect(held.has("a")).toBe(true); // result not seen yet: still held
+    holdUnseen(held, ["a", "b"], "a", () => false);
+    expect(held.has("a")).toBe(false);
+  });
+  it("drops connections that were closed", () => {
+    const held = new Set(["a"]);
+    holdUnseen(held, ["b"], "b", () => false);
+    expect(held.size).toBe(0);
+  });
+});
+
+describe("Parking late delivery", () => {
+  it("queues items until a view mounts, then hands them over", () => {
+    const p = new Parking();
+    p.deliver("p1", 1);
+    const got: unknown[] = [];
+    const stop = p.receive("p1", (x) => got.push(x));
+    expect(got).toEqual([1]);
+    p.deliver("p1", 2);
+    expect(got).toEqual([1, 2]);
+    stop();
+    p.deliver("p1", 3);
+    expect(got).toEqual([1, 2]);
+    p.drop("p1");
+    const later: unknown[] = [];
+    p.receive("p1", (x) => later.push(x));
+    expect(later).toEqual([]);
   });
 });

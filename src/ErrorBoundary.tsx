@@ -7,6 +7,8 @@ interface Props {
   scope?: string;
   /** Changing this resets the boundary (e.g. switching connection). */
   resetKey?: unknown;
+  /** Called when the user clicks "Reload view", before the children mount again. */
+  onReset?: () => void;
 }
 
 interface State {
@@ -42,7 +44,10 @@ export class ErrorBoundary extends Component<Props, State> {
           <summary>Details</summary>
           <code>{`${this.state.error.name}: ${this.state.error.message}`.slice(0, 500)}</code>
         </details>
-        <button className="btn" onClick={() => this.setState({ error: undefined })}>
+        <button className="btn" onClick={() => {
+            this.props.onReset?.();
+            this.setState({ error: undefined });
+          }}>
           <RotateCcw size={13} /> Reload view
         </button>
       </div>

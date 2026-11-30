@@ -36,9 +36,23 @@ export function warmSet(mru: string[], open: string[], active: string | undefine
   return warm;
 }
 
+/**
+ * Connections to keep warm because work finished (or is finishing) while they were not on screen.
+ * A busy connection that is not active is held; it is released once the user views it, so a long
+ * query's result is never dropped before it has been seen. Mutates and returns `held`.
+ */
+export function holdUnseen(held: Set<string>, open: string[], active: string | undefined, busy: (id: string) => boolean): Set<string> {
+  const isOpen = new Set(open);
+  for (const id of [...held]) if (!isOpen.has(id) || id === active) held.delete(id);
+  for (const id of open) if (id !== active && busy(id)) held.add(id);
+  return held;
+}
+
 /** In-memory (never on disk) snapshot of an unmounted connection's tabs. */
 export class Parking {
   private spots = new Map<string, unknown>();
+  private receivers = new Map<string, (item: unknown) => void>();
+  private mail = new Map<string, unknown[]>();
   // Read without removing: StrictMode may run state initialisers twice.
   get<T>(pid: string): T | undefined {
     return this.spots.get(pid) as T | undefined;
@@ -48,5 +62,26 @@ export class Parking {
   }
   drop(pid: string) {
     this.spots.delete(pid);
+    this.mail.delete(pid);
+  }
+
+  /**
+   * Results that arrive after a view unmounted (e.g. a session that finished opening) go to the
+   * view mounted for `pid` now, or wait until one mounts and calls `receive`.
+   */
+  deliver(pid: string, item: unknown) {
+    const r = this.receivers.get(pid);
+    if (r) r(item);
+    else this.mail.set(pid, [...(this.mail.get(pid) ?? []), item]);
+  }
+  /** Register the mounted view for `pid`; queued items are handed over at once. Returns the unsubscribe. */
+  receive(pid: string, fn: (item: unknown) => void): () => void {
+    this.receivers.set(pid, fn);
+    const queued = this.mail.get(pid) ?? [];
+    this.mail.delete(pid);
+    queued.forEach(fn);
+    return () => {
+      if (this.receivers.get(pid) === fn) this.receivers.delete(pid);
+    };
   }
 }

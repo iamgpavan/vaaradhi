@@ -9,7 +9,7 @@ import type { Summary } from "./pg/SqlConnection";
 import { Rail } from "./Rail";
 import { SessionClient } from "./session";
 import type { Profile } from "./types";
-import { Parking, touch, warmSet } from "./warm";
+import { holdUnseen, Parking, touch, warmSet } from "./warm";
 
 const PROD_IDLE_MS = 15 * 60 * 1000;
 
@@ -133,9 +133,12 @@ export default function App() {
 
   const byId = useMemo(() => new Map(profiles.map((p) => [p.id!, p])), [profiles]);
   const groups = useMemo(() => [...new Set(profiles.map((p) => p.group).filter(Boolean) as string[])].sort(), [profiles]);
-  const warm = warmSet(mru, Object.keys(conns), view === "home" ? undefined : view, (pid) =>
-    [...(clientsByConn.get(pid) ?? [])].some((c) => c.busy),
-  );
+  const activePid = view === "home" ? undefined : view;
+  const isBusy = (pid: string) => [...(clientsByConn.get(pid) ?? [])].some((c) => c.busy);
+  // Connections left with work in flight stay mounted until viewed again, so the result isn't dropped.
+  const held = useRef(new Set<string>());
+  holdUnseen(held.current, Object.keys(conns), activePid, isBusy);
+  const warm = warmSet(mru, Object.keys(conns), activePid, (pid) => isBusy(pid) || held.current.has(pid));
   const connected = useMemo(() => new Set(Object.keys(conns)), [conns]);
   const railItems = order
     .filter((pid) => byId.has(pid) && conns[pid])
@@ -180,7 +183,8 @@ export default function App() {
           const profile = byId.get(pid);
           if (!profile || !warm.has(pid)) return null;
           return (
-            <ErrorBoundary key={pid} scope="this connection">
+            // Reload starts from a clean slate: the parked tabs may be what crashed.
+            <ErrorBoundary key={pid} scope="this connection" onReset={() => parking.drop(pid)}>
               <ConnectionView
                 profile={profile}
                 initial={c.initial}
