@@ -18,14 +18,23 @@ interface Props {
   onAutoConnect?: () => void;
 }
 
+/**
+ * Profiles with a connect in flight. Module level, so it also covers a Detail that was remounted
+ * (selection changed and came back) while the first request is still running.
+ */
+const inFlight = new Set<string>();
+
 export function Detail({ profile: p, onEdit, onConnected, autoConnect, onAutoConnect }: Props) {
   const test = useConnectionTest();
   const runTest = () => test.run(p);
-  const [connecting, setConnecting] = useState(false);
+  const [connecting, setConnecting] = useState(() => !!p.id && inFlight.has(p.id));
   const [connectError, setConnectError] = useState<ApiError>();
 
   const connect = async () => {
-    if (!p.id) return;
+    // One session per request: repeated Enter, double-clicks or Connect presses while connecting are ignored.
+    if (!p.id || inFlight.has(p.id)) return;
+    const id = p.id;
+    inFlight.add(id);
     setConnecting(true);
     setConnectError(undefined);
     test.reset();
@@ -34,6 +43,7 @@ export function Detail({ profile: p, onEdit, onConnected, autoConnect, onAutoCon
     } catch (e) {
       setConnectError(asApiError(e));
     } finally {
+      inFlight.delete(id);
       setConnecting(false);
     }
   };

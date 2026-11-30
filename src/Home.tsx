@@ -106,8 +106,14 @@ export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, 
                   className={`home-row ${selectedId === p.id ? "active" : ""}`}
                   title="Double-click or press Enter to connect"
                   onClick={() => setSelectedId(p.id)}
-                  onDoubleClick={() => activate(p)}
+                  onDoubleClick={(e) => {
+                    // Double-clicking the star toggles it twice; it must not also connect.
+                    if ((e.target as HTMLElement).closest("button")) return;
+                    activate(p);
+                  }}
                   onKeyDown={(e) => {
+                    // Keys on the nested star button belong to it (Enter/Space toggle the favorite).
+                    if (e.target !== e.currentTarget) return;
                     if (e.key === "Enter") activate(p);
                     else if (e.key === " ") {
                       e.preventDefault();

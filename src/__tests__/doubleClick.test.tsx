@@ -40,6 +40,39 @@ describe("double-click to connect", () => {
     expect(onConnected).toHaveBeenCalledWith(p, info);
   });
 
+  it("repeated Enter while connecting opens only one session", async () => {
+    let resolve!: (v: unknown) => void;
+    const info = { sessionId: "s1", engine: "postgres", server: "PostgreSQL 16", database: "app", readOnly: false };
+    invoke.mockImplementation((cmd: string) => (cmd === "open_session" ? new Promise((r) => (resolve = r)) : Promise.resolve(undefined)));
+    const onConnected = vi.fn();
+    const p = profile("p1", "Orders");
+    const r = render(<Home profiles={[p]} connected={new Set()} onConnected={onConnected} onOpen={noop} onEdit={noop} onNew={noop} onToggleFavorite={noop} />);
+    const row = r.getByText("Orders").closest(".home-row")!;
+    await act(async () => {
+      fireEvent.keyDown(row, { key: "Enter" });
+    });
+    await act(async () => {
+      fireEvent.keyDown(row, { key: "Enter" });
+      fireEvent.doubleClick(row);
+    });
+    await act(async () => resolve(info));
+    expect(invoke.mock.calls.filter(([c]) => c === "open_session")).toHaveLength(1);
+    expect(onConnected).toHaveBeenCalledTimes(1);
+  });
+
+  it("keys and double-clicks on the favorite star do not connect", () => {
+    const onToggleFavorite = vi.fn();
+    const onOpen = vi.fn();
+    const p = profile("p1", "Orders");
+    const r = render(<Home profiles={[p]} connected={new Set(["p1"])} onConnected={noop} onOpen={onOpen} onEdit={noop} onNew={noop} onToggleFavorite={onToggleFavorite} />);
+    const star = r.getByTitle("Add to favorites");
+    fireEvent.keyDown(star, { key: "Enter" });
+    fireEvent.keyDown(star, { key: " " });
+    fireEvent.doubleClick(star);
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith("open_session", expect.anything());
+  });
+
   it("opens a connected profile on double-click and Enter", () => {
     const onOpen = vi.fn();
     const p = profile("p1", "Orders");
