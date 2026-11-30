@@ -140,7 +140,13 @@ impl LiveMsg {
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum LiveEvent {
     /// `mode`: "stream", "pubsub", "push" (keyspace events) or "poll".
-    Started { mode: &'static str },
+    /// `from`: for a stream, the entry id it tails after, so the UI can
+    /// resume from there even if no entry arrived before a pause.
+    Started {
+        mode: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+    },
     /// `dropped`: messages discarded since the previous batch.
     Batch {
         messages: Vec<LiveMsg>,
@@ -205,20 +211,25 @@ fn clipped(r: &Resp) -> Json {
 }
 
 /// Whether `notify-keyspace-events` flags already cover changes to a key of `kind`.
+///
+/// Besides the type's own flag this needs `g` (DEL, RENAME, EXPIRE…) and `x`
+/// (expiry), or the view would miss the key disappearing. A key that does not
+/// exist yet can be created as any type, so it needs every type flag.
 pub fn keyspace_covers(flags: &str, kind: &str) -> bool {
     if !flags.contains('K') {
         return false;
     }
     let has = |c: char| flags.contains(c) || (flags.contains('A') && "g$lshzxet".contains(c));
-    match kind {
+    let own = match kind {
         "string" => has('$'),
         "list" => has('l'),
         "set" => has('s'),
         "hash" => has('h'),
         "zset" => has('z'),
         "stream" => has('t'),
-        _ => has('g'),
-    }
+        _ => "$lshzt".chars().all(has),
+    };
+    own && has('g') && has('x')
 }
 
 /// `XREAD` reply → messages, and the id to continue from.
@@ -294,23 +305,47 @@ pub fn subscribe_cmds<'a>(channels: &'a [String], patterns: &'a [String]) -> Vec
     cmds
 }
 
+/// A frame read while waiting for subscribe confirmations.
+#[derive(Debug)]
+pub enum SubFrame {
+    Confirm,
+    /// A message published between two confirmations (busy channel): kept.
+    Msg(LiveMsg),
+}
+
+pub fn sub_frame(reply: Resp) -> AppResult<SubFrame> {
+    if let Resp::Error(e) = reply {
+        return Err(AppError::Connection(format!("Redis: {e}")));
+    }
+    let parts = reply.into_array();
+    match parts.first().and_then(text).as_deref() {
+        Some("subscribe" | "psubscribe") => Ok(SubFrame::Confirm),
+        Some("message" | "pmessage") => parse_push(Resp::Array(Some(parts)))?
+            .map(SubFrame::Msg)
+            .ok_or_else(|| AppError::Connection("Redis: malformed message".into())),
+        _ => Err(AppError::Connection(
+            "Redis: unexpected subscribe reply".into(),
+        )),
+    }
+}
+
 /// Send subscribe commands and wait for every confirmation, so permission
-/// errors surface when starting instead of silently later.
-async fn subscribe(c: &mut Conn, channels: &[String], patterns: &[String]) -> AppResult<()> {
+/// errors surface when starting instead of silently later. Messages that
+/// arrive in between go into `early` instead of failing the start.
+async fn subscribe(
+    c: &mut Conn,
+    channels: &[String],
+    patterns: &[String],
+    early: &mut Ring,
+) -> AppResult<()> {
     for cmd in subscribe_cmds(channels, patterns) {
         c.submit(&cmd).await?;
     }
-    for _ in 0..channels.len() + patterns.len() {
-        match c.reply().await? {
-            Resp::Error(e) => return Err(AppError::Connection(format!("Redis: {e}"))),
-            r => {
-                let kind = r.into_array().first().and_then(text).unwrap_or_default();
-                if kind != "subscribe" && kind != "psubscribe" {
-                    return Err(AppError::Connection(
-                        "Redis: unexpected subscribe reply".into(),
-                    ));
-                }
-            }
+    let mut confirmed = 0;
+    while confirmed < channels.len() + patterns.len() {
+        match sub_frame(c.reply().await?)? {
+            SubFrame::Confirm => confirmed += 1,
+            SubFrame::Msg(m) => early.push(m),
         }
     }
     Ok(())
@@ -331,6 +366,16 @@ enum Source {
 }
 
 impl Source {
+    fn started(&self) -> LiveEvent {
+        LiveEvent::Started {
+            mode: self.mode(),
+            from: match self {
+                Source::Stream { last, .. } => Some(last.clone()),
+                _ => None,
+            },
+        }
+    }
+
     fn mode(&self) -> &'static str {
         match self {
             Source::Stream { .. } => "stream",
@@ -348,7 +393,7 @@ async fn key_type(c: &mut Conn, key: &str) -> AppResult<String> {
     }
 }
 
-async fn prepare(c: &mut Conn, spec: LiveSpec, db: &str) -> AppResult<Source> {
+async fn prepare(c: &mut Conn, spec: LiveSpec, db: &str, early: &mut Ring) -> AppResult<Source> {
     Ok(match spec {
         LiveSpec::Stream { key, from } => {
             let kind = key_type(c, &key).await?;
@@ -372,7 +417,7 @@ async fn prepare(c: &mut Conn, spec: LiveSpec, db: &str) -> AppResult<Source> {
             Source::Stream { key, last }
         }
         LiveSpec::PubSub { channels, patterns } => {
-            subscribe(c, &channels, &patterns).await?;
+            subscribe(c, &channels, &patterns, early).await?;
             Source::PubSub
         }
         LiveSpec::Watch { key } => {
@@ -384,7 +429,11 @@ async fn prepare(c: &mut Conn, spec: LiveSpec, db: &str) -> AppResult<Source> {
             let kind = key_type(c, &key).await?;
             if keyspace_covers(&flags, &kind) {
                 let channel = format!("__keyspace@{db}__:{key}");
-                subscribe(c, &[channel], &[]).await?;
+                let mut raw = Ring::new(RING_CAP);
+                subscribe(c, &[channel], &[], &mut raw).await?;
+                raw.buf
+                    .into_iter()
+                    .for_each(|m| early.push(keyspace_event(m)));
                 Source::Push
             } else {
                 let prev = fingerprint(c, &key).await?;
@@ -419,17 +468,55 @@ pub fn poll_event(prev: Option<u64>, now: Option<u64>) -> Option<&'static str> {
     }
 }
 
+/// Keyspace payload is the event name (set, hset, del, expired…).
+fn keyspace_event(m: LiveMsg) -> LiveMsg {
+    let mut e = LiveMsg::new(Json::Null);
+    e.at = m.at;
+    e.event = m.payload.as_str().map(str::to_owned);
+    e
+}
+
+/// Idle check for subscribed connections: after a quiet period a PING is
+/// sent; if the next quiet period passes with nothing received (not even the
+/// PONG), the link is dead. A half-open socket accepts writes, so a write
+/// succeeding proves nothing.
+#[derive(Debug, Default)]
+pub struct Liveness {
+    awaiting_pong: bool,
+}
+
+impl Liveness {
+    /// Nothing arrived for `PING_EVERY`. `Ok` means: send a PING now.
+    pub fn idle(&mut self) -> AppResult<()> {
+        if self.awaiting_pong {
+            return Err(AppError::Disconnected(
+                "Redis: no reply to PING, connection lost".into(),
+            ));
+        }
+        self.awaiting_pong = true;
+        Ok(())
+    }
+
+    /// Any frame proves the link is alive.
+    pub fn heard(&mut self) {
+        self.awaiting_pong = false;
+    }
+}
+
 /// Read pushed frames, pinging when idle so a dead link is noticed.
-async fn next_push(c: &mut Conn) -> AppResult<Resp> {
+async fn next_push(c: &mut Conn, live: &mut Liveness) -> AppResult<Resp> {
     loop {
         if c.readable(PING_EVERY).await? {
+            live.heard();
             return c.reply().await;
         }
+        live.idle()?;
         c.submit(&["PING"]).await?;
     }
 }
 
 async fn pump(mut c: Conn, mut src: Source, ring: Rc<RefCell<Ring>>) -> AppResult<()> {
+    let mut live = Liveness::default();
     loop {
         match &mut src {
             Source::Stream { key, last } => {
@@ -453,16 +540,13 @@ async fn pump(mut c: Conn, mut src: Source, ring: Rc<RefCell<Ring>>) -> AppResul
                 msgs.into_iter().for_each(|m| r.push(m));
             }
             Source::PubSub => {
-                if let Some(m) = parse_push(next_push(&mut c).await?)? {
+                if let Some(m) = parse_push(next_push(&mut c, &mut live).await?)? {
                     ring.borrow_mut().push(m);
                 }
             }
             Source::Push => {
-                if let Some(m) = parse_push(next_push(&mut c).await?)? {
-                    // Keyspace payload is the event name (set, hset, del, expired…).
-                    let mut e = LiveMsg::new(Json::Null);
-                    e.event = m.payload.as_str().map(str::to_owned);
-                    ring.borrow_mut().push(e);
+                if let Some(m) = parse_push(next_push(&mut c, &mut live).await?)? {
+                    ring.borrow_mut().push(keyspace_event(m));
                 }
             }
             Source::Poll { key, prev } => {
@@ -511,9 +595,10 @@ where
             let local = tokio::task::LocalSet::new();
             local.block_on(&rt, async move {
                 let db = profile.database.clone().unwrap_or_else(|| "0".into());
+                let mut early = Ring::new(RING_CAP);
                 let opened = tokio::time::timeout(OPEN_TIMEOUT, async {
                     let mut c = redis::connect(&profile, &secrets, tunnel.as_deref()).await?;
-                    let src = prepare(&mut c, spec, &db).await?;
+                    let src = prepare(&mut c, spec, &db, &mut early).await?;
                     Ok::<_, AppError>((c, src))
                 })
                 .await
@@ -528,10 +613,11 @@ where
                     }
                 };
                 let _ = ready_tx.send(Ok(()));
-                if !sink(LiveEvent::Started { mode: src.mode() }) {
+                if !sink(src.started()) {
                     return;
                 }
-                let ring = Rc::new(RefCell::new(Ring::new(RING_CAP)));
+                // Messages that arrived while subscribing go out with the first batch.
+                let ring = Rc::new(RefCell::new(early));
                 let mut reader = tokio::task::spawn_local(pump(conn, src, ring.clone()));
                 let mut tick = tokio::time::interval(FLUSH_EVERY);
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -651,17 +737,86 @@ mod tests {
     #[test]
     fn keyspace_flags_decide_push_or_poll() {
         assert!(keyspace_covers("KEA", "hash"));
-        assert!(keyspace_covers("Kh", "hash"));
-        assert!(!keyspace_covers("Kh", "string"));
+        assert!(keyspace_covers("KA", "hash"));
+        assert!(keyspace_covers("Khgx", "hash"));
+        // Without g (DEL, RENAME, EXPIRE) or x (expired) deletion would be missed.
+        assert!(
+            !keyspace_covers("Kh", "hash"),
+            "type flag alone is not enough"
+        );
+        assert!(!keyspace_covers("Khg", "hash"), "expiry not reported");
+        assert!(!keyspace_covers("Khx", "hash"), "DEL not reported");
+        assert!(!keyspace_covers("Kgx", "string"));
         assert!(
             !keyspace_covers("EA", "hash"),
             "keyevent only is not enough"
         );
         assert!(!keyspace_covers("", "string"), "disabled (default)");
-        assert!(keyspace_covers("K$", "string"));
-        assert!(keyspace_covers("Kt", "stream"));
-        assert!(keyspace_covers("Kg", "none"));
-        assert!(!keyspace_covers("K$", "none"));
+        assert!(keyspace_covers("K$gx", "string"));
+        assert!(keyspace_covers("Ktgx", "stream"));
+        // A missing key may be created as any type.
+        assert!(keyspace_covers("KA", "none"));
+        assert!(!keyspace_covers("K$gx", "none"));
+        assert!(keyspace_covers("K$lshztgx", "none"));
+    }
+
+    #[test]
+    fn messages_between_subscribe_confirmations_are_kept_not_errors() {
+        assert!(matches!(
+            sub_frame(arr(vec![bulk("subscribe"), bulk("a"), Resp::Int(1)])).unwrap(),
+            SubFrame::Confirm
+        ));
+        assert!(matches!(
+            sub_frame(arr(vec![bulk("psubscribe"), bulk("e.*"), Resp::Int(2)])).unwrap(),
+            SubFrame::Confirm
+        ));
+        let SubFrame::Msg(m) =
+            sub_frame(arr(vec![bulk("message"), bulk("a"), bulk("busy")])).unwrap()
+        else {
+            panic!("a published message is kept");
+        };
+        assert_eq!(m.payload, json!("busy"));
+        assert!(matches!(
+            sub_frame(arr(vec![
+                bulk("pmessage"),
+                bulk("e.*"),
+                bulk("e.x"),
+                bulk("p")
+            ]))
+            .unwrap(),
+            SubFrame::Msg(_)
+        ));
+        assert!(sub_frame(Resp::Error("NOPERM".into())).is_err());
+        assert!(sub_frame(arr(vec![bulk("pong"), bulk("")])).is_err());
+    }
+
+    #[test]
+    fn unanswered_ping_means_the_link_is_dead() {
+        let mut l = Liveness::default();
+        assert!(l.idle().is_ok(), "first quiet period: send PING");
+        assert!(
+            matches!(l.idle(), Err(AppError::Disconnected(_))),
+            "second quiet period without any frame: dead"
+        );
+        let mut l = Liveness::default();
+        l.idle().unwrap();
+        l.heard(); // PONG (or any message) arrived
+        assert!(l.idle().is_ok(), "alive again, next PING allowed");
+    }
+
+    #[test]
+    fn stream_start_reports_where_it_tails_from() {
+        let src = Source::Stream {
+            key: "s".into(),
+            last: "5-0".into(),
+        };
+        let v = serde_json::to_value(src.started()).unwrap();
+        assert_eq!(
+            v,
+            json!({ "type": "started", "mode": "stream", "from": "5-0" })
+        );
+        let v = serde_json::to_value(Source::PubSub.started()).unwrap();
+        assert_eq!(v, json!({ "type": "started", "mode": "pubsub" }));
     }
 
     #[test]
@@ -780,7 +935,7 @@ mod tests {
         });
         assert!(matches!(
             rx.recv().unwrap(),
-            LiveEvent::Started { mode: "pubsub" }
+            LiveEvent::Started { mode: "pubsub", .. }
         ));
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
