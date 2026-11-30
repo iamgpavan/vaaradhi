@@ -43,6 +43,19 @@ broken when the wire protocol may be left mid-reply (Redis, MySQL).
 so a panic or hang in one driver cannot affect other connections, and drivers
 need not be `Send`.
 
+**Live views are pushed, not polled (`engine/redis_live.rs`).** Redis stream
+tail, Pub/Sub and key watch are opt-in. Each subscription gets its own
+connection on its own thread (a subscribed connection cannot run other
+commands), reuses the server's shared SSH tunnel, and sends only fixed read
+commands with user input as arguments, so read-only stays read-only. Events
+reach the UI over a Tauri `Channel`: a 1000-entry drop-oldest ring flushed every
+200 ms, with a dropped count. Key watch uses keyspace notifications only when the
+server already emits them (read with `CONFIG GET`, never `CONFIG SET`), else polls
+the one key every 2 s. `MONITOR` is not offered. Subscriptions stop on
+`live_stop`, when their session closes or is lost, or when the UI side goes away;
+the UI (`live.ts` `useLive`) stops them on pause, unmount and reconnect.
+*Why:* live data without load on the server or the webview.
+
 **Contract tests (`contract_tests.rs`).** Every driver must pass the same checks:
 unknown ops refused cleanly, read-only enforced by the driver itself, destructive
 statements stopped on writable connections, the session stays usable after errors.
