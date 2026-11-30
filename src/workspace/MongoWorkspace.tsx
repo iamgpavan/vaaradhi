@@ -117,7 +117,10 @@ function CollectionView({ client, target }: { client: SessionClient; target: Tar
           {target.db}.<b>{target.collection}</b>
         </span>
       </div>
-      {mode === "documents" && <Documents client={client} target={target} schema={schema} types={types} />}
+      {mode === "documents" && (
+        // Keyed per collection so its drafts (filter, sort, limit) are read for that collection, not carried over.
+        <Documents key={`${target.db}.${target.collection}`} client={client} target={target} schema={schema} types={types} />
+      )}
       {mode === "aggregate" && <Aggregate client={client} target={target} />}
       {mode === "schema" && <SchemaView schema={schema} />}
       {mode === "indexes" && <Indexes client={client} target={target} />}
@@ -170,7 +173,7 @@ function DocsView({ docs }: { docs: Doc[] }) {
   );
 }
 
-function Documents({ client, target, schema, types }: { client: SessionClient; target: Target; schema?: Schema; types: FieldTypes }) {
+export function Documents({ client, target, schema, types }: { client: SessionClient; target: Target; schema?: Schema; types: FieldTypes }) {
   const at = `${target.db}.${target.collection}`;
   const [filter, setFilter] = useDraft(client, `mongo:filter:${at}`, "{}");
   const [sort, setSort] = useDraft(client, `mongo:sort:${at}`, "");
@@ -192,10 +195,11 @@ function Documents({ client, target, schema, types }: { client: SessionClient; t
     }
   };
 
+  // Run what the inputs show: a restored filter draft must not sit above unfiltered results.
   useEffect(() => {
-    find("{}");
+    find(filter);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target.db, target.collection]);
+  }, []);
 
   const columns = (schema?.fields ?? []).map((f) => ({ name: f.path, type: f.types[0] }));
 
