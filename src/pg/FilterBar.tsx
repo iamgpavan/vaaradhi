@@ -129,6 +129,18 @@ export function FilterBar({ columns, onApply, allowRaw = true, state, onStateCha
           <FilterIcon size={12} /> Filter
           {count > 0 && <span className="filter-count">{count}</span>}
         </button>
+        {allowRaw && !open && !applied.raw && (
+          <button
+            className="btn ghost sm"
+            onClick={() => {
+              setShowRaw(true);
+              setOpen(true);
+            }}
+            title="Raw SQL WHERE condition"
+          >
+            <Code2 size={12} /> WHERE
+          </button>
+        )}
         {!open && count > 0 && (
           <div className="filter-chips">
             {applied.filters.map((f, i) => (
