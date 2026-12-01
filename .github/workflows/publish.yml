@@ -64,6 +64,8 @@ jobs:
           # Unsigned builds: clear the quarantine flag, or Gatekeeper blocks the first
           # launch. Signed, notarised builds need no workaround.
           QUARANTINE=""
+          # Legacy `postflight` (warns, still allowed in third-party taps): `postflight_steps`
+          # has no documented way to pass the app path to a command yet.
           case "$TITLE" in *UNSIGNED*) QUARANTINE='
             # Not notarised yet: without this, Gatekeeper blocks the first launch.
             postflight do
@@ -82,7 +84,7 @@ jobs:
             desc "Database client for Postgres, MySQL, MongoDB and Redis"
             homepage "https://github.com/$DOWNLOADS"
 
-            depends_on macos: ">= :monterey"
+            depends_on macos: :monterey
 
             app "Vaaradhi.app"
           $QUARANTINE
