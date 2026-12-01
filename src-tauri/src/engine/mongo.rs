@@ -22,6 +22,14 @@ pub async fn connect(
     s: &Secrets,
     tunnel: Option<&Tunnel>,
 ) -> AppResult<(Client, Option<LocalForward>)> {
+    if let Some(uri) = p.mongo_uri() {
+        if tunnel.is_some() {
+            return Err(AppError::Invalid(
+                "a MongoDB connection string can't be used through an SSH tunnel",
+            ));
+        }
+        return Ok((connect_uri(uri, p, s).await?, None));
+    }
     let tunneled = tunnel.is_some();
     let (host, port, forward) = match tunnel {
         Some(t) => {
@@ -66,6 +74,66 @@ pub async fn connect(
     });
     let client = Client::with_options(opts).map_err(|e| conn_err("MongoDB", e))?;
     Ok((client, forward))
+}
+
+/// Connect from a connection string (`mongodb://` or `mongodb+srv://`): the
+/// driver resolves SRV records and discovers the replica set itself. The
+/// profile's user, Keychain password and TLS mode still apply.
+async fn connect_uri(uri: &str, p: &Profile, s: &Secrets) -> AppResult<Client> {
+    Client::with_options(uri_options(uri, p, s).await?).map_err(mongo_err)
+}
+
+async fn uri_options(uri: &str, p: &Profile, s: &Secrets) -> AppResult<ClientOptions> {
+    // Validation keeps credentials out of the stored URI. Splice the username
+    // back in so the driver pairs it with the URI's authSource/authMechanism.
+    let uri = match &p.username {
+        Some(user) => with_username(uri, user),
+        None => uri.to_owned(),
+    };
+    let mut opts = tokio::time::timeout(TIMEOUT, ClientOptions::parse(&uri))
+        .await
+        .map_err(|_| conn_err("MongoDB", "timed out resolving the connection string"))?
+        .map_err(mongo_err)?;
+    opts.app_name = Some("Vaaradhi".to_owned());
+    opts.connect_timeout = Some(TIMEOUT);
+    opts.server_selection_timeout = Some(TIMEOUT);
+    if let Some(cred) = opts.credential.as_mut()
+        && cred.username.is_some()
+    {
+        cred.password = s.db_password.as_ref().map(|pw| pw.to_string());
+    }
+    // The profile's TLS mode wins (stored passwords are bound to it), but keep
+    // URI TLS options such as tlsCAFile when verifying.
+    let mut tls = match opts.tls.take() {
+        Some(Tls::Enabled(o)) => o,
+        _ => TlsOptions::default(),
+    };
+    opts.tls = Some(match p.tls {
+        TlsMode::Disable => Tls::Disabled,
+        TlsMode::VerifyFull => {
+            tls.allow_invalid_certificates = None;
+            Tls::Enabled(tls)
+        }
+        TlsMode::Require => {
+            tls.allow_invalid_certificates = Some(true);
+            Tls::Enabled(tls)
+        }
+    });
+    Ok(opts)
+}
+
+/// `scheme://hosts...` -> `scheme://<percent-encoded user>@hosts...`.
+fn with_username(uri: &str, user: &str) -> String {
+    let (scheme, rest) = uri.split_once("://").unwrap_or(("mongodb", uri));
+    let mut enc = String::with_capacity(user.len());
+    for b in user.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            enc.push(b as char);
+        } else {
+            enc.push_str(&format!("%{b:02X}"));
+        }
+    }
+    format!("{scheme}://{enc}@{rest}")
 }
 
 pub(super) fn mongo_err(e: mongodb::error::Error) -> AppError {
@@ -444,7 +512,63 @@ impl Driver for MongoDriver {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_pipeline;
+    use super::{parse_pipeline, with_username};
+
+    #[test]
+    fn username_is_spliced_in_percent_encoded() {
+        assert_eq!(
+            with_username(
+                "mongodb+srv://dev.example.net/?authSource=admin",
+                "svc@a:b/c"
+            ),
+            "mongodb+srv://svc%40a%3Ab%2Fc@dev.example.net/?authSource=admin"
+        );
+        assert_eq!(
+            with_username("mongodb://h1:27017,h2:27017", "athena-svc_1"),
+            "mongodb://athena-svc_1@h1:27017,h2:27017"
+        );
+    }
+
+    #[tokio::test]
+    async fn uri_options_keep_auth_source_and_take_the_password() {
+        use super::super::{Secrets, SshSecrets};
+        use crate::profiles::{Engine, Environment, Profile, TlsMode};
+        let p = Profile {
+            id: None,
+            name: "atlas".into(),
+            engine: Engine::Mongo,
+            environment: Environment::Dev,
+            host: "mongodb://h1:27017,h2:27017/app?replicaSet=rs0&authSource=admin".into(),
+            port: 27017,
+            database: None,
+            username: Some("svc".into()),
+            tls: TlsMode::VerifyFull,
+            read_only: true,
+            ssh: None,
+            path: None,
+            group: None,
+            favorite: false,
+        };
+        let s = Secrets {
+            db_password: Some(zeroize::Zeroizing::new("pw".into())),
+            ssh: SshSecrets {
+                password: None,
+                key_passphrase: None,
+            },
+        };
+        let o = super::uri_options(p.mongo_uri().unwrap(), &p, &s)
+            .await
+            .unwrap();
+        assert_eq!(o.hosts.len(), 2);
+        assert_eq!(o.repl_set_name.as_deref(), Some("rs0"));
+        assert_eq!(o.default_database.as_deref(), Some("app"));
+        let cred = o.credential.unwrap();
+        assert_eq!(cred.username.as_deref(), Some("svc"));
+        assert_eq!(cred.password.as_deref(), Some("pw"));
+        assert_eq!(cred.source.as_deref(), Some("admin"));
+        assert!(matches!(o.tls, Some(mongodb::options::Tls::Enabled(_))));
+        assert_eq!(o.app_name.as_deref(), Some("Vaaradhi"));
+    }
 
     #[test]
     fn pipeline_rejects_writes_anywhere() {

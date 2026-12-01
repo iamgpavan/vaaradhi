@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Plus, Search, ShieldCheck, Star } from "lucide-react";
+import { Plus, Power, Search, ShieldCheck, Star } from "lucide-react";
 import { Detail } from "./Detail";
 import { Splitter } from "./Splitter";
 import { PANES, usePaneWidth } from "./pane";
@@ -17,9 +17,10 @@ interface Props {
   onEdit: (p: Profile) => void;
   onNew: () => void;
   onToggleFavorite: (p: Profile) => void;
+  onDisconnect: (p: Profile) => void;
 }
 
-export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, onToggleFavorite }: Props) {
+export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, onToggleFavorite, onDisconnect }: Props) {
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string>();
   /** Profile to connect as soon as its detail pane is up (double-click or Enter). */
@@ -134,6 +135,19 @@ export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, 
                   <EngineIcon engine={p.engine} size="sm" />
                   <span className="conn-name" title={p.name}>{p.name}</span>
                   {connected.has(p.id!) && <span className="live-dot ok" title="Connected" />}
+                  {connected.has(p.id!) && (
+                    <button
+                      className="row-disconnect"
+                      title={`Disconnect ${p.name}`}
+                      aria-label={`Disconnect ${p.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDisconnect(p);
+                      }}
+                    >
+                      <Power size={12} />
+                    </button>
+                  )}
                   <span className="home-host muted mono" title={p.path ?? `${p.ssh ? `${p.ssh.host} → ` : ""}${p.host}`}>{p.path ?? `${p.ssh ? `${p.ssh.host} → ` : ""}${p.host}`}</span>
                   <EnvBadge env={p.environment} />
                 </div>
@@ -149,9 +163,14 @@ export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, 
           connected.has(selected.id!) ? (
             <div className="empty small-empty">
               <p className="muted">{selected.name} is connected.</p>
-              <button className="btn primary" onClick={() => onOpen(selected)}>
-                Open
-              </button>
+              <div className="inline">
+                <button className="btn primary" onClick={() => onOpen(selected)}>
+                  Open
+                </button>
+                <button className="btn" onClick={() => onDisconnect(selected)}>
+                  <Power size={12} /> Disconnect
+                </button>
+              </div>
             </div>
           ) : (
             <Detail

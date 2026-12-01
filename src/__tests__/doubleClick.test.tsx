@@ -28,7 +28,7 @@ describe("double-click to connect", () => {
     const p = profile("p1", "Orders");
     const r = render(
       <StrictMode>
-        <Home profiles={[p]} connected={new Set()} onConnected={onConnected} onOpen={noop} onEdit={noop} onNew={noop} onToggleFavorite={noop} />
+        <Home profiles={[p]} connected={new Set()} onConnected={onConnected} onOpen={noop} onEdit={noop} onNew={noop} onToggleFavorite={noop} onDisconnect={noop} />
       </StrictMode>,
     );
     const row = r.getByText("Orders").closest(".home-row")!;
@@ -46,7 +46,7 @@ describe("double-click to connect", () => {
     invoke.mockImplementation((cmd: string) => (cmd === "open_session" ? new Promise((r) => (resolve = r)) : Promise.resolve(undefined)));
     const onConnected = vi.fn();
     const p = profile("p1", "Orders");
-    const r = render(<Home profiles={[p]} connected={new Set()} onConnected={onConnected} onOpen={noop} onEdit={noop} onNew={noop} onToggleFavorite={noop} />);
+    const r = render(<Home profiles={[p]} connected={new Set()} onConnected={onConnected} onOpen={noop} onEdit={noop} onNew={noop} onToggleFavorite={noop} onDisconnect={noop} />);
     const row = r.getByText("Orders").closest(".home-row")!;
     await act(async () => {
       fireEvent.keyDown(row, { key: "Enter" });
@@ -64,7 +64,7 @@ describe("double-click to connect", () => {
     const onToggleFavorite = vi.fn();
     const onOpen = vi.fn();
     const p = profile("p1", "Orders");
-    const r = render(<Home profiles={[p]} connected={new Set(["p1"])} onConnected={noop} onOpen={onOpen} onEdit={noop} onNew={noop} onToggleFavorite={onToggleFavorite} />);
+    const r = render(<Home profiles={[p]} connected={new Set(["p1"])} onConnected={noop} onOpen={onOpen} onEdit={noop} onNew={noop} onToggleFavorite={onToggleFavorite} onDisconnect={noop} />);
     const star = r.getByTitle("Add to favorites");
     fireEvent.keyDown(star, { key: "Enter" });
     fireEvent.keyDown(star, { key: " " });
@@ -76,7 +76,7 @@ describe("double-click to connect", () => {
   it("opens a connected profile on double-click and Enter", () => {
     const onOpen = vi.fn();
     const p = profile("p1", "Orders");
-    const r = render(<Home profiles={[p]} connected={new Set(["p1"])} onConnected={noop} onOpen={onOpen} onEdit={noop} onNew={noop} onToggleFavorite={noop} />);
+    const r = render(<Home profiles={[p]} connected={new Set(["p1"])} onConnected={noop} onOpen={onOpen} onEdit={noop} onNew={noop} onToggleFavorite={noop} onDisconnect={noop} />);
     const row = r.getByText("Orders").closest(".home-row")!;
     fireEvent.doubleClick(row);
     fireEvent.keyDown(row, { key: "Enter" });

@@ -88,6 +88,14 @@ pub struct Profile {
 }
 
 impl Profile {
+    /// A MongoDB connection string typed into the host field, e.g.
+    /// `mongodb+srv://cluster0.example.net/?retryWrites=true`.
+    pub fn mongo_uri(&self) -> Option<&str> {
+        (self.engine == Engine::Mongo
+            && (self.host.starts_with("mongodb://") || self.host.starts_with("mongodb+srv://")))
+        .then_some(self.host.as_str())
+    }
+
     pub fn validated(mut self) -> AppResult<Self> {
         self.validate()?;
         Ok(self)
@@ -123,6 +131,26 @@ impl Profile {
             && (ssh.host.trim().is_empty() || ssh.username.trim().is_empty() || ssh.port == 0)
         {
             return Err(AppError::Invalid("SSH host, port and user are required"));
+        }
+        if let Some(uri) = self.mongo_uri() {
+            let rest = uri.split_once("://").map_or("", |(_, r)| r);
+            let authority = rest.split(['/', '?']).next().unwrap_or_default();
+            // Credentials belong in the User field and the Keychain, never in
+            // the profile JSON.
+            if authority.contains('@') {
+                return Err(AppError::Invalid(
+                    "put the user and password in their own fields, not in the connection string",
+                ));
+            }
+            if authority.is_empty() {
+                return Err(AppError::Invalid("connection string has no host"));
+            }
+            // SRV and replica-set discovery dial many hosts; one tunnel forward can't carry them.
+            if self.ssh.is_some() {
+                return Err(AppError::Invalid(
+                    "a MongoDB connection string can't be used through an SSH tunnel; enter one host instead",
+                ));
+            }
         }
         if self.engine == Engine::Redis
             && let Some(db) = &self.database
@@ -272,6 +300,40 @@ mod tests {
         assert_eq!(saved.path.as_deref(), Some("~/data/app.db"));
         assert!(saved.ssh.is_none());
         assert!(matches!(saved.tls, TlsMode::Disable));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn mongo_uri_host_is_accepted_without_credentials_or_tunnel() {
+        let (s, dir) = store();
+        let mut p = sample(Environment::Dev);
+        p.engine = Engine::Mongo;
+        p.host = " mongodb+srv://dev.example.mongodb.net/?retryWrites=true ".into();
+        let saved = s.upsert(p.clone()).unwrap();
+        assert_eq!(
+            saved.mongo_uri(),
+            Some("mongodb+srv://dev.example.mongodb.net/?retryWrites=true")
+        );
+
+        p.host = "mongodb+srv://svc:secret@dev.example.mongodb.net".into();
+        assert!(s.upsert(p.clone()).is_err(), "credentials in URI");
+        p.host = "mongodb://svc@h1:27017,h2:27017/app".into();
+        assert!(s.upsert(p.clone()).is_err(), "username in URI");
+        p.host = "mongodb+srv:///app".into();
+        assert!(s.upsert(p.clone()).is_err(), "no host");
+
+        p.host = "mongodb://h1:27017,h2:27017/?authSource=admin&x=a@b".into();
+        assert!(
+            s.upsert(p.clone()).is_ok(),
+            "@ outside the authority is fine"
+        );
+        p.ssh = Some(SshConfig {
+            host: "bastion".into(),
+            port: 22,
+            username: "u".into(),
+            auth: SshAuth::Agent,
+        });
+        assert!(s.upsert(p).is_err(), "URI through tunnel");
         fs::remove_dir_all(dir).unwrap();
     }
 

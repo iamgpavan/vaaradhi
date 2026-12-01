@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Droplet, House, Monitor, Moon, Plus, Square, Sun } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Droplet, House, Monitor, Moon, Plus, Power, Square, Sun } from "lucide-react";
 import { applyAppearance, applyTheme, loadAppearance, loadTheme, nextTheme, type Appearance, type Theme } from "./appearance";
 import type { SessionClient } from "./session";
 import type { Profile } from "./types";
@@ -11,10 +11,12 @@ interface Props {
   onHome: () => void;
   onSelect: (profileId: string) => void;
   onNew: () => void;
+  onDisconnect: (profileId: string) => void;
 }
 
 /** Far-left rail: Home, then one tile per open connection (⌘1–9). */
-export function Rail({ open, active, onHome, onSelect, onNew }: Props) {
+export function Rail({ open, active, onHome, onSelect, onNew, onDisconnect }: Props) {
+  const [menu, setMenu] = useState<{ id: string; name: string; x: number; y: number }>();
   const [appearance, setAppearance] = useState<Appearance>(loadAppearance);
   const toggleAppearance = () => {
     const next = appearance === "glass" ? "solid" : "glass";
@@ -42,6 +44,10 @@ export function Rail({ open, active, onHome, onSelect, onNew }: Props) {
             key={profile.id}
             className={`rail-tile env-${profile.environment} ${active === profile.id ? "active" : ""}`}
             onClick={() => onSelect(profile.id!)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setMenu({ id: profile.id!, name: profile.name, x: e.clientX, y: e.clientY });
+            }}
             title={`${profile.name}${i < 9 ? ` (⌘${i + 1})` : ""}`}
           >
             <EngineIcon engine={profile.engine} size="md" />
@@ -70,6 +76,46 @@ export function Rail({ open, active, onHome, onSelect, onNew }: Props) {
       <button className="rail-btn" onClick={onNew} title="New connection (⌘N)">
         <Plus size={17} />
       </button>
+      {menu && (
+        <ConnMenu
+          {...menu}
+          onDisconnect={() => onDisconnect(menu.id)}
+          onClose={() => setMenu(undefined)}
+        />
+      )}
     </nav>
+  );
+}
+
+/** Right-click menu on an open connection's tile. */
+function ConnMenu({ name, x, y, onDisconnect, onClose }: { name: string; x: number; y: number; onDisconnect: () => void; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const away = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) onClose();
+    };
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("mousedown", away);
+    window.addEventListener("keydown", key);
+    ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    return () => {
+      window.removeEventListener("mousedown", away);
+      window.removeEventListener("keydown", key);
+    };
+  }, [onClose]);
+  return (
+    <div ref={ref} className="tab-menu" role="menu" aria-label={name} style={{ left: x, top: Math.min(y, window.innerHeight - 80) }}>
+      <div className="tab-menu-title">{name}</div>
+      <button
+        role="menuitem"
+        className="tab-menu-text danger"
+        onClick={() => {
+          onDisconnect();
+          onClose();
+        }}
+      >
+        <Power size={11} /> Disconnect
+      </button>
+    </div>
   );
 }
