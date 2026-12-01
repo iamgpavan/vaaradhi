@@ -1,6 +1,5 @@
 //! "Test connection": open the tunnel (if any), connect, read the server version.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -21,10 +20,14 @@ pub struct ProbeResult {
 }
 
 /// Must run inside a `LocalSet`.
-pub async fn probe(p: &Profile, s: &Secrets, app_known_hosts: PathBuf) -> AppResult<ProbeResult> {
+pub async fn probe(
+    p: &Profile,
+    s: &Secrets,
+    trusted: &crate::trusted_hosts::TrustedHosts,
+) -> AppResult<ProbeResult> {
     let started = Instant::now();
     let tunnel = match &p.ssh {
-        Some(cfg) => Some(Arc::new(Tunnel::open(cfg, &s.ssh, app_known_hosts).await?)),
+        Some(cfg) => Some(Arc::new(Tunnel::open(cfg, &s.ssh, trusted).await?)),
         None => None,
     };
     let server = engine::connect(p, s, tunnel.clone())
@@ -83,7 +86,15 @@ pub(crate) mod live {
         let local = tokio::task::LocalSet::new();
         local
             .run_until(async move {
-                probe(&p, &no_secrets(), std::env::temp_dir().join("vaaradhi-kh")).await
+                probe(
+                    &p,
+                    &no_secrets(),
+                    &crate::trusted_hosts::TrustedHosts::with_key_source(
+                        &std::env::temp_dir().join("vaaradhi-kh"),
+                        Box::new(|| Ok(zeroize::Zeroizing::new([2; 32]))),
+                    ),
+                )
+                .await
             })
             .await
     }

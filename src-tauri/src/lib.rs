@@ -16,6 +16,7 @@ mod sqlite_tests;
 #[cfg(test)]
 mod ssh_tests;
 mod tls;
+mod trusted_hosts;
 mod tunnel;
 mod vault;
 
@@ -36,7 +37,7 @@ pub fn run() {
             let store = ProfileStore::new(&data_dir)?;
             app.manage(AppState {
                 profiles: Mutex::new(store),
-                known_hosts: data_dir.join("known_hosts"),
+                trusted_hosts: std::sync::Arc::new(trusted_hosts::TrustedHosts::new(&data_dir)),
                 pending_host_keys: Mutex::new(HashMap::new()),
                 sessions: Mutex::new(HashMap::new()),
                 tunnels: tokio::sync::Mutex::new(HashMap::new()),

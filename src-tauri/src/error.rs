@@ -23,7 +23,17 @@ pub enum AppError {
     #[error(
         "SSH host key has CHANGED. This may be a man-in-the-middle attack. Connection refused."
     )]
-    HostKeyChanged,
+    HostKeyChanged {
+        host: String,
+        port: u16,
+        /// Fingerprint the server presents now.
+        fingerprint: String,
+        /// Fingerprint recorded earlier.
+        old_fingerprint: String,
+        /// Where the old key was recorded: "ssh" (~/.ssh/known_hosts) or "app".
+        key_source: &'static str,
+        key: Box<russh::keys::PublicKey>,
+    },
     #[error("timed out")]
     Timeout,
     /// The connection is gone; the UI should open a fresh session.
@@ -52,7 +62,7 @@ impl AppError {
             Self::Ssh(_) => "ssh",
             Self::Connection(_) => "connection",
             Self::UnknownHostKey { .. } => "unknown_host_key",
-            Self::HostKeyChanged => "host_key_changed",
+            Self::HostKeyChanged { .. } => "host_key_changed",
             Self::Timeout => "timeout",
             Self::Disconnected(_) => "disconnected",
             Self::Cancelled => "cancelled",
@@ -66,7 +76,7 @@ impl AppError {
 // Serialize a fixed shape so inner error details stay in-process.
 impl Serialize for AppError {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let mut st = s.serialize_struct("AppError", 5)?;
+        let mut st = s.serialize_struct("AppError", 7)?;
         st.serialize_field("code", self.code())?;
         st.serialize_field("message", &self.to_string())?;
         if let Self::UnknownHostKey {
@@ -79,6 +89,21 @@ impl Serialize for AppError {
             st.serialize_field("host", host)?;
             st.serialize_field("port", port)?;
             st.serialize_field("fingerprint", fingerprint)?;
+        }
+        if let Self::HostKeyChanged {
+            host,
+            port,
+            fingerprint,
+            old_fingerprint,
+            key_source,
+            ..
+        } = self
+        {
+            st.serialize_field("host", host)?;
+            st.serialize_field("port", port)?;
+            st.serialize_field("fingerprint", fingerprint)?;
+            st.serialize_field("oldFingerprint", old_fingerprint)?;
+            st.serialize_field("source", key_source)?;
         }
         st.end()
     }

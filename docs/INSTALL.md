@@ -51,7 +51,7 @@ source repository is private.
 | Connection profiles (no secrets) | `~/Library/Application Support/com.vaaradhi.app/profiles.json` (0600) |
 | Passwords, passphrases, history key | macOS Keychain, service `com.vaaradhi.app` |
 | Query history / saved queries | `…/com.vaaradhi.app/history.enc`, `saved.enc` (AES-256-GCM) |
-| Trusted SSH host keys | `…/com.vaaradhi.app/known_hosts` (plus your `~/.ssh/known_hosts`) |
+| Trusted SSH host keys | `…/com.vaaradhi.app/known_hosts.enc` (AES-256-GCM, key in Keychain; older plain-text `known_hosts` is migrated and deleted). Your `~/.ssh/known_hosts` is also read, never written. A key you replace in Vaaradhi is accepted over the older `~/.ssh/known_hosts` entry it replaced; if that entry changes later, `~/.ssh/known_hosts` wins again |
 
 ## Uninstall
 
