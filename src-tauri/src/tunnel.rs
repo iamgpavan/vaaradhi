@@ -1,9 +1,12 @@
 //! SSH tunnels with strict host-key verification.
 //!
-//! Host keys are checked against `~/.ssh/known_hosts` first, then Vaaradhi's own
-//! known_hosts file. Unknown keys are never auto-accepted: the fingerprint is
-//! returned to the UI and the user must explicitly trust it. Changed keys are
-//! rejected outright.
+//! Host keys are checked against `~/.ssh/known_hosts` and Vaaradhi's own
+//! encrypted trusted-host store (`trusted_hosts`; rules: [`check_sources`]).
+//! Unknown keys are never auto-accepted: the fingerprint is returned to the UI
+//! and the user must explicitly trust it. A changed key is refused; the UI
+//! shows both fingerprints and the user may replace it only after owner
+//! authentication. A replacement overrides only the exact `~/.ssh/known_hosts`
+//! key it was approved against, and that file is never written.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -17,19 +20,44 @@ use zeroize::Zeroizing;
 
 use crate::error::{AppError, AppResult};
 use crate::profiles::{SshAuth, SshConfig};
+use crate::trusted_hosts::{TrustedHosts, TrustedKey};
+
+/// Where a recorded key came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeySource {
+    /// The user's `~/.ssh/known_hosts` (read-only for Vaaradhi).
+    User,
+    /// Vaaradhi's own trusted-host store.
+    App,
+}
+
+impl KeySource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "ssh",
+            Self::App => "app",
+        }
+    }
+}
 
 /// Outcome of host-key verification, captured by the handler.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum HostKeyIssue {
     Unknown(PublicKey),
-    Changed,
+    Changed {
+        new: PublicKey,
+        old: PublicKey,
+        source: KeySource,
+    },
     Certificate,
 }
 
 pub struct Verifier {
     host: String,
     port: u16,
-    app_known_hosts: PathBuf,
+    user_known_hosts: Option<PathBuf>,
+    /// Vaaradhi's trusted keys for this host, loaded before connecting.
+    app: Vec<TrustedKey>,
     issue: Arc<Mutex<Option<HostKeyIssue>>>,
 }
 
@@ -40,15 +68,71 @@ impl Verifier {
     }
 }
 
-fn user_known_hosts() -> Option<PathBuf> {
+pub fn user_known_hosts() -> Option<PathBuf> {
     home::home_dir().map(|h| h.join(".ssh/known_hosts"))
 }
 
-fn check_file(host: &str, port: u16, key: &PublicKey, path: &Path) -> Result<bool, keys::Error> {
-    if !path.exists() {
-        return Ok(false);
+/// Same-algorithm keys recorded for `host:port` in the user's file (handles
+/// hashed hosts). Unreadable or malformed files count as "no entries".
+fn user_keys(host: &str, port: u16, key: &PublicKey, path: Option<&Path>) -> Vec<PublicKey> {
+    let Some(path) = path else { return vec![] };
+    keys::known_hosts::known_host_keys_path(host, port, path)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(_, k)| k)
+        .filter(|k| k.algorithm() == key.algorithm())
+        .collect()
+}
+
+/// Verify `key` for `host:port` against `~/.ssh/known_hosts` (`user`) and
+/// Vaaradhi's trusted keys for that host (`app`).
+///
+/// - A match in `~/.ssh/known_hosts` is accepted.
+/// - A match in Vaaradhi's store is accepted only if `~/.ssh/known_hosts` has
+///   no conflicting key, or every conflicting key there is one the user
+///   explicitly overrode in Vaaradhi. If `~/.ssh/known_hosts` changed since
+///   (e.g. the user recorded a rotated key there), it wins and the change is
+///   reported.
+/// - Otherwise any conflicting key is a change; no entry at all is unknown.
+// Cold path, once per SSH handshake; boxing the error buys nothing here.
+#[allow(clippy::result_large_err)]
+pub(crate) fn check_sources(
+    host: &str,
+    port: u16,
+    key: &PublicKey,
+    user: Option<&Path>,
+    app: &[TrustedKey],
+) -> Result<(), HostKeyIssue> {
+    let changed = |old: PublicKey, source| HostKeyIssue::Changed {
+        new: key.clone(),
+        old,
+        source,
+    };
+    let user_keys = user_keys(host, port, key, user);
+    if user_keys.iter().any(|k| k == key) {
+        return Ok(());
     }
-    keys::check_known_hosts_path(host, port, key, path)
+    let app: Vec<&TrustedKey> = app
+        .iter()
+        .filter(|(k, _)| k.algorithm() == key.algorithm())
+        .collect();
+    let conflicts: Vec<PublicKey> = user_keys.into_iter().filter(|k| k != key).collect();
+    if let Some((_, overrides)) = app.iter().find(|(k, _)| k == key) {
+        return match conflicts
+            .into_iter()
+            .find(|k| !overrides.contains(&fingerprint(k)))
+        {
+            None => Ok(()),
+            Some(old) => Err(changed(old, KeySource::User)),
+        };
+    }
+    if let Some(old) = conflicts.into_iter().next() {
+        return Err(changed(old, KeySource::User));
+    }
+    if let Some((old, _)) = app.into_iter().next() {
+        return Err(changed(old.clone(), KeySource::App));
+    }
+    Err(HostKeyIssue::Unknown(key.clone()))
 }
 
 impl client::Handler for Verifier {
@@ -61,18 +145,16 @@ impl client::Handler for Verifier {
         let PublicKeyOrCertificate::PublicKey { key, .. } = server_key else {
             return self.record(HostKeyIssue::Certificate);
         };
-        let paths = user_known_hosts()
-            .into_iter()
-            .chain([self.app_known_hosts.clone()]);
-        for path in paths {
-            match check_file(&self.host, self.port, key, &path) {
-                Ok(true) => return Ok(true),
-                Ok(false) => {}
-                Err(keys::Error::KeyChanged { .. }) => return self.record(HostKeyIssue::Changed),
-                Err(_) => {}
-            }
+        match check_sources(
+            &self.host,
+            self.port,
+            key,
+            self.user_known_hosts.as_deref(),
+            &self.app,
+        ) {
+            Ok(()) => Ok(true),
+            Err(issue) => self.record(issue),
         }
-        self.record(HostKeyIssue::Unknown(key.clone()))
     }
 }
 
@@ -96,13 +178,23 @@ impl Tunnel {
     pub async fn open(
         cfg: &SshConfig,
         secrets: &SshSecrets,
-        app_known_hosts: PathBuf,
+        trusted: &TrustedHosts,
     ) -> AppResult<Self> {
+        // Fail closed: if the store cannot be read, no key can be verified.
+        let app = trusted.lookup(&cfg.host, cfg.port).map_err(|e| {
+            AppError::Ssh(format!(
+                "could not read Vaaradhi's trusted SSH host keys ({e}). If the Keychain \
+                 prompt was denied, try again; if the file is damaged, delete \
+                 known_hosts.enc in ~/Library/Application Support/com.vaaradhi.app and \
+                 re-approve your hosts"
+            ))
+        })?;
         let issue = Arc::new(Mutex::new(None));
         let verifier = Verifier {
             host: cfg.host.clone(),
             port: cfg.port,
-            app_known_hosts,
+            user_known_hosts: user_known_hosts(),
+            app,
             issue: issue.clone(),
         };
         let config = Arc::new(client::Config {
@@ -111,26 +203,34 @@ impl Tunnel {
             ..Default::default()
         });
 
-        let mut handle =
-            match client::connect(config, (cfg.host.as_str(), cfg.port), verifier).await {
-                Ok(h) => h,
-                Err(e) => {
-                    let recorded = issue.lock().expect("issue lock").clone();
-                    return Err(match recorded {
-                        Some(HostKeyIssue::Unknown(key)) => AppError::UnknownHostKey {
-                            host: cfg.host.clone(),
-                            port: cfg.port,
-                            fingerprint: fingerprint(&key),
-                            key: Box::new(key),
-                        },
-                        Some(HostKeyIssue::Changed) => AppError::HostKeyChanged,
-                        Some(HostKeyIssue::Certificate) => {
-                            AppError::Ssh("SSH host certificates are not supported yet".into())
-                        }
-                        None => AppError::Ssh(format!("could not reach SSH host: {e}")),
-                    });
-                }
-            };
+        let mut handle = match client::connect(config, (cfg.host.as_str(), cfg.port), verifier)
+            .await
+        {
+            Ok(h) => h,
+            Err(e) => {
+                let recorded = issue.lock().expect("issue lock").clone();
+                return Err(match recorded {
+                    Some(HostKeyIssue::Unknown(key)) => AppError::UnknownHostKey {
+                        host: cfg.host.clone(),
+                        port: cfg.port,
+                        fingerprint: fingerprint(&key),
+                        key: Box::new(key),
+                    },
+                    Some(HostKeyIssue::Changed { new, old, source }) => AppError::HostKeyChanged {
+                        host: cfg.host.clone(),
+                        port: cfg.port,
+                        fingerprint: fingerprint(&new),
+                        old_fingerprint: fingerprint(&old),
+                        key_source: source.as_str(),
+                        key: Box::new(new),
+                    },
+                    Some(HostKeyIssue::Certificate) => {
+                        AppError::Ssh("SSH host certificates are not supported yet".into())
+                    }
+                    None => AppError::Ssh(format!("could not reach SSH host: {e}")),
+                });
+            }
+        };
 
         authenticate(&mut handle, cfg, secrets).await?;
         Ok(Self {
@@ -329,14 +429,150 @@ pub fn expand_home(path: &Path) -> PathBuf {
     }
 }
 
-/// Persist a user-approved host key to Vaaradhi's own known_hosts file.
-pub fn trust(host: &str, port: u16, key: &PublicKey, app_known_hosts: &Path) -> AppResult<()> {
-    keys::known_hosts::learn_known_hosts_path(host, port, key, app_known_hosts)
-        .map_err(|_| AppError::Ssh("could not save host key".into()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(app_known_hosts, std::fs::Permissions::from_mode(0o600))?;
+/// Replace the key Vaaradhi trusts for `host:port` with a user-approved one.
+/// Keys in `user_known_hosts` that conflict right now are recorded as
+/// overridden, so only those exact keys are overridden; any later change to
+/// that file takes precedence again. `user_known_hosts` is never written.
+pub fn replace(
+    host: &str,
+    port: u16,
+    key: &PublicKey,
+    trusted: &TrustedHosts,
+    user_known_hosts: Option<&Path>,
+) -> AppResult<()> {
+    let mut overridden: Vec<String> = user_keys(host, port, key, user_known_hosts)
+        .iter()
+        .filter(|k| *k != key)
+        .map(fingerprint)
+        .collect();
+    overridden.sort();
+    overridden.dedup();
+    trusted.replace(host, port, key, overridden)
+}
+
+#[cfg(test)]
+mod host_key_tests {
+    use super::*;
+    use russh::keys::{Algorithm, PrivateKey};
+
+    fn key() -> PublicKey {
+        PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)
+            .unwrap()
+            .public_key()
+            .clone()
     }
-    Ok(())
+
+    fn dir() -> PathBuf {
+        let d = std::env::temp_dir().join(format!("vaaradhi-kh-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn store(dir: &Path) -> TrustedHosts {
+        TrustedHosts::with_key_source(dir, Box::new(|| Ok(Zeroizing::new([9; 32]))))
+    }
+
+    /// Write an entry to a fake `~/.ssh/known_hosts`, as `ssh` would.
+    fn learn(path: &Path, host: &str, port: u16, key: &PublicKey) {
+        keys::known_hosts::learn_known_hosts_path(host, port, key, path).unwrap();
+    }
+
+    #[allow(clippy::result_large_err)]
+    fn check(
+        host: &str,
+        port: u16,
+        key: &PublicKey,
+        user: &Path,
+        app: &TrustedHosts,
+    ) -> Result<(), HostKeyIssue> {
+        check_sources(
+            host,
+            port,
+            key,
+            Some(user),
+            &app.lookup(host, port).unwrap(),
+        )
+    }
+
+    fn changed_from(r: Result<(), HostKeyIssue>) -> (PublicKey, KeySource) {
+        match r {
+            Err(HostKeyIssue::Changed { old, source, .. }) => (old, source),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn user_match_is_accepted() {
+        let d = dir();
+        let (user, app) = (d.join("user"), store(&d));
+        let k = key();
+        learn(&user, "h", 22, &k);
+        app.trust("h", 22, &key()).unwrap();
+        assert!(check("h", 22, &k, &user, &app).is_ok());
+    }
+
+    #[test]
+    fn plain_app_trust_does_not_override_conflicting_user_key() {
+        let d = dir();
+        let (user, app) = (d.join("user"), store(&d));
+        let (stale, real) = (key(), key());
+        learn(&user, "h", 22, &stale);
+        app.trust("h", 22, &real).unwrap();
+        let (old, source) = changed_from(check("h", 22, &real, &user, &app));
+        assert_eq!((old, source), (stale, KeySource::User));
+    }
+
+    #[test]
+    fn replace_overrides_only_the_stale_user_key_it_saw() {
+        let d = dir();
+        let (user, app) = (d.join("user"), store(&d));
+        let (stale, real) = (key(), key());
+        learn(&user, "db.example", 2200, &stale);
+        let before = std::fs::read(&user).unwrap();
+        let (old, source) = changed_from(check("db.example", 2200, &real, &user, &app));
+        assert_eq!((old, source), (stale.clone(), KeySource::User));
+
+        // Replacing never writes ~/.ssh, and is enough to connect.
+        replace("db.example", 2200, &real, &app, Some(&user)).unwrap();
+        assert_eq!(std::fs::read(&user).unwrap(), before);
+        assert!(check("db.example", 2200, &real, &user, &app).is_ok());
+
+        // The user later records a rotated key in ~/.ssh: it wins again.
+        let rotated = key();
+        learn(&user, "db.example", 2200, &rotated);
+        let (old, source) = changed_from(check("db.example", 2200, &real, &user, &app));
+        assert_eq!((old, source), (rotated.clone(), KeySource::User));
+        assert!(check("db.example", 2200, &rotated, &user, &app).is_ok());
+    }
+
+    #[test]
+    fn app_conflict_without_user_entry_is_a_change_from_app() {
+        let d = dir();
+        let (user, app) = (d.join("user"), store(&d));
+        let (old_key, new_key) = (key(), key());
+        app.trust("h", 22, &old_key).unwrap();
+        let (old, source) = changed_from(check("h", 22, &new_key, &user, &app));
+        assert_eq!((old, source), (old_key, KeySource::App));
+        replace("h", 22, &new_key, &app, Some(&user)).unwrap();
+        assert!(check("h", 22, &new_key, &user, &app).is_ok());
+        assert_eq!(app.lookup("h", 22).unwrap(), vec![(new_key, vec![])]);
+    }
+
+    #[test]
+    fn unknown_when_no_entry_and_other_algorithms_ignored() {
+        let d = dir();
+        let (user, app) = (d.join("user"), store(&d));
+        let ecdsa = PrivateKey::random(
+            &mut rand::rng(),
+            Algorithm::Ecdsa {
+                curve: russh::keys::EcdsaCurve::NistP256,
+            },
+        )
+        .unwrap();
+        app.trust("h", 22, ecdsa.public_key()).unwrap();
+        assert!(matches!(
+            check("h", 22, &key(), &user, &app),
+            Err(HostKeyIssue::Unknown(_))
+        ));
+    }
 }

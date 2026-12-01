@@ -17,6 +17,7 @@ use crate::engine::Secrets;
 use crate::error::AppError;
 use crate::profiles::{Engine, Environment, Profile, ProfileStore, SshAuth, SshConfig, TlsMode};
 use crate::session::{self, Request};
+use crate::trusted_hosts::TrustedHosts;
 use crate::tunnel::{self, SshSecrets};
 
 #[derive(Clone)]
@@ -86,10 +87,14 @@ async fn start_server() -> (u16, russh::keys::PublicKey, Arc<AtomicUsize>) {
     (port, public, connections)
 }
 
+fn trusted(dir: &std::path::Path) -> TrustedHosts {
+    TrustedHosts::with_key_source(dir, Box::new(|| Ok(zeroize::Zeroizing::new([4; 32]))))
+}
+
 fn state(dir: &std::path::Path) -> AppState {
     AppState {
         profiles: Mutex::new(ProfileStore::new(dir).unwrap()),
-        known_hosts: dir.join("known_hosts"),
+        trusted_hosts: Arc::new(trusted(dir)),
         pending_host_keys: Mutex::new(HashMap::new()),
         sessions: Mutex::new(HashMap::new()),
         tunnels: tokio::sync::Mutex::new(HashMap::new()),
@@ -171,10 +176,17 @@ async fn unknown_key_then_trusted_then_shared_and_released() {
         panic!("{err}")
     };
     assert_eq!(fingerprint, tunnel::fingerprint(&host_key));
-    assert!(!st.known_hosts.exists());
+    assert!(
+        st.trusted_hosts
+            .lookup("127.0.0.1", port)
+            .unwrap()
+            .is_empty()
+    );
 
     // 2. Wrong password is rejected even once the key is trusted.
-    tunnel::trust("127.0.0.1", port, &host_key, &st.known_hosts).unwrap();
+    st.trusted_hosts
+        .trust("127.0.0.1", port, &host_key)
+        .unwrap();
     let err = shared_tunnel(&st, &p, &secrets("wrong"))
         .await
         .err()
@@ -209,21 +221,58 @@ async fn unknown_key_then_trusted_then_shared_and_released() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn changed_host_key_is_refused_and_not_trustable() {
+async fn changed_host_key_is_refused_until_replaced() {
     crate::tls::install_default_provider();
     let dir = tmpdir();
     let st = state(&dir);
-    let (port, _real_key, _) = start_server().await;
+    let (port, real_key, _) = start_server().await;
     // Pretend we previously trusted a different key for this host:port.
     let other = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
-    tunnel::trust("127.0.0.1", port, other.public_key(), &st.known_hosts).unwrap();
+    st.trusted_hosts
+        .trust("127.0.0.1", port, other.public_key())
+        .unwrap();
+    // An unrelated host's entry must survive the replacement.
+    st.trusted_hosts
+        .trust("10.0.0.9", 2222, other.public_key())
+        .unwrap();
 
+    // 1. Refused, with both fingerprints, and held pending as a change.
     let err = shared_tunnel(&st, &redis_via_ssh(port), &secrets("s3cret"))
         .await
         .err()
         .unwrap();
-    assert!(matches!(err, AppError::HostKeyChanged), "{err}");
-    assert!(st.pending_host_keys.lock().unwrap().is_empty());
+    let AppError::HostKeyChanged {
+        fingerprint,
+        old_fingerprint,
+        key_source,
+        ..
+    } = &err
+    else {
+        panic!("{err}")
+    };
+    assert_eq!(*fingerprint, tunnel::fingerprint(&real_key));
+    assert_eq!(*old_fingerprint, tunnel::fingerprint(other.public_key()));
+    assert_eq!(*key_source, "app");
+    let json = serde_json::to_value(&err).unwrap();
+    assert_eq!(json["code"], "host_key_changed");
+    assert_eq!(json["oldFingerprint"], *old_fingerprint);
+    assert!(json.get("key").is_none());
+    {
+        let pending = st.pending_host_keys.lock().unwrap();
+        let (pk, changed) = pending.get(&("127.0.0.1".into(), port)).unwrap();
+        assert!(*changed && *pk == real_key);
+    }
+
+    // 2. Replacing leaves exactly the new key for this host, others untouched.
+    tunnel::replace("127.0.0.1", port, &real_key, &st.trusted_hosts, None).unwrap();
+    assert_eq!(
+        st.trusted_hosts.lookup("127.0.0.1", port).unwrap(),
+        vec![(real_key.clone(), vec![])]
+    );
+    assert_eq!(st.trusted_hosts.lookup("10.0.0.9", 2222).unwrap().len(), 1);
+    shared_tunnel(&st, &redis_via_ssh(port), &secrets("s3cret"))
+        .await
+        .unwrap();
 }
 
 // ---------- TLS interception (MITM) ----------
@@ -289,10 +338,10 @@ async fn open_tunnel() -> tunnel::Tunnel {
     crate::tls::install_default_provider();
     let dir = tmpdir();
     let (port, key, _) = start_server().await;
-    let known_hosts = dir.join("known_hosts");
-    tunnel::trust("127.0.0.1", port, &key, &known_hosts).unwrap();
+    let trusted = trusted(&dir);
+    trusted.trust("127.0.0.1", port, &key).unwrap();
     let cfg = redis_via_ssh(port).ssh.unwrap();
-    tunnel::Tunnel::open(&cfg, &secrets("s3cret").ssh, known_hosts)
+    tunnel::Tunnel::open(&cfg, &secrets("s3cret").ssh, &trusted)
         .await
         .unwrap()
 }

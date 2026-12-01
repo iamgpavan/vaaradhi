@@ -14,6 +14,10 @@ export interface ApiError {
   host?: string;
   port?: number;
   fingerprint?: string;
+  /** host_key_changed: the fingerprint recorded earlier. */
+  oldFingerprint?: string;
+  /** host_key_changed: where the old key was recorded. */
+  source?: "ssh" | "app";
 }
 
 export interface SessionInfo {

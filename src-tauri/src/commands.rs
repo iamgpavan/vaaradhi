@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -27,9 +26,11 @@ const MAX_LIVE: usize = 8;
 
 pub struct AppState {
     pub profiles: Mutex<ProfileStore>,
-    pub known_hosts: PathBuf,
+    /// Vaaradhi's own trusted SSH host keys (encrypted).
+    pub trusted_hosts: Arc<crate::trusted_hosts::TrustedHosts>,
     /// Host keys seen during a failed connect, awaiting explicit user trust.
-    pub pending_host_keys: Mutex<HashMap<(String, u16), PublicKey>>,
+    /// The flag is true when the key replaces a different recorded one.
+    pub pending_host_keys: Mutex<HashMap<(String, u16), (PublicKey, bool)>>,
     pub sessions: Mutex<HashMap<Uuid, SessionEntry>>,
     /// One SSH tunnel per server, shared by its sessions. Weak, so a tunnel
     /// closes when its last session does. Keyed by profile and SSH settings, so
@@ -354,14 +355,22 @@ fn reusable_secret_ids(saved: Option<&Profile>, p: &Profile) -> (Option<Uuid>, O
     )
 }
 
-/// Remember an unknown host key so the user can approve it with `trust_host_key`.
+/// Remember an unknown or changed host key so the user can approve it with
+/// `trust_host_key`.
 fn remember_host_key(state: &AppState, err: AppError) -> AppError {
-    if let AppError::UnknownHostKey {
-        host, port, key, ..
-    } = &err
-        && let Ok(mut pending) = lock(&state.pending_host_keys)
+    let pending = match &err {
+        AppError::UnknownHostKey {
+            host, port, key, ..
+        } => Some((host, *port, key, false)),
+        AppError::HostKeyChanged {
+            host, port, key, ..
+        } => Some((host, *port, key, true)),
+        _ => None,
+    };
+    if let Some((host, port, key, changed)) = pending
+        && let Ok(mut map) = lock(&state.pending_host_keys)
     {
-        pending.insert((host.clone(), *port), (**key).clone());
+        map.insert((host.clone(), port), ((**key).clone(), changed));
     }
     err
 }
@@ -385,7 +394,7 @@ pub async fn test_connection(
             .is_some_and(|s| s.environment == Environment::Prod);
     require_owner(&state, reads_prod_secrets).await?;
     let resolved = resolve_for(db_id, ssh_id, &secrets.unwrap_or_default())?;
-    let known_hosts = state.known_hosts.clone();
+    let trusted_hosts = state.trusted_hosts.clone();
 
     // Dedicated single-thread runtime + LocalSet: drivers need not be Send.
     let run = tauri::async_runtime::spawn_blocking(move || {
@@ -393,7 +402,7 @@ pub async fn test_connection(
             .enable_all()
             .build()?;
         let local = tokio::task::LocalSet::new();
-        let probe = probe::probe(&profile, &resolved, known_hosts);
+        let probe = probe::probe(&profile, &resolved, &trusted_hosts);
         Ok::<_, AppError>(local.block_on(&rt, tokio::time::timeout(Duration::from_secs(25), probe)))
     });
     match run
@@ -407,20 +416,43 @@ pub async fn test_connection(
 
 /// Trust a host key previously surfaced by a connect attempt. The fingerprint the
 /// user approved must match the key actually seen, so the UI cannot inject keys.
+/// Replacing a changed key also requires owner authentication.
 #[tauri::command]
-pub fn trust_host_key(
-    state: State<AppState>,
+pub async fn trust_host_key(
+    state: State<'_, AppState>,
     host: String,
     port: u16,
     fingerprint: String,
 ) -> AppResult<()> {
-    let key = lock(&state.pending_host_keys)?
-        .remove(&(host.clone(), port))
+    let slot = (host.clone(), port);
+    let (key, changed) = lock(&state.pending_host_keys)?
+        .get(&slot)
+        .cloned()
         .ok_or(AppError::Invalid("no pending host key for this host"))?;
     if tunnel::fingerprint(&key) != fingerprint {
+        lock(&state.pending_host_keys)?.remove(&slot);
         return Err(AppError::Invalid("fingerprint mismatch"));
     }
-    tunnel::trust(&host, port, &key, &state.known_hosts)
+    if changed {
+        // Always prompt: a changed key is the man-in-the-middle case. A
+        // cancelled prompt leaves the key pending so the user can retry.
+        crate::auth::authenticate("replace a changed SSH host key").await?;
+    }
+    // Only the key that was checked (and authenticated for) may be saved.
+    match lock(&state.pending_host_keys)?.remove(&slot) {
+        Some((k, c)) if k == key && c == changed => {}
+        _ => {
+            return Err(AppError::Invalid(
+                "host key changed while confirming; reconnect",
+            ));
+        }
+    }
+    if changed {
+        let user = tunnel::user_known_hosts();
+        tunnel::replace(&host, port, &key, &state.trusted_hosts, user.as_deref())
+    } else {
+        state.trusted_hosts.trust(&host, port, &key)
+    }
 }
 
 #[derive(Serialize)]
@@ -462,7 +494,7 @@ pub(crate) async fn shared_tunnel(
         return Ok(Some(t));
     }
     let t = Arc::new(
-        Tunnel::open(cfg, &secrets.ssh, state.known_hosts.clone())
+        Tunnel::open(cfg, &secrets.ssh, &state.trusted_hosts)
             .await
             .map_err(|e| remember_host_key(state, e))?,
     );
@@ -841,7 +873,10 @@ mod idle_tests {
         let dir = std::env::temp_dir().join(format!("vaaradhi-idle-{}", Uuid::new_v4()));
         AppState {
             profiles: Mutex::new(ProfileStore::new(&dir).unwrap()),
-            known_hosts: dir.join("known_hosts"),
+            trusted_hosts: Arc::new(crate::trusted_hosts::TrustedHosts::with_key_source(
+                &dir,
+                Box::new(|| Ok(zeroize::Zeroizing::new([1; 32]))),
+            )),
             pending_host_keys: Mutex::new(HashMap::new()),
             sessions: Mutex::new(HashMap::new()),
             tunnels: tokio::sync::Mutex::new(HashMap::new()),

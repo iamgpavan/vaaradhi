@@ -315,6 +315,13 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .status.hostkey p { margin: 0; color: var(--text-2); }
 .fingerprint { font: 12px/1.4 var(--font-mono); padding: 8px 10px; border-radius: var(--radius-s); background: var(--bg); border: 1px solid var(--line); word-break: break-all; }
 .hostkey-actions { display: flex; justify-content: flex-end; }
+.status.hostkey.critical { background: var(--danger-soft); border-color: var(--danger); font-weight: normal; }
+.status.hostkey.critical .hostkey-head { color: var(--danger); }
+.hostkey-label { font-size: var(--fs-sm); color: var(--muted); margin-bottom: -4px; }
+.hostkey-confirm { display: flex; align-items: center; gap: 8px; font-size: var(--fs-md); }
+.hostkey-actions { align-items: center; gap: 12px; }
+.hostkey-note { margin-right: auto; font-size: var(--fs-sm); color: var(--muted); }
+.hostkey-error { color: var(--danger); font-size: var(--fs-sm); }
 .spin { animation: spin 0.8s linear infinite; }
 
 /* ---------- Detail ---------- */

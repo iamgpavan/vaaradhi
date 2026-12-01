@@ -16,7 +16,7 @@
 | Malicious content in query results (XSS into webview) | React escaping, no `dangerouslySetInnerHTML`, strict CSP, no remote origins |
 | Compromised webview calls backend to exfiltrate secrets | No command returns secrets; capability allowlist; backend validates every input |
 | Secrets leaked via logs / crash reports | No secret or query logging; generic IPC errors; no telemetry |
-| MITM on SSH | Strict known_hosts verification, no auto-accept |
+| MITM on SSH | Strict known_hosts verification, no auto-accept. A changed host key is refused; replacing it needs both fingerprints shown, an explicit "I verified" confirmation, and owner authentication (Touch ID / password) every time. Only Vaaradhi's own trusted-host store is written (encrypted, Keychain key; a tampered store is refused, fail closed), never `~/.ssh/known_hosts`; a replacement overrides only the exact `~/.ssh` key it was approved against, so a key later rotated there (e.g. after a host-key leak) takes precedence again |
 | MITM on DB connection | New profiles default to `verify-full`; the form warns that `require` (encrypt, no certificate check) lets an on-path attacker impersonate the server and capture the password. Through SSH, `verify-full` still checks the real host name: MySQL via a TLS host-name override, MongoDB by having the forwarder run TLS itself |
 | Another local process / user rides an open SSH forward | Loopback forwards (MySQL, MongoDB) relay only connections whose other end is a socket owned by Vaaradhi; anything else is dropped |
 | Compromised webview uses "Test connection" to guess passwords | `test_connection` is limited to 10 attempts per minute |
