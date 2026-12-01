@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircle2, Loader2, ShieldAlert, XCircle } from "lucide-react";
 import { api, asApiError } from "./api";
 import type { ConnectionTestState } from "./useConnectionTest";
@@ -13,6 +13,12 @@ export function TestStatus({
   const [trusting, setTrusting] = useState(false);
   const [verified, setVerified] = useState(false);
   const [trustError, setTrustError] = useState<string | null>(null);
+  // A confirmation is for one specific key: reset it when the key shown changes.
+  const shownKey = state.kind === "error" ? state.error.fingerprint : undefined;
+  useEffect(() => {
+    setVerified(false);
+    setTrustError(null);
+  }, [shownKey]);
 
   if (state.kind === "idle") return null;
   if (state.kind === "running")

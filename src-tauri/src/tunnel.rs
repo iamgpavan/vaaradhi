@@ -181,7 +181,14 @@ impl Tunnel {
         trusted: &TrustedHosts,
     ) -> AppResult<Self> {
         // Fail closed: if the store cannot be read, no key can be verified.
-        let app = trusted.lookup(&cfg.host, cfg.port)?;
+        let app = trusted.lookup(&cfg.host, cfg.port).map_err(|e| {
+            AppError::Ssh(format!(
+                "could not read Vaaradhi's trusted SSH host keys ({e}). If the Keychain \
+                 prompt was denied, try again; if the file is damaged, delete \
+                 known_hosts.enc in ~/Library/Application Support/com.vaaradhi.app and \
+                 re-approve your hosts"
+            ))
+        })?;
         let issue = Arc::new(Mutex::new(None));
         let verifier = Verifier {
             host: cfg.host.clone(),

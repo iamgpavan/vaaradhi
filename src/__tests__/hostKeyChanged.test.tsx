@@ -58,4 +58,18 @@ describe("changed SSH host key", () => {
     await waitFor(() => expect(r.getByText("authentication cancelled")).toBeTruthy());
     expect(onRetry).not.toHaveBeenCalled();
   });
+
+  it("clears the confirmation when a different key is shown", () => {
+    const r = render(<TestStatus state={changed} onRetry={vi.fn()} />);
+    fireEvent.click(r.getByRole("checkbox"));
+    r.rerender(
+      <TestStatus
+        state={{ ...changed, error: { ...changed.error, fingerprint: "SHA256:other" } }}
+        onRetry={vi.fn()}
+      />,
+    );
+    expect((r.getByRole("checkbox") as HTMLInputElement).checked).toBe(false);
+    const button = r.getByRole("button", { name: /Replace key and connect/ }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+  });
 });
