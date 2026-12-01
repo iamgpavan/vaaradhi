@@ -71,4 +71,22 @@ describe("connection form TLS", () => {
     fireEvent.change(screen.getByDisplayValue("Verify certificate and hostname"), { target: { value: "require" } });
     expect(screen.getByText(/pose as this server and capture the password/)).toBeTruthy();
   });
+
+  it("pasting a mongodb+srv URI turns TLS back on and moves credentials out", () => {
+    sheet();
+    fireEvent.click(screen.getByText("MongoDB"));
+    fireEvent.change(screen.getByDisplayValue("Verify certificate and hostname"), { target: { value: "disable" } });
+    fireEvent.change(screen.getByPlaceholderText(/mongodb\+srv/), { target: { value: "mongodb+srv://svc:pw@dev.example.net/?retryWrites=true" } });
+    expect((screen.getByDisplayValue("Verify certificate and hostname") as HTMLSelectElement).value).toBe("verify-full");
+    expect(screen.getByDisplayValue("mongodb+srv://dev.example.net/?retryWrites=true")).toBeTruthy();
+    expect(screen.getByDisplayValue("svc")).toBeTruthy();
+  });
+
+  it("warns when a mongodb+srv profile has TLS off", () => {
+    sheet();
+    fireEvent.click(screen.getByText("MongoDB"));
+    fireEvent.change(screen.getByPlaceholderText(/mongodb\+srv/), { target: { value: "mongodb+srv://dev.example.net" } });
+    fireEvent.change(screen.getByDisplayValue("Verify certificate and hostname"), { target: { value: "disable" } });
+    expect(screen.getByText(/require TLS and reset connections/)).toBeTruthy();
+  });
 });

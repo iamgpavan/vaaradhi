@@ -80,6 +80,8 @@ export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDele
     setP((cur) => ({
       ...cur,
       host: u.host,
+      // SRV (Atlas) servers only accept TLS and reset plaintext connections.
+      tls: u.host.startsWith("mongodb+srv://") && cur.tls === "disable" ? "verify-full" : cur.tls,
       username: u.username ?? cur.username,
       database: cur.database || u.database,
     }));
@@ -235,6 +237,9 @@ export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDele
                 <option value="disable">Off</option>
               </select>
             </Row>
+            {mongoUri && p.host.trim().startsWith("mongodb+srv://") && p.tls === "disable" && (
+              <p className="hint warn">mongodb+srv servers (such as Atlas) require TLS and reset connections without it.</p>
+            )}
             {p.tls !== "verify-full" && (
               <p className="hint warn">
                 {p.tls === "require"
