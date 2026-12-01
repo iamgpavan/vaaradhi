@@ -155,7 +155,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <Rail open={railItems} active={view} onHome={() => setView("home")} onSelect={setView} onNew={() => setSheet({})} />
+      <Rail open={railItems} active={view} onHome={() => setView("home")} onSelect={setView} onNew={() => setSheet({})} onDisconnect={disconnect} />
 
       <main className="main">
         {error && (
@@ -176,6 +176,7 @@ export default function App() {
               onEdit={(p) => setSheet({ profile: p })}
               onNew={() => setSheet({})}
               onToggleFavorite={toggleFavorite}
+              onDisconnect={(p) => p.id && disconnect(p.id)}
             />
           </ErrorBoundary>
         )}
