@@ -5,6 +5,7 @@ import { TestStatus } from "./TestStatus";
 import { useConnectionTest } from "./useConnectionTest";
 import { EngineIcon, EnvBadge } from "./ui";
 import { ENGINE_LABEL, type Profile } from "./types";
+import { isMongoUri } from "./mongoUri";
 
 const TLS_LABEL = { "verify-full": "Verified", require: "Encrypted, unverified", disable: "Off" } as const;
 const SSH_AUTH_LABEL = { agent: "SSH agent", key: "Key file", password: "Password" } as const;
@@ -95,7 +96,7 @@ export function Detail({ profile: p, onEdit, onConnected, autoConnect, onAutoCon
         {p.path ? (
           <Fact icon={<Plug size={14} />} label="File" value={p.path} mono />
         ) : (
-          <Fact icon={<Plug size={14} />} label="Server" value={`${p.host}:${p.port}`} mono />
+          <Fact icon={<Plug size={14} />} label="Server" value={p.engine === "mongo" && isMongoUri(p.host) ? p.host : `${p.host}:${p.port}`} mono />
         )}
         {p.database && <Fact label="Database" value={p.database} mono />}
         {p.username && <Fact label="User" value={p.username} mono />}

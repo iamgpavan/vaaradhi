@@ -4,6 +4,7 @@ import { api, asApiError } from "./api";
 import { TestStatus } from "./TestStatus";
 import { useConnectionTest } from "./useConnectionTest";
 import { EngineIcon } from "./ui";
+import { isMongoUri, splitMongoUri } from "./mongoUri";
 import {
   DEFAULT_PORT,
   ENGINE_LABEL,
@@ -70,6 +71,21 @@ export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDele
       ssh: { ...(cur.ssh ?? { host: "", port: 22, username: "", auth: { method: "agent" } }), ...patch },
     }));
   };
+  // A pasted MongoDB connection string: user and password move to their own
+  // fields so the password lands in the Keychain, not the saved profile.
+  const setHost = (raw: string) => {
+    if (p.engine !== "mongo" || !isMongoUri(raw)) return set("host", raw);
+    const u = splitMongoUri(raw);
+    test.reset();
+    setP((cur) => ({
+      ...cur,
+      host: u.host,
+      username: u.username ?? cur.username,
+      database: cur.database || u.database,
+    }));
+    if (u.password !== undefined) setSecrets((sec) => ({ ...sec, dbPassword: u.password }));
+  };
+  const mongoUri = p.engine === "mongo" && isMongoUri(p.host);
   const effective = (): Profile => ({ ...p, readOnly: isProd || p.readOnly });
 
   async function submit(e: FormEvent) {
@@ -190,10 +206,13 @@ export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDele
           <Section icon={<Plug size={13} />} title="Server">
             <Row label="Host">
               <div className="inline">
-                <input className="grow" value={p.host} onChange={(e) => set("host", e.target.value)} placeholder="db.internal" required spellCheck={false} />
-                <input className="port" type="number" value={p.port} onChange={(e) => set("port", Number(e.target.value))} min={1} max={65535} required aria-label="Port" />
+                <input className="grow" value={p.host} onChange={(e) => setHost(e.target.value)} placeholder={p.engine === "mongo" ? "db.internal or mongodb+srv://…" : "db.internal"} required spellCheck={false} />
+                <input className="port" type="number" value={p.port} onChange={(e) => set("port", Number(e.target.value))} min={1} max={65535} required aria-label="Port" disabled={mongoUri} title={mongoUri ? "Taken from the connection string" : undefined} />
               </div>
             </Row>
+            {mongoUri && p.ssh && (
+              <p className="hint warn">A connection string can’t go through an SSH tunnel. Enter a single host instead, or turn the tunnel off.</p>
+            )}
             <Row label={form.databaseLabel ?? "Database"}>
               <input
                 value={p.database ?? ""}
