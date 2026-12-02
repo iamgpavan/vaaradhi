@@ -215,4 +215,28 @@ describe("multi-database sidebar", () => {
     expect(row(v, "app_orders").querySelector(".tree-count")?.textContent).toBe("1.2M");
     expect(row(v, "app_users").querySelector(".tree-count")).toBeNull();
   });
+
+  it("pins a database to the top and remembers it; only problems get a dot", async () => {
+    let v!: ReturnType<typeof render>;
+    await act(async () => {
+      v = mount();
+    });
+    const roots = () => [...v.container.querySelectorAll(".tree-item.kind-database .tree-name")].map((n) => n.textContent);
+    expect(roots()).toEqual(["app", "shop"]);
+    // Not opened yet: muted, and no status dot anywhere while connections are fine.
+    expect(row(v, "shop").classList.contains("dim")).toBe(true);
+    expect(row(v, "app").classList.contains("dim")).toBe(false);
+    expect(v.container.querySelector(".tree-conn")).toBeNull();
+    await act(async () => {
+      fireEvent.click(row(v, "shop").querySelector('[aria-label="Pin to top"]')!);
+    });
+    expect(roots()).toEqual(["shop", "app"]);
+    expect(row(v, "shop").querySelector(".tree-pin")).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem("vaaradhi.pinned.v1")!).p1).toEqual(["shop"]);
+    cleanup();
+    await act(async () => {
+      v = mount();
+    });
+    expect(roots()).toEqual(["shop", "app"]);
+  });
 });

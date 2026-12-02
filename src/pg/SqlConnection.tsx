@@ -1,6 +1,6 @@
 import { uid } from "../id";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Code2, Gauge, Network, Play, Plus, RefreshCw, Search, SquareTerminal, Table2, X } from "lucide-react";
+import { ChevronDown, Code2, Gauge, Network, Pin, PinOff, Play, Plus, RefreshCw, Search, SquareTerminal, Table2, X } from "lucide-react";
 import { api, asApiError, type SessionInfo, type TreeNode } from "../api";
 import { ContextMenu, type MenuItem } from "../ContextMenu";
 import { ErrorBoundary } from "../ErrorBoundary";
@@ -77,6 +77,27 @@ function saveExpanded(pid: string, dbs: Iterable<string>) {
   }
 }
 
+const PINNED_KEY = "vaaradhi.pinned.v1";
+
+/** Databases (or MySQL schemas) pinned to the top of the tree, per connection. */
+function loadPinned(pid: string): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(PINNED_KEY) ?? "{}")[pid];
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+function savePinned(pid: string, names: string[]) {
+  try {
+    const all = JSON.parse(localStorage.getItem(PINNED_KEY) ?? "{}");
+    all[pid] = names;
+    localStorage.setItem(PINNED_KEY, JSON.stringify(all));
+  } catch {
+    /* best-effort */
+  }
+}
+
 /** Inline style that sets a tab's color token. */
 const swatch = (c: TabColor) => ({ "--tc": `var(--tc-${c})` }) as React.CSSProperties;
 
@@ -142,6 +163,13 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
   const [treeMenu, setTreeMenu] = useState<{ path: string[]; node: TreeNode; x: number; y: number }>();
   const [reveal, setReveal] = useState<string>();
   const [quickOpen, setQuickOpen] = useState(false);
+  const [pinned, setPinned] = useState(() => loadPinned(profileId));
+  const togglePin = (name: string) =>
+    setPinned((cur) => {
+      const next = cur.includes(name) ? cur.filter((x) => x !== name) : [...cur, name];
+      savePinned(profileId, next);
+      return next;
+    });
   // Tab strip overflow: fades on the clipped sides and a list of all tabs.
   const tabsRef = useRef<HTMLDivElement>(null);
   const [clip, setClip] = useState({ left: false, right: false });
@@ -476,18 +504,26 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
         : undefined
     : undefined;
 
-  const decorate = (path: string[], node: TreeNode) => {
-    if (!multiDb || path.length !== 1 || node.kind !== "database") return null;
-    const db = path[0];
-    const c = clients[db];
-    const color = manyDbs && tabDbs.has(db) ? autoColor(db) : undefined;
+  // Root rows: a pin when pinned, the tab color when tabs use it, and a dot only when the connection has a problem.
+  const decorate = (path: string[]) => {
+    if (path.length !== 1) return null;
+    const name = path[0];
+    const c = multiDb ? clients[name] : undefined;
+    const color = multiDb && manyDbs && tabDbs.has(name) ? autoColor(name) : undefined;
     return (
       <>
+        {pinned.includes(name) && <Pin size={10} className="tree-pin" aria-label="Pinned" />}
         {color && <span className="db-swatch" style={swatch(color)} title="Tabs on this database use this color" />}
-        <span className={`tree-conn ${c ? c.status : "off"}`} title={c ? `Connected · ${c.status}` : "Not connected — expand to connect"} />
+        {c && c.status !== "ok" && <span className={`tree-conn ${c.status}`} title={c.status === "lost" ? "Connection lost" : "Reconnecting…"} />}
       </>
     );
   };
+  const order = (path: string[], nodes: TreeNode[]) =>
+    path.length || !pinned.length
+      ? nodes
+      : [...nodes.filter((n) => pinned.includes(n.name)).sort((a, b) => pinned.indexOf(a.name) - pinned.indexOf(b.name)), ...nodes.filter((n) => !pinned.includes(n.name))];
+  // Databases without an open session are shown muted.
+  const rowClass = (path: string[], node: TreeNode) => (multiDb && path.length === 1 && node.kind === "database" && !clients[path[0]] ? "dim" : undefined);
 
   const treeMenuItems = (path: string[], node: TreeNode): MenuItem[] => {
     const [db, rest] = splitPath(path);
@@ -501,9 +537,11 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
     }
     items.push({ label: "New query", onSelect: () => newQuery(queryDb) });
     if (!node.leaf && node.kind !== "column") items.push({ label: "Refresh", onSelect: () => refreshTree(path) });
+    if (!multiDb && path.length === 1) items.push({ label: pinned.includes(path[0]) ? "Unpin" : "Pin to top", onSelect: () => togglePin(path[0]) });
     if (multiDb && path.length === 1) {
       if (caps.overview) items.push({ label: "Overview", onSelect: () => openSingleton("overview", db) });
       if (caps.diagram) items.push({ label: "Schema diagram", onSelect: () => openSingleton("diagram", db) });
+      items.push({ label: pinned.includes(db) ? "Unpin" : "Pin to top", onSelect: () => togglePin(db) });
       items.push({ label: "Close database", danger: true, disabled: db === initialDb, onSelect: () => void closeDatabase(db) });
     }
     return items;
@@ -515,7 +553,10 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
     if (rest.length === 2 && node.kind !== "column")
       return [{ label: "New query (SELECT …)", icon: <Play size={11} />, onClick: () => newQuery(queryDb, selectStar(initial.engine, rest[0], rest[1])) }];
     if (node.leaf || node.kind === "column" || rest.length > 1) return [];
+    const root = path.length === 1;
+    const isPinned = root && pinned.includes(path[0]);
     return [
+      ...(root ? [{ label: isPinned ? "Unpin" : "Pin to top", icon: isPinned ? <PinOff size={11} /> : <Pin size={11} />, onClick: () => togglePin(path[0]) }] : []),
       { label: "New query", icon: <SquareTerminal size={11} />, onClick: () => newQuery(queryDb) },
       { label: "Refresh", icon: <RefreshCw size={11} />, onClick: () => refreshTree(path) },
     ];
@@ -572,6 +613,8 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
             onOpen={onTreeOpen}
             onContextMenu={(path, node, x, y) => setTreeMenu({ path, node, x, y })}
             decorate={decorate}
+            order={order}
+            rowClass={rowClass}
             actions={treeActions}
             epochOf={epochOf}
           />

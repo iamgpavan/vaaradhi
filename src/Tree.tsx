@@ -38,6 +38,10 @@ interface Props {
   decorate?: (path: string[], node: TreeNode) => ReactNode;
   /** Quick actions shown on the row under the pointer (or focused). */
   actions?: (path: string[], node: TreeNode) => { label: string; icon: ReactNode; onClick: () => void }[];
+  /** Order of a level's nodes (e.g. pinned first). Applied on every render, so no reload is needed. */
+  order?: (path: string[], nodes: TreeNode[]) => TreeNode[];
+  /** Extra class for a row (e.g. a database that isn't open yet). */
+  rowClass?: (path: string[], node: TreeNode) => string | undefined;
   /** Reload counter for a path's children; when it changes they are fetched again. */
   epochOf?: (path: string[]) => number;
 }
@@ -103,7 +107,8 @@ function Children({ path, depth, ...rest }: Props & { path: string[]; depth: num
   if (error) return <div className="tree-msg error" style={{ paddingLeft: 12 + depth * 14 }}>{error}</div>;
   if (!nodes) return <TreeSkeleton indent={26 + depth * 14} />;
   const q = depth === (rest.filterDepth ?? 1) ? rest.filter?.trim().toLowerCase() : undefined;
-  const shown = q ? nodes.filter((n) => n.name.toLowerCase().includes(q)) : nodes;
+  const ordered = rest.order ? rest.order(path, nodes) : nodes;
+  const shown = q ? ordered.filter((n) => n.name.toLowerCase().includes(q)) : ordered;
   if (!shown.length) return <div className="tree-msg muted" style={{ paddingLeft: 12 + depth * 14 }}>Empty</div>;
   return (
     <>
@@ -138,7 +143,7 @@ function Item({ node, path, depth, ...rest }: Props & { node: TreeNode; path: st
     <>
       <button
         ref={ref}
-        className={`tree-item ${rest.selected === id ? "active" : ""} kind-${node.kind}`}
+        className={`tree-item ${rest.selected === id ? "active" : ""} kind-${node.kind} ${rest.rowClass?.(path, node) ?? ""}`}
         style={{ paddingLeft: 8 + depth * 14 }}
         onClick={(e) => {
           // A double-click is two clicks: act on the first only, so it does not open then collapse.
