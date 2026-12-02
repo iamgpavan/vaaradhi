@@ -58,11 +58,6 @@ function FieldEditor({ value, onCommit, label }: { value: string | null; onCommi
           if (e.key === "Escape") (e.stopPropagation(), setText(value ?? ""), setDirty(false));
         }}
       />
-      {value != null && (
-        <button className="btn ghost sm" onClick={() => onCommit(null)} title="Set to NULL">
-          NULL
-        </button>
-      )}
     </div>
   );
 }
