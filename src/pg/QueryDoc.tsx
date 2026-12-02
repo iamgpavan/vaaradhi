@@ -325,7 +325,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
             ) : current.plan && current.result && current.result.columns.length === 1 ? (
               <pre className="code-block plan">{current.result.rows.map((r) => r[0]).join("\n")}</pre>
             ) : current.result ? (
-              <DataGrid columns={currentCols} rows={current.result.rows} selected={selected} onSelect={setSelected} />
+              <DataGrid columns={currentCols} rows={current.result.rows} selected={selected} onSelect={setSelected} exportName={`${ranOn ?? "query"}-results`} />
             ) : null)}
 
           {panel.kind === "messages" && (

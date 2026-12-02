@@ -134,6 +134,8 @@ export function asApiError(e: unknown): ApiError {
 }
 
 export const api = {
+  /** Save bytes to ~/Downloads (svg, png, csv, json, md); returns the saved path. */
+  exportFile: (name: string, bytes: Uint8Array) => invoke<string>("export_file", bytes, { headers: { "x-file-name": name } }),
   listProfiles: () => invoke<Profile[]>("list_profiles"),
   saveProfile: (profile: Profile, secrets?: SecretsInput) =>
     invoke<Profile>("save_profile", { profile, secrets }),

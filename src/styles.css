@@ -652,7 +652,7 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .kind-database > .tree-name { font-weight: 500; }
 .ws-filter-hint { font-size: 10.5px; color: var(--muted); padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; }
 .ctx-menu { width: 200px; display: flex; flex-direction: column; gap: 1px; }
-.ctx-item { all: unset; display: flex; align-items: center; height: 26px; padding: 0 8px; border-radius: var(--radius-s); cursor: default; }
+.ctx-item { all: unset; display: block; height: 26px; line-height: 26px; padding: 0 8px; border-radius: var(--radius-s); cursor: default; }
 .ctx-item:hover:not(:disabled), .ctx-item:focus-visible { background: var(--bg-hover); }
 .ctx-item.danger { color: var(--danger); }
 .ctx-item:disabled { opacity: 0.45; }
@@ -666,6 +666,11 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .dg-row.selected { background: var(--accent-soft); }
 .dg-cell { flex-shrink: 0; padding: 0 10px; border-right: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box; }
 .dg-cell.null { color: var(--muted); font-style: italic; }
+.dg-cell.focus { box-shadow: inset 0 0 0 1px var(--accent); }
+.dg:focus { outline: none; }
+.dg-notice { position: fixed; right: 20px; bottom: 44px; max-width: 420px; padding: 6px 10px; border-radius: 7px; font-size: var(--fs-sm); background: var(--bg); box-shadow: var(--shadow-sheet); z-index: 3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dg-notice.error { color: var(--danger); }
+.ctx-item { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dg-num { position: sticky; left: 0; z-index: 1; text-align: right; color: var(--muted); background: var(--bg-subtle); font-size: var(--fs-xs); }
 .dg-head .dg-num { z-index: 3; }
 /* overflow stays visible so the resize handle is not clipped; the name and type clip themselves. */

@@ -1,7 +1,10 @@
-import { useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { columnWidth, MIN_COL, shortType } from "./columns";
+import { api, asApiError } from "../api";
+import { ContextMenu, type MenuItem } from "../ContextMenu";
+import { copyText, toCsv, toJson, toMarkdown, toTsv } from "./copy";
 
 export interface GridColumn {
   name: string;
@@ -22,13 +25,66 @@ interface Props {
   onSort?: (next: SortKey[]) => void;
   selected?: number;
   onSelect?: (index: number) => void;
+  /** Base file name for exports, e.g. "public.users". */
+  exportName?: string;
+  /** Extra right-click actions for a cell (e.g. editing). */
+  cellMenu?: (row: number, col: number) => MenuItem[];
 }
 
 const ROW_H = 28;
 
 /** Virtualised, sortable, resizable grid. Renders only visible rows. */
-export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selected, onSelect }: Props) {
+export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selected, onSelect, exportName = "results", cellMenu }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [cell, setCell] = useState<{ row: number; col: number }>();
+  const [menu, setMenu] = useState<{ row: number; col: number; x: number; y: number }>();
+  const closeMenu = useCallback(() => setMenu(undefined), []);
+  // Short-lived note for copy/export outcomes.
+  const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
+  const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const onNotice = (text: string, error?: boolean) => {
+    clearTimeout(noticeTimer.current);
+    setNotice({ text, error });
+    noticeTimer.current = setTimeout(() => setNotice(undefined), error ? 6000 : 2500);
+  };
+  useEffect(() => () => clearTimeout(noticeTimer.current), []);
+  const names = columns.map((c) => c.name);
+
+  const copy = (text: string, what: string) =>
+    copyText(text).then(
+      () => onNotice(`Copied ${what}`),
+      () => onNotice("Clipboard not available", true),
+    );
+  const save = (ext: "csv" | "json" | "md") => {
+    const text = ext === "csv" ? toCsv(names, rows) : ext === "json" ? toJson(names, rows) : toMarkdown(names, rows);
+    api.exportFile(`${exportName}.${ext}`, new TextEncoder().encode(text)).then(
+      (path) => onNotice(`Saved ${rows.length.toLocaleString()} rows to ${path}`),
+      (e) => onNotice(asApiError(e).message, true),
+    );
+  };
+  const plural = (n: number) => `${n.toLocaleString()} row${n === 1 ? "" : "s"}`;
+
+  const menuItems = (row: number, col: number): MenuItem[] => [
+    { label: "Copy cell", onSelect: () => copy(rows[row][col] ?? "NULL", "cell") },
+    { label: "Copy row", onSelect: () => copy(toTsv(names, [rows[row]], false), "row") },
+    { label: "Copy row as JSON", onSelect: () => copy(JSON.stringify(Object.fromEntries(names.map((c, i) => [c, rows[row][i] ?? null])), null, 2), "row as JSON") },
+    { label: `Copy column “${names[col]}”`, onSelect: () => copy(rows.map((r) => r[col] ?? "").join("\n"), "column") },
+    { label: "Copy all as CSV", onSelect: () => copy(toCsv(names, rows), plural(rows.length)) },
+    { label: "Copy all as JSON", onSelect: () => copy(toJson(names, rows), plural(rows.length)) },
+    { label: "Copy all as Markdown", onSelect: () => copy(toMarkdown(names, rows), plural(rows.length)) },
+    { label: "Export CSV to Downloads", onSelect: () => save("csv") },
+    { label: "Export JSON to Downloads", onSelect: () => save("json") },
+    ...(cellMenu?.(row, col) ?? []),
+  ];
+
+  // ⌘C copies the selected row unless the user selected text themselves.
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!(e.metaKey && e.key === "c") || selected == null || !rows[selected]) return;
+    if (window.getSelection()?.toString()) return;
+    e.preventDefault();
+    if (cell && cell.row === selected) copy(rows[selected][cell.col] ?? "NULL", "cell");
+    else copy(toTsv(names, [rows[selected]], false), "row");
+  };
   const [widths, setWidths] = useState<Record<string, number>>({});
   // Sized from header and content; a manual resize overrides, double-click the edge to refit.
   const autoWidths = useMemo(() => columns.map((c, i) => columnWidth(c.name, c.type, rows.slice(0, 50).map((r) => r[i]))), [columns, rows]);
@@ -78,7 +134,7 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
   };
 
   return (
-    <div className="dg" ref={scrollRef}>
+    <div className="dg" ref={scrollRef} tabIndex={-1} onKeyDown={onKeyDown}>
       <div className="dg-inner" style={{ width: total, height: virt.getTotalSize() + ROW_H }}>
         <div className="dg-head" style={{ width: total }}>
           <div className="dg-cell dg-num" style={{ width: numWidth }} />
@@ -124,7 +180,18 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
                 {offset + v.index + 1}
               </div>
               {row.map((val, i) => (
-                <div key={i} className={`dg-cell ${val == null ? "null" : ""}`} style={{ width: colWidths[i] }}>
+                <div
+                  key={i}
+                  className={`dg-cell ${val == null ? "null" : ""} ${cell?.row === v.index && cell.col === i ? "focus" : ""}`}
+                  style={{ width: colWidths[i] }}
+                  onClick={() => setCell({ row: v.index, col: i })}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setCell({ row: v.index, col: i });
+                    onSelect?.(v.index);
+                    setMenu({ row: v.index, col: i, x: e.clientX, y: e.clientY });
+                  }}
+                >
                   {val ?? "NULL"}
                 </div>
               ))}
@@ -133,6 +200,12 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
         })}
       </div>
       {rows.length === 0 && <div className="dg-empty">No rows</div>}
+      {notice && (
+        <div className={`dg-notice${notice.error ? " error" : ""}`} role="status">
+          {notice.text}
+        </div>
+      )}
+      {menu && rows[menu.row] && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.row, menu.col)} onClose={closeMenu} />}
     </div>
   );
 }

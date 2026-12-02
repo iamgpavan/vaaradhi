@@ -139,6 +139,7 @@ export function TableDoc({ client, schema, table, state, onStateChange }: Props)
                   }}
                   selected={selected}
                   onSelect={setSelected}
+                  exportName={`${schema}.${table}`}
                 />
               ) : (
                 <Loading label="Loading rows…" />
