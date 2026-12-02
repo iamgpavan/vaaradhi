@@ -108,7 +108,9 @@ describe("Mongo layouts", () => {
     await act(async () => {
       fireEvent.click(v.getByRole("button", { name: "JSON" }));
     });
-    expect(v.container.querySelector("pre.doc-card")?.textContent).toContain("5f8702f9c1723edc6ce280f0");
+    expect(v.container.querySelector(".json-body")?.textContent).toContain("5f8702f9c1723edc6ce280f0");
+    // Every document has its own visible Copy button, in JSON view too.
+    expect(v.getAllByRole("button", { name: "Copy" })).toHaveLength(1);
     await act(async () => {
       fireEvent.click(v.getByRole("button", { name: "Tree" }));
     });
@@ -122,7 +124,7 @@ describe("Mongo layouts", () => {
     });
     expect(writeText).toHaveBeenLastCalledWith("1");
     await act(async () => {
-      fireEvent.click(v.getByRole("button", { name: "Copy document as JSON" }));
+      fireEvent.click(v.getByRole("button", { name: "Copy" }));
     });
     expect(JSON.parse((writeText.mock.calls[writeText.mock.calls.length - 1] as unknown as [string])[0])).toEqual({ _id: { $oid: "5f8702f9c1723edc6ce280f0" }, n: 1 });
     await act(async () => {

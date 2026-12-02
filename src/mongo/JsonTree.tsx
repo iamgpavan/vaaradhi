@@ -55,23 +55,25 @@ export function JsonTree({ doc }: { doc: Record<string, unknown> }) {
   );
 }
 
-/** One document as a card: a header with its _id and field count, collapsible. */
-export function DocCard({ doc, index }: { doc: Record<string, unknown>; index: number }) {
+/** One document as a card: a header with its _id, field count and a Copy button; collapsible. */
+export function DocCard({ doc, index, mode = "tree" }: { doc: Record<string, unknown>; index: number; mode?: "tree" | "json" }) {
   const [open, setOpen] = useState(true);
   const fields = Object.keys(doc).length;
   return (
     <div className={`doc-card tree-card${open ? "" : " closed"}`}>
-      <button className="tree-card-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <ChevronRight size={12} className={`chev ${open ? "open" : ""}`} />
-        <span className="tree-card-n">#{index + 1}</span>
-        {"_id" in doc && <Value v={doc._id} />}
-        <span className="spacer" />
-        <span className="jt-meta">
-          {fields} field{fields === 1 ? "" : "s"}
-        </span>
-      </button>
-      <CopyButton text={() => JSON.stringify(doc, null, 2)} title="Copy document as JSON" className="icon-btn sm card-copy" />
-      {open && <JsonTree doc={doc} />}
+      <div className="tree-card-head">
+        <button className="tree-card-toggle" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label={`Document ${index + 1}`}>
+          <ChevronRight size={12} className={`chev ${open ? "open" : ""}`} />
+          <span className="tree-card-n">#{index + 1}</span>
+          {"_id" in doc && <Value v={doc._id} />}
+          <span className="spacer" />
+          <span className="jt-meta">
+            {fields} field{fields === 1 ? "" : "s"}
+          </span>
+        </button>
+        <CopyButton text={() => JSON.stringify(doc, null, 2)} label="Copy" title="Copy document as JSON" className="btn ghost sm card-copy" />
+      </div>
+      {open && (mode === "json" ? <pre className="json-body">{JSON.stringify(doc, null, 2)}</pre> : <JsonTree doc={doc} />)}
     </div>
   );
 }

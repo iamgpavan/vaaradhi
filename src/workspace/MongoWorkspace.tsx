@@ -170,14 +170,7 @@ function DocsView({ docs, view, sort, onSort }: { docs: Doc[]; view: DocsLayout;
         ) : (
           <div className="docs">
             {docs.map((d, i) =>
-              view === "json" ? (
-                <div key={i} className="json-card">
-                  <pre className="doc-card">{JSON.stringify(d, null, 2)}</pre>
-                  <CopyButton text={() => JSON.stringify(d, null, 2)} title="Copy document as JSON" className="icon-btn sm card-copy" />
-                </div>
-              ) : (
-                <DocCard key={i} doc={d} index={i} />
-              ),
+              <DocCard key={i} doc={d} index={i} mode={view === "json" ? "json" : "tree"} />,
             )}
           </div>
         )}
