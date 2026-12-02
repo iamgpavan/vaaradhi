@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, Eye, Gauge, Loader2, Network, Play, Plus, Search, T
 import { asApiError, type TreeNode } from "../api";
 import { DataGrid } from "../grid/DataGrid";
 import { Inspector } from "../grid/Inspector";
-import { JsonTree } from "../mongo/JsonTree";
+import { DocCard } from "../mongo/JsonTree";
 import { documentsToGrid, toMongoFilter, type FieldTypes } from "../mongo/mongoFilter";
 import { FilterBar } from "../pg/FilterBar";
 import { OverviewDoc } from "../pg/OverviewDoc";
@@ -158,9 +158,7 @@ function DocsView({ docs }: { docs: Doc[] }) {
                     {JSON.stringify(d, null, 2)}
                   </pre>
                 ) : (
-                  <div key={i} className="doc tree-doc">
-                    <JsonTree doc={d} />
-                  </div>
+                  <DocCard key={i} doc={d} index={i} />
                 ),
               )}
             </div>

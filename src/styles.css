@@ -474,7 +474,7 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .find-field > span { font-size: var(--fs-xs); color: var(--muted); font-weight: 500; }
 .find-field input { height: 28px; font-size: var(--fs-sm); }
 .docs { flex: 1; overflow: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
-.doc-card { margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg-subtle); font: 12px/1.55 var(--font-mono); white-space: pre-wrap; word-break: break-word; user-select: text; }
+.doc-card { flex-shrink: 0; margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg-subtle); font: 12px/1.55 var(--font-mono); white-space: pre-wrap; word-break: break-word; user-select: text; }
 
 /* ---------- Database picker ---------- */
 .db-btn {
@@ -939,9 +939,18 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 
 .view-switch { display: flex; justify-content: flex-end; padding: 6px 12px; border-bottom: 1px solid var(--line); }
 .seg.small button { text-transform: capitalize; }
-.tree-doc { padding: 8px 6px; }
 .jt { font: 12px/1.7 var(--font-mono); user-select: text; }
-.jt-row { display: flex; align-items: center; gap: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Block rows with inline parts: copying gives "key: value" lines. */
+.jt-row { display: block; padding-right: 8px; border-radius: var(--radius-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jt-row:hover { background: var(--bg-hover); }
+.jt-row .chev { display: inline-block; vertical-align: -2px; margin-right: 4px; }
+.tree-card { padding: 0; white-space: normal; background: var(--bg); flex-shrink: 0; }
+.tree-card > .jt { padding: 4px 8px 8px; }
+.tree-card-head { all: unset; display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; height: 30px; padding: 0 10px; border-bottom: 1px solid var(--line); background: var(--bg-subtle); border-radius: var(--radius-sm) var(--radius-sm) 0 0; cursor: default; font: 12px var(--font-mono); }
+.tree-card.closed .tree-card-head { border-bottom: 0; border-radius: var(--radius-sm); }
+.tree-card-head:hover { background: var(--bg-hover); }
+.tree-card-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tree-card-n { color: var(--muted); font-size: var(--fs-xs); }
 .jt-branch { cursor: default; }
 .jt-branch:hover { background: var(--bg-hover); border-radius: var(--radius-xs); }
 .jt-key { color: var(--text-2); }
