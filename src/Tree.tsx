@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, Columns3, Database, Eye, FolderTree, Layers, Table2 } from "lucide-react";
 import { asApiError, type TreeNode } from "./api";
 import { shortType } from "./grid/columns";
@@ -42,6 +42,8 @@ interface Props {
   order?: (path: string[], nodes: TreeNode[]) => TreeNode[];
   /** Extra class for a row (e.g. a database that isn't open yet). */
   rowClass?: (path: string[], node: TreeNode) => string | undefined;
+  /** Changes when anything the callbacks read has changed (the tree is memoized). */
+  revision?: string;
   /** Reload counter for a path's children; when it changes they are fetched again. */
   epochOf?: (path: string[]) => number;
 }
@@ -50,7 +52,8 @@ const TYPE_AHEAD_MS = 500;
 
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 
-export function Tree(props: Props) {
+/** Memoized: re-renders only when its props change (pass stable callbacks and a `revision`). */
+export const Tree = memo(function Tree(props: Props) {
   const typed = useRef({ text: "", at: 0 });
   // Arrow keys move between visible rows; typing jumps to the next row starting with the typed text.
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -84,7 +87,7 @@ export function Tree(props: Props) {
       <Children path={[]} depth={0} {...props} />
     </div>
   );
-}
+});
 
 function Children({ path, depth, ...rest }: Props & { path: string[]; depth: number }) {
   const [nodes, setNodes] = useState<TreeNode[]>();

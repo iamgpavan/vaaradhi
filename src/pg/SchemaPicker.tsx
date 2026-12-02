@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { FolderTree } from "lucide-react";
-import type { TreeNode } from "../api";
+import { schemasFor, searchPathFor } from "./schemaCache";
 import type { SessionClient } from "../session";
 
 /**
@@ -14,8 +14,8 @@ export function SchemaPicker({ client, database }: { client: SessionClient; data
 
   useEffect(() => {
     let live = true;
-    client.call<TreeNode[]>({ op: "browse", path: [] }).then((n) => live && Array.isArray(n) && setSchemas(n.map((x) => x.name)), () => {});
-    client.call<{ schemas: string[] }>({ op: "searchPath" }).then((r) => live && setCurrent(r?.schemas?.[0]), () => {});
+    schemasFor(client).then((n) => live && setSchemas(n));
+    searchPathFor(client).then((p) => live && setCurrent(p[0]));
     return () => {
       live = false;
     };

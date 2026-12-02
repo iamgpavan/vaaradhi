@@ -59,6 +59,20 @@ export function columnKind(type?: string): CellKind | undefined {
   return "text";
 }
 
+/** Kind of an untyped column from a sample of its values: one kind if they all agree, else text. */
+export function inferKind(values: (string | null)[]): CellKind {
+  let kind: CellKind | undefined;
+  let seen = 0;
+  for (const v of values) {
+    if (v == null) continue;
+    const k = valueKind(v);
+    if (kind && k !== kind) return "text";
+    kind = k;
+    if (++seen >= 50) break;
+  }
+  return kind ?? "text";
+}
+
 /** Kind of an untyped value (query results carry no column types). */
 export function valueKind(v: string): CellKind {
   if (/^-?\d+(\.\d+)?(e[+-]?\d+)?$/i.test(v) && v.length < 32) return "num";

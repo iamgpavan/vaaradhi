@@ -1,9 +1,8 @@
 import { uid } from "../id";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Code2, Gauge, Network, Pin, PinOff, Play, Plus, RefreshCw, Search, SquareTerminal, Table2, X } from "lucide-react";
 import { api, asApiError, type SessionInfo, type TreeNode } from "../api";
 import { ContextMenu, type MenuItem } from "../ContextMenu";
-import { ErrorBoundary } from "../ErrorBoundary";
 import type { SessionClient } from "../session";
 import { Splitter } from "../Splitter";
 import { PANES, usePaneWidth } from "../pane";
@@ -14,24 +13,11 @@ import type { Parking } from "../warm";
 import { DatabasePicker, type DbEntry } from "../workspace/DatabasePicker";
 import { autoColor, loadColors, resolveColor, saveColor, tableColorKey, type ColorChoice, type TabColor } from "../tabColors";
 import { TabColorMenu } from "../TabColorMenu";
-import { OverviewDoc } from "./OverviewDoc";
-import { QueryDoc } from "./QueryDoc";
+import { clientRev, useStable } from "../useStable";
+import { DocView, type DocActions, type Doc } from "./DocView";
+import type { TableState } from "./TableDoc";
 import { QuickOpen } from "./QuickOpen";
 import { selectStar } from "./sql";
-import { TableDoc, type TableState } from "./TableDoc";
-
-// The diagram pulls in React Flow and the ELK layout engine; load them on first use.
-const DiagramDoc = lazy(() => import("./diagram/DiagramDoc"));
-
-type Doc = (
-  | { id: string; db: string; kind: "query"; title: string; sql: string }
-  | { id: string; db: string; kind: "table"; schema: string; table: string; view?: TableState }
-  | { id: string; db: string; kind: "overview" }
-  | { id: string; db: string; kind: "diagram" }
-) & {
-  /** Hand-picked color for a non-table tab (memory only; table colors are saved per table). */
-  color?: ColorChoice;
-};
 
 type Remembered = { db: string; kind: "query" } | { db: string; kind: "table"; schema: string; table: string };
 
@@ -46,12 +32,15 @@ function loadDocs(pid: string): Remembered[] {
     return [];
   }
 }
-function saveDocs(pid: string, docs: Doc[]) {
+/** What is remembered of the open tabs. Query text is never persisted: it can contain
+ * sensitive literals. The overview tab is not remembered: it opens with every connection anyway. */
+const remembered = (docs: Doc[]): Remembered[] =>
+  docs.filter((d) => d.kind === "table" || d.kind === "query").map((d) => (d.kind === "table" ? { db: d.db, kind: d.kind, schema: d.schema, table: d.table } : { db: d.db, kind: "query" }));
+
+function saveDocs(pid: string, list: Remembered[]) {
   try {
     const all = JSON.parse(localStorage.getItem(DOCS_KEY) ?? "{}");
-    // Query text is never persisted: it can contain sensitive literals. The
-    // overview tab is not remembered: it opens with every connection anyway.
-    all[pid] = docs.filter((d) => d.kind === "table" || d.kind === "query").map((d) => (d.kind === "table" ? { db: d.db, kind: d.kind, schema: d.schema, table: d.table } : { db: d.db, kind: d.kind }));
+    all[pid] = list;
     localStorage.setItem(DOCS_KEY, JSON.stringify(all));
   } catch {
     /* best-effort */
@@ -282,7 +271,9 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => saveDocs(profileId, docs), [profileId, docs]);
+  // Typing in a query changes `docs` but not what is remembered: only write when that changes.
+  const rememberedSig = useMemo(() => JSON.stringify(remembered(docs)), [docs]);
+  useEffect(() => saveDocs(profileId, JSON.parse(rememberedSig)), [profileId, rememberedSig]);
 
   // Sessions are closed by the app on Disconnect (it tracks every client it made);
   // closing them in unmount cleanup breaks under StrictMode's mount/unmount/mount.
@@ -562,6 +553,32 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
     ];
   };
 
+  const docActions: DocActions = useStable({
+    setSql: (id: string, sql: string) => setDocs((cur) => cur.map((x) => (x.id === id && x.kind === "query" ? { ...x, sql } : x))),
+    setView: (id: string, view: TableState) => setDocs((cur) => cur.map((x) => (x.id === id && x.kind === "table" ? { ...x, view } : x))),
+    setDirty: (id: string, isDirty: boolean) => {
+      if (isDirty) dirty.current.add(id);
+      else dirty.current.delete(id);
+    },
+    rebind: (id: string, name: string) => void rebindDoc(id, keyFor(name)),
+    newQueryOn: (name: string) => newQuery(keyFor(name)),
+    openTable: (db: string, schema: string, table: string) => openTable(db, schema, table),
+    schemaChanged: (db: string) => refreshTree(multiDb ? [db] : []),
+  });
+
+  // Tree callbacks keep one identity; `treeRev` says when what they read has changed.
+  const treeFns = useStable({
+    onToggle,
+    onOpen: onTreeOpen,
+    onContextMenu: (path: string[], node: TreeNode, x: number, y: number) => setTreeMenu({ path, node, x, y }),
+    decorate,
+    actions: treeActions,
+    order,
+    rowClass,
+    epochOf,
+  });
+  const treeRev = JSON.stringify([pinned, Object.entries(clients).map(([k, c]) => `${k}:${c.status}`), [...tabDbs], manyDbs, epochs]);
+
   // ⌘K: in a query tab it picks the tab's database (QueryDoc), elsewhere it jumps to a database in the tree.
   const queryActive = activeDoc?.kind === "query";
   const pickerList = useMemo(
@@ -609,14 +626,15 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
             openPaths={openPaths.current}
             reveal={reveal}
             selected={selected}
-            onToggle={onToggle}
-            onOpen={onTreeOpen}
-            onContextMenu={(path, node, x, y) => setTreeMenu({ path, node, x, y })}
-            decorate={decorate}
-            order={order}
-            rowClass={rowClass}
-            actions={treeActions}
-            epochOf={epochOf}
+            revision={treeRev}
+            onToggle={treeFns.onToggle}
+            onOpen={treeFns.onOpen}
+            onContextMenu={treeFns.onContextMenu}
+            decorate={treeFns.decorate}
+            order={treeFns.order}
+            rowClass={treeFns.rowClass}
+            actions={treeFns.actions}
+            epochOf={treeFns.epochOf}
           />
         )}
       </aside>
@@ -733,57 +751,21 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
         {docs.map((d) => {
           if (!mounted.current.has(d.id)) return null;
           const client = clients[d.db];
-          const color = colorOf(d);
           return (
-            <div key={d.id} className="tab-body" hidden={d.id !== active}>
-              {!client ? (
-                <div className="result-empty muted">Connecting to {dbLabel(d.db)}…</div>
-              ) : (
-                <ErrorBoundary scope="this tab">
-                  {d.kind === "table" ? (
-                    <TableDoc
-                      client={client}
-                      schema={d.schema}
-                      table={d.table}
-                      state={d.view}
-                      onStateChange={(view) => setDocs((cur) => cur.map((x) => (x.id === d.id && x.kind === "table" ? { ...x, view } : x)))}
-                      active={visible && d.id === active}
-                      onDirtyChange={(isDirty) => {
-                        if (isDirty) dirty.current.add(d.id);
-                        else dirty.current.delete(d.id);
-                      }}
-                    />
-                  ) : d.kind === "overview" ? (
-                    <OverviewDoc client={client} />
-                  ) : d.kind === "diagram" ? (
-                    <Suspense fallback={<div className="result-empty muted">Loading diagram…</div>}>
-                      <DiagramDoc client={client} onOpenTable={(schema: string, table: string) => openTable(d.db, schema, table)} />
-                    </Suspense>
-                  ) : (
-                    <QueryDoc
-                      client={client}
-                      active={visible && d.id === active}
-                      sql={d.sql}
-                      onSqlChange={(sql) => setDocs((cur) => cur.map((x) => (x.id === d.id && x.kind === "query" ? { ...x, sql } : x)))}
-                      onSchemaChanged={() => refreshTree(multiDb ? [d.db] : [])}
-                      target={
-                        multiDb || scoped
-                          ? {
-                              label: dbLabel(d.db),
-                              kind: multiDb ? "database" : "schema",
-                              color,
-                              baseClient: baseClient ?? client,
-                              list: pickerList,
-                              onPick: (name) => rebindDoc(d.id, keyFor(name)),
-                              onOpenInNewTab: (name) => newQuery(keyFor(name)),
-                            }
-                          : undefined
-                      }
-                    />
-                  )}
-                </ErrorBoundary>
-              )}
-            </div>
+            <DocView
+              key={d.id}
+              doc={d}
+              client={client}
+              clientRev={clientRev(client)}
+              hidden={d.id !== active}
+              active={visible && d.id === active}
+              label={dbLabel(d.db)}
+              color={colorOf(d)}
+              targetKind={d.kind === "query" && (multiDb || scoped) ? (multiDb ? "database" : "schema") : undefined}
+              baseClient={baseClient}
+              list={pickerList}
+              actions={docActions}
+            />
           );
         })}
       </section>
