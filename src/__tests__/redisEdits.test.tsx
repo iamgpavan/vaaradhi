@@ -87,3 +87,17 @@ describe("Redis editors", () => {
     expect(onDeleted).toHaveBeenCalled();
   });
 });
+
+import { LiveNote } from "../workspace/RedisWorkspace";
+describe("live tail note", () => {
+  it("shows when the last entry was written and how many arrived", () => {
+    const now = Date.now();
+    const v = render(<LiveNote isStream lastAt={now - 8000} count={3} />);
+    expect(v.container.textContent).toMatch(/Last entry .* · 8s ago · 3 new/);
+    cleanup();
+    const w = render(<LiveNote isStream count={0} newestId={`${now - 65000}-0`} />);
+    expect(w.container.textContent).toMatch(/Last entry .* · 1m 5s ago/);
+    cleanup();
+    expect(render(<LiveNote isStream={false} count={0} />).container.textContent).toBe("Waiting for changes…");
+  });
+});

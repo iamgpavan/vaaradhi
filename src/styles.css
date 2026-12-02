@@ -1182,8 +1182,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .rx-act .icon-btn { opacity: 0; }
 tr:hover .rx-act .icon-btn, .rx-act .icon-btn:focus-visible { opacity: 1; }
 tr.rx-editing td { background: var(--accent-soft); }
-.rx-del { margin-left: 6px; opacity: 0; vertical-align: middle; }
-tr:hover .rx-del, .rx-del:focus-visible { opacity: 1; }
+.rx-copy { margin-left: 6px; opacity: 0; vertical-align: middle; }
+tr:hover .rx-copy, .rx-copy:focus-visible { opacity: 1; }
 .rx-new { height: auto; max-height: 86vh; }
 .rx-new-body { display: flex; flex-direction: column; gap: 10px; padding: 14px; }
 .rx-new-body label { display: flex; align-items: center; gap: 10px; }
@@ -1215,3 +1215,5 @@ tr:hover .rx-del, .rx-del:focus-visible { opacity: 1; }
 .rx-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 8px; margin-bottom: 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg-subtle); }
 .vh-actions .rx-form .rx-input { min-width: 200px; }
 .vh-actions .rx-err { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-note { color: var(--text-2); }
+.live-note b { font-weight: 600; color: var(--ok); }

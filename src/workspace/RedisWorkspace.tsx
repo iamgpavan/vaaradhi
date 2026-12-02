@@ -1,6 +1,6 @@
 import { WriteLock, Loading } from "../ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Clock, Eye, Folder, HardDrive, ListTree, Loader2, Plus, Radio, RefreshCw, Rows3, Search, Terminal, Trash2 } from "lucide-react";
+import { ChevronRight, Clock, Eye, Folder, HardDrive, ListTree, Loader2, Plus, Radio, RefreshCw, Rows3, Search, Terminal } from "lucide-react";
 import { asApiError } from "../api";
 import { queryWithConfirm, useConfirm } from "../useConfirm";
 import { JsonTree } from "../mongo/JsonTree";
@@ -302,19 +302,16 @@ function ValueView({
   onRenamed?: (to: string) => void;
   onDeleted?: () => void;
 }) {
-  const [streamErr, setStreamErr] = useState<string>();
-  const deleteEntry = async (id: string) => {
-    setStreamErr(undefined);
-    try {
-      await client.call({ op: "redisEdit", key: v.key, action: "streamDel", id });
-      refresh();
-    } catch (e) {
-      setStreamErr(asApiError(e).message);
-    }
-  };
   const canLive = !!ENGINES[client.engine].live;
   const isStream = v.type === "stream";
   const [on, setOn] = useState(false);
+  // Ticks the "… ago" note while a live view is on.
+  const [, setNow] = useState(0);
+  useEffect(() => {
+    if (!on) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [on]);
   const newestShown = isStream ? (v.value as { entries?: StreamEntryRow[] } | undefined)?.entries?.[0]?.[0] : undefined;
   const tail = useStreamTail(client, v.key, canLive && on && isStream, active, newestShown);
   const watch = useKeyWatch(client, v.key, canLive && on && !isStream, active, refresh);
@@ -356,6 +353,7 @@ function ValueView({
             <Clock size={11} /> {v.ttl >= 0 ? `expires in ${fmtTtl(v.ttl)}` : "no expiry"}
           </span>
           <span className="spacer" />
+          {on && <LiveNote isStream={isStream} lastAt={isStream ? tail.lastAt : watch.events[0]?.at} count={isStream ? tail.received : watch.events.length} newestId={isStream ? newestId(value) : undefined} />}
           {canLive && (
             <>
               <LiveBadge state={state} />
@@ -394,8 +392,7 @@ function ValueView({
         ) : (
           <>
             {writable && isStream && <StreamAdd client={client} keyName={v.key} onChanged={refresh} />}
-            {streamErr && <div className="status error page-inset">{streamErr}</div>}
-            <Value type={v.type} value={value} fresh={tail.fresh} onDeleteEntry={writable && isStream ? deleteEntry : undefined} />
+            <Value type={v.type} value={value} fresh={tail.fresh} />
           </>
         )}
       </div>
@@ -405,7 +402,38 @@ function ValueView({
 
 type StreamEntryRow = [string, string[]];
 
-function Value({ type, value, fresh, onDeleteEntry }: { type: string; value: unknown; fresh?: Set<string>; onDeleteEntry?: (id: string) => void }) {
+/** Newest entry id shown (stream ids start with the ms timestamp they were added at). */
+function newestId(value: unknown): string | undefined {
+  return (value as { entries?: StreamEntryRow[] } | undefined)?.entries?.[0]?.[0];
+}
+
+const ago = (ms: number) => {
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s ago`;
+  return `${Math.floor(s / 3600)}h ago`;
+};
+
+/** While a live view is on: when the last update arrived and how many since it started. */
+export function LiveNote({ isStream, lastAt, count, newestId: id }: { isStream: boolean; lastAt?: number; count: number; newestId?: string }) {
+  // For streams, the newest entry's own timestamp says when it was written, even before the tail received anything.
+  const written = id ? Number(id.split("-")[0]) : undefined;
+  const at = lastAt ?? (written && Number.isFinite(written) ? written : undefined);
+  return (
+    <span className="chip live-note" title={at ? new Date(at).toLocaleString() : undefined}>
+      {at ? (
+        <>
+          {isStream ? "Last entry" : "Last change"} {clockTime(at)} · {ago(at)}
+        </>
+      ) : (
+        <>Waiting for {isStream ? "new entries" : "changes"}…</>
+      )}
+      {count > 0 && <b> · {count.toLocaleString()} new</b>}
+    </span>
+  );
+}
+
+function Value({ type, value, fresh }: { type: string; value: unknown; fresh?: Set<string> }) {
   if (type === "string") {
     const s = String(value ?? "");
     let pretty = s;
@@ -502,11 +530,12 @@ function Value({ type, value, fresh, onDeleteEntry }: { type: string; value: unk
               <tr key={id ?? i} className={fresh?.has(id) ? "live-new" : undefined}>
                 <td className="mono nowrap">
                   {id}
-                  {onDeleteEntry && (
-                    <button className="icon-btn sm rx-del" aria-label={`Delete entry ${id}`} title="Delete entry" onClick={() => onDeleteEntry(id)}>
-                      <Trash2 size={11} />
-                    </button>
-                  )}
+                  <CopyButton
+                    text={() => JSON.stringify({ id, fields: Object.fromEntries(streamFields(fields ?? []).map((f) => [f.key, f.json ?? f.value])) }, null, 2)}
+                    title={`Copy entry ${id}`}
+                    className="icon-btn sm rx-copy"
+                    size={11}
+                  />
                 </td>
                 <td>
                   {streamFields(fields ?? []).map((f, j) => (

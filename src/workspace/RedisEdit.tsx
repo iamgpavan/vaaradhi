@@ -302,11 +302,12 @@ export function StreamAdd({ client, keyName, onChanged }: { client: SessionClien
     if (await run({ action: "streamAdd", fields })) (setText(""), onChanged());
   };
   return (
-    <div className="rx-bar">
+    <div className="rx-bar end">
+      {error && <span className="rx-err">{error}</span>}
+      <span className="spacer" />
       <InlineForm busy={busy} onSave={save} saveLabel="Add entry">
         <Input aria-label="New entry" placeholder="{ event: 'signup', user: 42 }" value={text} onChange={(e) => setText(e.target.value)} style={{ minWidth: 320 }} />
       </InlineForm>
-      {error && <span className="rx-err">{error}</span>}
     </div>
   );
 }
