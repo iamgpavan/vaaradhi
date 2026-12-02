@@ -566,6 +566,13 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .conn-view.env-prod .ws-head { box-shadow: inset 0 2px 0 var(--env-prod); }
 .conn-view.env-stage .ws-head { box-shadow: inset 0 2px 0 var(--env-stage); }
 .tabbar { display: flex; align-items: stretch; gap: 1px; height: 34px; flex-shrink: 0; padding: 0 8px; border-bottom: 1px solid var(--line); background: var(--bg-subtle); overflow-x: auto; }
+.tabstrip { display: flex; align-items: stretch; height: 34px; flex-shrink: 0; border-bottom: 1px solid var(--line); background: var(--bg-subtle); }
+.tabstrip > .tabbar { flex: 1; min-width: 0; height: auto; border-bottom: 0; background: none; scrollbar-width: none; }
+.tabstrip > .tabbar::-webkit-scrollbar { display: none; }
+.tabbar.clip-right { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+.tabbar.clip-left { mask-image: linear-gradient(to right, transparent, #000 28px); }
+.tabbar.clip-left.clip-right { mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+.tab-tools { display: flex; align-items: stretch; flex-shrink: 0; padding-right: 4px; }
 .tab { position: relative; display: flex; align-items: center; gap: 7px; min-width: 110px; max-width: 260px; padding: 0 6px 0 12px; font-size: var(--fs-md); color: var(--text-2); border-radius: 0; }
 .tab:hover { color: var(--text); background: var(--bg-hover); }
 .tab.active { color: var(--text); background: var(--bg); box-shadow: inset 0 -2px 0 var(--accent), 1px 0 0 var(--line), -1px 0 0 var(--line); }

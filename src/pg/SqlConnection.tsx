@@ -1,6 +1,6 @@
 import { uid } from "../id";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Code2, Gauge, Network, Play, Plus, RefreshCw, Search, SquareTerminal, Table2, X } from "lucide-react";
+import { ChevronDown, Code2, Gauge, Network, Play, Plus, RefreshCw, Search, SquareTerminal, Table2, X } from "lucide-react";
 import { api, asApiError, type SessionInfo, type TreeNode } from "../api";
 import { ContextMenu, type MenuItem } from "../ContextMenu";
 import { ErrorBoundary } from "../ErrorBoundary";
@@ -142,6 +142,17 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
   const [treeMenu, setTreeMenu] = useState<{ path: string[]; node: TreeNode; x: number; y: number }>();
   const [reveal, setReveal] = useState<string>();
   const [quickOpen, setQuickOpen] = useState(false);
+  // Tab strip overflow: fades on the clipped sides and a list of all tabs.
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const [clip, setClip] = useState({ left: false, right: false });
+  const [tabList, setTabList] = useState<{ x: number; y: number }>();
+  const measureTabs = useCallback(() => {
+    const el = tabsRef.current;
+    if (!el) return;
+    const left = el.scrollLeft > 1;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+    setClip((c) => (c.left === left && c.right === right ? c : { left, right }));
+  }, []);
   const [treeEpoch, setTreeEpoch] = useState(0);
   /** Reload counters per tree path; a path's children reload when it or any ancestor is bumped. */
   const [epochs, setEpochs] = useState<Record<string, number>>({});
@@ -395,6 +406,18 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
   };
   const menuDoc = colorMenu && docs.find((d) => d.id === colorMenu.id);
   const closeColorMenu = useCallback(() => setColorMenu(undefined), []);
+  const closeTabList = useCallback(() => setTabList(undefined), []);
+  useEffect(() => {
+    measureTabs();
+    tabsRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [docs.length, active, measureTabs]);
+  useEffect(() => {
+    const el = tabsRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measureTabs);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [measureTabs]);
   const closeTreeMenu = useCallback(() => setTreeMenu(undefined), []);
 
   const baseClient = clients[initialDb];
@@ -567,7 +590,17 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
       )}
 
       <section className="pgc-main">
-        <div className="tabbar" role="tablist">
+        <div className="tabstrip">
+        <div
+          ref={tabsRef}
+          className={`tabbar${clip.left ? " clip-left" : ""}${clip.right ? " clip-right" : ""}`}
+          role="tablist"
+          onScroll={measureTabs}
+          onWheel={(e) => {
+            // A plain mouse wheel scrolls the strip sideways.
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
+          }}
+        >
           {docs.map((d) => {
             const color = colorOf(d);
             return (
@@ -595,6 +628,21 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
             </div>
             );
           })}
+        </div>
+        <div className="tab-tools">
+          {(clip.left || clip.right) && (
+            <button
+              className="tab-new"
+              aria-label="All tabs"
+              title="All tabs"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setTabList({ x: r.left - 160, y: r.bottom + 4 });
+              }}
+            >
+              <ChevronDown size={13} />
+            </button>
+          )}
           <button className="tab-new" onClick={() => newQuery()} title={`New query on ${dbLabel(focusDb)} (⌘T)`}>
             <Plus size={13} />
           </button>
@@ -609,6 +657,16 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
             </button>
           )}
         </div>
+        </div>
+        {tabList && (
+          <ContextMenu
+            x={tabList.x}
+            y={tabList.y}
+            title="Open tabs"
+            items={docs.map((d) => ({ label: `${d.id === active ? "● " : ""}${d.kind === "table" ? d.table : docTitle(d)}${manyDbs ? ` · ${dbLabel(d.db)}` : ""}`, onSelect: () => activate(d.id) }))}
+            onClose={closeTabList}
+          />
+        )}
 
         {menuDoc && colorMenu && (
           <TabColorMenu x={colorMenu.x} y={colorMenu.y} current={choiceOf(menuDoc)} onPick={(c) => setChoice(menuDoc, c)} onClose={closeColorMenu} />
