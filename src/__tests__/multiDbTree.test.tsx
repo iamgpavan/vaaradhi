@@ -187,4 +187,20 @@ describe("multi-database sidebar", () => {
     });
     expect(v.getAllByRole("tab").some((t) => t.textContent?.includes("app_users"))).toBe(true);
   });
+
+  it("hover action on a table starts a SELECT query on its database", async () => {
+    let v!: ReturnType<typeof render>;
+    await act(async () => {
+      v = mount();
+    });
+    await act(async () => {
+      fireEvent.click(row(v, "public"));
+    });
+    await act(async () => {
+      fireEvent.click(row(v, "app_users").querySelector('[aria-label="New query (SELECT …)"]')!);
+    });
+    expect(v.container.querySelector<HTMLTextAreaElement>(".tab-body:not([hidden]) textarea")?.value).toBe('SELECT * FROM "public"."app_users" LIMIT 100;');
+    // The action does not also open the table.
+    expect(v.getAllByRole("tab").some((t) => t.textContent?.startsWith("app_users"))).toBe(false);
+  });
 });

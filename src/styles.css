@@ -388,6 +388,11 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .kind-view .tree-icon, .kind-matview .tree-icon { color: var(--env-uat); }
 .tree-name { overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
 .tree-detail { color: var(--muted); font: 11px var(--font-mono); overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
+.tree-actions { display: none; align-items: center; gap: 1px; margin-left: auto; flex-shrink: 0; }
+.tree-item:hover .tree-actions, .tree-item:focus-visible .tree-actions { display: inline-flex; }
+.tree-item:hover:has(.tree-action) .tree-detail { display: none; }
+.tree-action { display: grid; place-items: center; width: 20px; height: 20px; border-radius: var(--radius-xs); color: var(--muted); }
+.tree-action:hover { background: var(--bg-active); color: var(--text); }
 .tree-msg { display: flex; align-items: center; height: 26px; font-size: var(--fs-sm); padding: 0 12px; }
 .tree-msg.error { color: var(--danger); height: auto; padding: 6px 12px; }
 

@@ -1,6 +1,6 @@
 import { uid } from "../id";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Code2, Gauge, Network, Plus, Search, Table2, X } from "lucide-react";
+import { Code2, Gauge, Network, Play, Plus, RefreshCw, Search, SquareTerminal, Table2, X } from "lucide-react";
 import { api, asApiError, type SessionInfo, type TreeNode } from "../api";
 import { ContextMenu, type MenuItem } from "../ContextMenu";
 import { ErrorBoundary } from "../ErrorBoundary";
@@ -486,6 +486,18 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
     return items;
   };
 
+  const treeActions = (path: string[], node: TreeNode) => {
+    const [db, rest] = splitPath(path);
+    const queryDb = scoped && rest[0] ? keyFor(rest[0]) : db;
+    if (rest.length === 2 && node.kind !== "column")
+      return [{ label: "New query (SELECT …)", icon: <Play size={11} />, onClick: () => newQuery(queryDb, selectStar(initial.engine, rest[0], rest[1])) }];
+    if (node.leaf || node.kind === "column" || rest.length > 1) return [];
+    return [
+      { label: "New query", icon: <SquareTerminal size={11} />, onClick: () => newQuery(queryDb) },
+      { label: "Refresh", icon: <RefreshCw size={11} />, onClick: () => refreshTree(path) },
+    ];
+  };
+
   // ⌘K: in a query tab it picks the tab's database (QueryDoc), elsewhere it jumps to a database in the tree.
   const queryActive = activeDoc?.kind === "query";
   const pickerList = useMemo(
@@ -537,6 +549,7 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
             onOpen={onTreeOpen}
             onContextMenu={(path, node, x, y) => setTreeMenu({ path, node, x, y })}
             decorate={decorate}
+            actions={treeActions}
             epochOf={epochOf}
           />
         )}

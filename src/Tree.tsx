@@ -35,6 +35,8 @@ interface Props {
   onContextMenu?: (path: string[], node: TreeNode, x: number, y: number) => void;
   /** Extra content at the end of a row (status dots, swatches). */
   decorate?: (path: string[], node: TreeNode) => ReactNode;
+  /** Quick actions shown on the row under the pointer (or focused). */
+  actions?: (path: string[], node: TreeNode) => { label: string; icon: ReactNode; onClick: () => void }[];
   /** Reload counter for a path's children; when it changes they are fetched again. */
   epochOf?: (path: string[]) => number;
 }
@@ -177,6 +179,27 @@ function Item({ node, path, depth, ...rest }: Props & { node: TreeNode; path: st
         <span className="tree-name">{node.name}</span>
         {node.detail && <span className="tree-detail">{node.kind === "column" ? shortType(node.detail) : node.detail}</span>}
         {rest.decorate?.(path, node)}
+        {rest.actions && (
+          <span className="tree-actions">
+            {rest.actions(path, node).map((a) => (
+              <span
+                key={a.label}
+                role="button"
+                tabIndex={-1}
+                className="tree-action"
+                title={a.label}
+                aria-label={a.label}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  a.onClick();
+                }}
+                onDoubleClick={(e) => e.stopPropagation()}
+              >
+                {a.icon}
+              </span>
+            ))}
+          </span>
+        )}
       </button>
       {open && !node.leaf && <Children path={path} depth={depth + 1} {...rest} />}
     </>
