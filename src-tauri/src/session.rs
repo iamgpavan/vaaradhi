@@ -411,6 +411,206 @@ mod live {
 
     #[tokio::test]
     #[ignore]
+    async fn redis_edits() {
+        let mut p = local(Engine::Redis, 6379, None, None);
+        p.read_only = false;
+        with(p, |mut c, p| async move {
+            let k = format!("vaaradhi:test:{}", uuid::Uuid::new_v4().simple());
+            let edit = |key: &str, a: serde_json::Value| {
+                let mut v = json!({ "op": "redisEdit", "key": key });
+                v.as_object_mut()
+                    .unwrap()
+                    .extend(a.as_object().unwrap().clone());
+                v
+            };
+            let run = |text: String| json!({ "op": "query", "text": text, "confirmed": true });
+            // Create, then edit a string with compare-and-set.
+            let r = handle(
+                &mut c,
+                &p,
+                edit(
+                    &k,
+                    json!({ "action": "create", "kind": "string", "values": ["a"] }),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["value"], "a");
+            assert!(
+                handle(
+                    &mut c,
+                    &p,
+                    edit(
+                        &k,
+                        json!({ "action": "create", "kind": "string", "values": ["x"] })
+                    )
+                )
+                .await
+                .is_err()
+            );
+            let r = handle(
+                &mut c,
+                &p,
+                edit(
+                    &k,
+                    json!({ "action": "setString", "value": "b", "expect": "a" }),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["value"], "b");
+            // Someone else changes it: a stale expectation saves nothing.
+            handle(&mut c, &p, run(format!("SET {k} c"))).await.unwrap();
+            let err = handle(
+                &mut c,
+                &p,
+                edit(
+                    &k,
+                    json!({ "action": "setString", "value": "d", "expect": "b" }),
+                ),
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                err.to_string().contains("changed since it was loaded"),
+                "{err}"
+            );
+            // TTL and rename.
+            let r = handle(
+                &mut c,
+                &p,
+                edit(&k, json!({ "action": "expire", "ttlMs": 60000 })),
+            )
+            .await
+            .unwrap();
+            assert!(r["ttl"].as_i64().unwrap() > 0);
+            let k2 = format!("{k}:renamed");
+            let r = handle(
+                &mut c,
+                &p,
+                edit(&k, json!({ "action": "rename", "to": k2 })),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["key"], k2.as_str());
+            // Hash: add, edit, delete field.
+            let h = format!("{k}:h");
+            handle(
+                &mut c,
+                &p,
+                edit(
+                    &h,
+                    json!({ "action": "hashSet", "field": "f", "value": "1", "expect": null }),
+                ),
+            )
+            .await
+            .unwrap();
+            assert!(
+                handle(
+                    &mut c,
+                    &p,
+                    edit(
+                        &h,
+                        json!({ "action": "hashSet", "field": "f", "value": "9", "expect": null })
+                    )
+                )
+                .await
+                .is_err()
+            );
+            let r = handle(
+                &mut c,
+                &p,
+                edit(
+                    &h,
+                    json!({ "action": "hashSet", "field": "f", "value": "2", "expect": "1" }),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["value"][0], json!(["f", "2"]));
+            // List: remove the element at one position even when the value repeats.
+            let l = format!("{k}:l");
+            handle(
+                &mut c,
+                &p,
+                edit(
+                    &l,
+                    json!({ "action": "create", "kind": "list", "values": ["x", "y", "x"] }),
+                ),
+            )
+            .await
+            .unwrap();
+            let r = handle(
+                &mut c,
+                &p,
+                edit(
+                    &l,
+                    json!({ "action": "listRemove", "index": 2, "expect": "x" }),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["value"], json!(["x", "y"]));
+            // Sorted set score with expectation.
+            let z = format!("{k}:z");
+            handle(
+                &mut c,
+                &p,
+                edit(
+                    &z,
+                    json!({ "action": "zsetAdd", "member": "m", "score": "1" }),
+                ),
+            )
+            .await
+            .unwrap();
+            let r = handle(
+                &mut c,
+                &p,
+                edit(
+                    &z,
+                    json!({ "action": "zsetScore", "member": "m", "score": "5", "expect": "1" }),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["value"][0][1], "5");
+            // Deleting the last field removes the key.
+            let r = handle(
+                &mut c,
+                &p,
+                edit(
+                    &h,
+                    json!({ "action": "hashDel", "field": "f", "expect": "2" }),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["deleted"], h.as_str());
+            for key in [&k2, &l, &z] {
+                handle(&mut c, &p, edit(key, json!({ "action": "delete" })))
+                    .await
+                    .unwrap();
+            }
+        })
+        .await;
+        // Read-only profiles are refused.
+        let mut ro = local(Engine::Redis, 6379, None, None);
+        ro.read_only = true;
+        with(ro, |mut c, p| async move {
+            let err = handle(
+                &mut c,
+                &p,
+                json!({ "op": "redisEdit", "key": "x", "action": "delete" }),
+            )
+            .await
+            .unwrap_err();
+            assert!(err.to_string().contains("read-only"), "{err}");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn redis_scan_get_and_read_only() {
         with(
             local(Engine::Redis, 6379, None, None),

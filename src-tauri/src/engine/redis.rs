@@ -809,6 +809,12 @@ enum RedisOp {
     RedisSlowlog,
     RedisSlowlogConfig,
     Overview,
+    /// One structured change to one key (see `redis_edits`).
+    RedisEdit {
+        key: String,
+        #[serde(flatten)]
+        action: super::redis_edits::Action,
+    },
 }
 
 impl RedisDriver {
@@ -863,6 +869,9 @@ impl Driver for RedisDriver {
             RedisOp::RedisSlowlog => slowlog(c).await,
             RedisOp::RedisSlowlogConfig => slowlog_config(c).await,
             RedisOp::Overview => super::redis_overview::overview(c).await,
+            RedisOp::RedisEdit { key, action } => {
+                super::redis_edits::apply(c, self.read_only, &key, &action).await
+            }
         }
     }
 

@@ -17,6 +17,7 @@ pub mod pg;
 pub mod pg_overview;
 pub mod pg_table;
 pub mod redis;
+pub mod redis_edits;
 pub mod redis_live;
 pub mod redis_overview;
 pub mod sqlgen;
