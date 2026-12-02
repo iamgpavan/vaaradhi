@@ -78,6 +78,9 @@ pub struct Node {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     pub leaf: bool,
+    /// Planner's row estimate for tables (shown as a hint; may be stale).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rows: Option<i64>,
 }
 
 pub fn conn_err(context: &str, e: impl std::fmt::Display) -> AppError {

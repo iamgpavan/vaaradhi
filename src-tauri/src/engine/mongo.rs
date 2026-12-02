@@ -183,6 +183,7 @@ pub async fn browse(c: &Client, p: &Profile, path: &[String]) -> AppResult<Vec<N
             kind,
             detail: None,
             leaf,
+            rows: None,
         })
         .collect())
 }

@@ -124,7 +124,7 @@ pub async fn browse(c: &Conn, path: &[String]) -> AppResult<Vec<Node>> {
                 st.query_map([], |r| r.get::<_, String>(0))
                     .map_err(err)?
                     .filter_map(Result::ok)
-                    .map(|name| Node { name, kind: "schema", detail: None, leaf: false })
+                    .map(|name| Node { name, kind: "schema", detail: None, leaf: false, rows: None })
                     .collect()
             }
             [schema] => {
@@ -136,12 +136,12 @@ pub async fn browse(c: &Conn, path: &[String]) -> AppResult<Vec<Node>> {
                 st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
                     .map_err(err)?
                     .filter_map(Result::ok)
-                    .map(|(name, ty)| Node { name, kind: if ty == "view" { "view" } else { "table" }, detail: None, leaf: false })
+                    .map(|(name, ty)| Node { name, kind: if ty == "view" { "view" } else { "table" }, detail: None, leaf: false, rows: None })
                     .collect()
             }
             [schema, table] => columns(db, schema, table)?
                 .into_iter()
-                .map(|c| Node { name: c.name, kind: "column", detail: Some(c.ty), leaf: true })
+                .map(|c| Node { name: c.name, kind: "column", detail: Some(c.ty), leaf: true, rows: None })
                 .collect(),
             _ => Vec::new(),
         };

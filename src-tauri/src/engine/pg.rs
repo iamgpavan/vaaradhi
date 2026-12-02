@@ -169,7 +169,7 @@ pub async fn browse(c: &Client, path: &[String]) -> AppResult<Vec<Node>> {
     let rows = match path {
         [] => c
             .query(
-                "SELECT nspname, 'schema' FROM pg_namespace
+                "SELECT nspname, 'schema', NULL::bigint FROM pg_namespace
                  WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema'
                  ORDER BY nspname = 'public' DESC, nspname",
                 &[],
@@ -179,7 +179,9 @@ pub async fn browse(c: &Client, path: &[String]) -> AppResult<Vec<Node>> {
             .query(
                 "SELECT c.relname,
                         CASE c.relkind WHEN 'v' THEN 'view' WHEN 'm' THEN 'matview'
-                                       WHEN 'f' THEN 'foreign' ELSE 'table' END
+                                       WHEN 'f' THEN 'foreign' ELSE 'table' END,
+                        -- Planner estimate; -1 (never analyzed) and views show nothing.
+                        CASE WHEN c.relkind IN ('r','p','m') AND c.reltuples >= 0 THEN c.reltuples::bigint END
                  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                  WHERE n.nspname = $1 AND c.relkind IN ('r','p','v','m','f') AND NOT c.relispartition
                  ORDER BY c.relname",
@@ -209,6 +211,7 @@ pub async fn browse(c: &Client, path: &[String]) -> AppResult<Vec<Node>> {
                         kind: "column",
                         detail: Some(if not_null { ty } else { format!("{ty}?") }),
                         leaf: true,
+                        rows: None,
                     }
                 })
                 .collect());
@@ -231,6 +234,7 @@ pub async fn browse(c: &Client, path: &[String]) -> AppResult<Vec<Node>> {
                 },
                 detail: None,
                 leaf: false,
+                rows: r.get(2),
             }
         })
         .collect())

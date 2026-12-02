@@ -44,6 +44,8 @@ interface Props {
 
 const TYPE_AHEAD_MS = 500;
 
+const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+
 export function Tree(props: Props) {
   const typed = useRef({ text: "", at: 0 });
   // Arrow keys move between visible rows; typing jumps to the next row starting with the typed text.
@@ -174,6 +176,11 @@ function Item({ node, path, depth, ...rest }: Props & { node: TreeNode; path: st
         <Icon size={13} className="tree-icon" />
         <span className="tree-name">{node.name}</span>
         {node.detail && <span className="tree-detail">{node.kind === "column" ? shortType(node.detail) : node.detail}</span>}
+        {!node.detail && node.rows != null && (
+          <span className="tree-count" title={`About ${node.rows.toLocaleString()} rows (server estimate)`}>
+            {compact.format(node.rows)}
+          </span>
+        )}
         {rest.decorate?.(path, node)}
         {rest.actions && (
           <span className="tree-actions">

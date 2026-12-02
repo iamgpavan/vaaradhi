@@ -200,24 +200,27 @@ pub async fn browse(c: &mut Conn, path: &[String]) -> AppResult<Vec<Node>> {
                     kind: "schema",
                     detail: None,
                     leaf: false,
+                    rows: None,
                 })
                 .collect())
         }
         [schema] => {
-            let rows: Vec<(String, String)> = c
+            let rows: Vec<(String, String, Option<u64>)> = c
                 .exec(
-                    "SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = ? ORDER BY 1",
+                    "SELECT table_name, table_type, table_rows FROM information_schema.tables WHERE table_schema = ? ORDER BY 1",
                     (schema,),
                 )
                 .await
                 .map_err(my_err)?;
             Ok(rows
                 .into_iter()
-                .map(|(name, ty)| Node {
+                .map(|(name, ty, n)| Node {
                     name,
                     kind: if ty.contains("VIEW") { "view" } else { "table" },
                     detail: None,
                     leaf: false,
+                    // InnoDB's estimate; can be far off on small tables.
+                    rows: n.map(|n| n as i64),
                 })
                 .collect())
         }
@@ -229,6 +232,7 @@ pub async fn browse(c: &mut Conn, path: &[String]) -> AppResult<Vec<Node>> {
                 kind: "column",
                 detail: Some(c.ty),
                 leaf: true,
+                rows: None,
             })
             .collect()),
         _ => Ok(Vec::new()),

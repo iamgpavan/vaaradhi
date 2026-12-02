@@ -37,6 +37,8 @@ export interface TreeNode {
   kind: string;
   detail?: string;
   leaf: boolean;
+  /** Planner's row estimate (tables only; may be stale). */
+  rows?: number;
 }
 
 export interface ResultSet {

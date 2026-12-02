@@ -28,7 +28,7 @@ function backend(cmd: string, args?: { database?: string } & Partial<Call>) {
   if (op.op === "browse") {
     const db = sessionId.slice(2);
     if (!op.path!.length) return Promise.resolve([{ name: "public", kind: "schema", leaf: false }]);
-    if (op.path!.length === 1) return Promise.resolve([{ name: `${db}_orders`, kind: "table", leaf: false }, { name: `${db}_users`, kind: "table", leaf: false }]);
+    if (op.path!.length === 1) return Promise.resolve([{ name: `${db}_orders`, kind: "table", leaf: false, rows: 1234567 }, { name: `${db}_users`, kind: "table", leaf: false }]);
   }
   return Promise.resolve([]);
 }
@@ -202,5 +202,17 @@ describe("multi-database sidebar", () => {
     expect(v.container.querySelector<HTMLTextAreaElement>(".tab-body:not([hidden]) textarea")?.value).toBe('SELECT * FROM "public"."app_users" LIMIT 100;');
     // The action does not also open the table.
     expect(v.getAllByRole("tab").some((t) => t.textContent?.startsWith("app_users"))).toBe(false);
+  });
+
+  it("shows the row estimate next to a table", async () => {
+    let v!: ReturnType<typeof render>;
+    await act(async () => {
+      v = mount();
+    });
+    await act(async () => {
+      fireEvent.click(row(v, "public"));
+    });
+    expect(row(v, "app_orders").querySelector(".tree-count")?.textContent).toBe("1.2M");
+    expect(row(v, "app_users").querySelector(".tree-count")).toBeNull();
   });
 });
