@@ -246,6 +246,7 @@ pub async fn find(
     filter: &str,
     sort: &str,
     limit: u32,
+    skip: u64,
 ) -> AppResult<Json> {
     let filter = parse_doc(filter, "filter must be a JSON object")?.unwrap_or_default();
     let sort = parse_doc(sort, "sort must be a JSON object")?;
@@ -256,6 +257,7 @@ pub async fn find(
     let mut cursor = coll
         .find(filter.clone())
         .limit(limit)
+        .skip(skip)
         .max_time(std::time::Duration::from_secs(120));
     if let Some(sort) = sort {
         cursor = cursor.sort(sort);
@@ -467,6 +469,9 @@ enum MongoOp {
         filter: String,
         sort: String,
         limit: u32,
+        /// Documents to skip (paging).
+        #[serde(default)]
+        skip: u64,
     },
     Aggregate {
         db: String,
@@ -533,7 +538,8 @@ impl Driver for MongoDriver {
                 filter,
                 sort,
                 limit,
-            } => find(c, &db, &collection, &filter, &sort, limit).await,
+                skip,
+            } => find(c, &db, &collection, &filter, &sort, limit, skip).await,
             MongoOp::Aggregate {
                 db,
                 collection,

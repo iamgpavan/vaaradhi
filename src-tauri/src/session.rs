@@ -453,6 +453,18 @@ mod live {
                 .await
                 .unwrap();
                 assert!(r["documents"].is_array());
+                let n = r["documents"].as_array().unwrap().len();
+                // Paging: skipping past every document returns none, and the total is unchanged.
+                let r2 = handle(
+                    &mut c,
+                    &p,
+                    json!({ "op": "find", "db": "admin", "collection": "system.version",
+                            "filter": "{}", "sort": "", "limit": 5, "skip": n }),
+                )
+                .await
+                .unwrap();
+                assert_eq!(r2["documents"].as_array().unwrap().len(), 0);
+                assert_eq!(r2["total"], r["total"]);
             },
         )
         .await;
