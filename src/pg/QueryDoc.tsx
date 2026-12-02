@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bookmark, CheckCircle2, ChevronDown, ChevronUp, Clock, FileSearch, Loader2, PanelRight, Play, PlayCircle, Trash2, XCircle } from "lucide-react";
+import { AlignLeft, Bookmark, CheckCircle2, ChevronDown, ChevronUp, Clock, FileSearch, Loader2, PanelRight, Play, PlayCircle, Trash2, XCircle } from "lucide-react";
 import { api, asApiError, type HistoryEntry, type ResultSet, type SavedQuery } from "../api";
 import { DataGrid } from "../grid/DataGrid";
 import { Inspector, useInspectorPref } from "../grid/Inspector";
@@ -79,6 +79,7 @@ const ago = (ms: number) => {
 export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaChanged }: Props) {
   const { confirm, dialog } = useConfirm();
   const editor = useRef<SqlEditorHandle>(null);
+  const [hasSelection, setHasSelection] = useState(false);
   const [runs, setRuns] = useState<Run[]>([]);
   const [panel, setPanel] = useState<Panel>({ kind: "result", index: 0 });
   const [running, setRunning] = useState(false);
@@ -271,6 +272,9 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
             <button className="btn ghost sm" onClick={startSave} title="Save query (⌘S)">
               <Bookmark size={12} /> Save
             </button>
+            <button className="btn ghost sm" onClick={() => editor.current?.format()} title="Format the selection or the statement at the cursor (⌘⇧F)">
+              <AlignLeft size={12} /> Format
+            </button>
             <button className="btn ghost sm" onClick={explain} disabled={running} title="Explain (⌘E)">
               <FileSearch size={12} /> Explain
             </button>
@@ -282,8 +286,8 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
                 <Loader2 size={13} className="spin" /> Cancel
               </button>
             ) : (
-              <button className="btn primary sm" onClick={runCurrent} title={`Run statement at cursor${ranOn ? ` on ${ranOn}` : ""} (⌘↵)`}>
-                <Play size={12} /> Run <Kbd>⌘↵</Kbd>
+              <button className="btn primary sm" onClick={runCurrent} title={`Run ${hasSelection ? "the selected text" : "statement at cursor"}${ranOn ? ` on ${ranOn}` : ""} (⌘↵)`}>
+                <Play size={12} /> {hasSelection ? "Run selection" : "Run"} <Kbd>⌘↵</Kbd>
               </button>
             )}
           </>
@@ -296,6 +300,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
           onChange={onSqlChange}
           onRun={runCurrent}
           onRunAll={runAll}
+          onSelectionChange={setHasSelection}
           onExplain={explain}
           onSave={startSave}
           schema={schema}
