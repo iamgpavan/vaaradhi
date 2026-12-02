@@ -240,3 +240,25 @@ describe("multi-database sidebar", () => {
     expect(roots()).toEqual(["shop", "app"]);
   });
 });
+
+describe("closing every tab", () => {
+  beforeEach(() => {
+    cleanup();
+    invoke.mockReset();
+    invoke.mockImplementation(backend);
+    localStorage.clear();
+  });
+
+  it("shows the empty state instead of crashing", async () => {
+    let v!: ReturnType<typeof render>;
+    await act(async () => {
+      v = mount();
+    });
+    for (let n = v.getAllByRole("button", { name: "Close tab" }).length; n > 0; n--) {
+      await act(async () => fireEvent.click(v.getAllByRole("button", { name: "Close tab" })[0]));
+    }
+    expect(v.queryAllByRole("button", { name: "Close tab" })).toHaveLength(0);
+    expect(v.container.querySelector(".error-boundary, [role=alert]")).toBeNull();
+    expect(v.container.querySelector(".result-empty")).toBeTruthy();
+  });
+});

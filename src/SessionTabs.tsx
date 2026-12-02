@@ -55,7 +55,8 @@ interface Snapshot {
 export function SessionTabs({ profileId, initial, visible, makeClient, onSummary, parking }: Props) {
   const [snap] = useState(() => parking.get<Snapshot>(profileId));
   const [tabs, setTabs] = useState<Tab[]>(() => snap?.tabs ?? [{ id: nextId(), client: initial }]);
-  const [active, setActive] = useState(snap?.active ?? tabs[0].id);
+  // Lazy, so it is not re-evaluated (and cannot throw) on later renders with no tabs.
+  const [active, setActive] = useState<string>(() => snap?.active ?? tabs[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
