@@ -162,7 +162,13 @@ export function SessionTabs({ profileId, initial, visible, makeClient, onSummary
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const label = (t: Tab) => (t.client.database == null ? "all databases" : databaseLabel(t.client.engine, t.client.database));
+  const baseLabel = (t: Tab) => (t.client.database == null ? "all databases" : databaseLabel(t.client.engine, t.client.database));
+  // Two tabs on the same database get " · 2", " · 3" in tab order so they can be told apart.
+  const label = (t: Tab) => {
+    const same = tabs.filter((o) => baseLabel(o) === baseLabel(t));
+    const n = same.indexOf(t);
+    return same.length > 1 && n > 0 ? `${baseLabel(t)} · ${n + 1}` : baseLabel(t);
+  };
 
   return (
     <div className="session-tabs">

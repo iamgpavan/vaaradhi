@@ -15,6 +15,7 @@ import { RedisInfo } from "./RedisInfo";
 import { slowThreshold } from "./redisFormat";
 import { SEP, buildTree, type KeyFolder, type KeyInfo } from "./redisTree";
 import { streamFields } from "./streamFields";
+import { Visible } from "../Visible";
 import { ENGINES } from "../types";
 import { clockTime } from "../live";
 import { LiveBadge, PubSub } from "./RedisLive";
@@ -560,7 +561,7 @@ function Value({ type, value, fresh, onDeleteEntry }: { type: string; value: unk
                   {streamFields(fields ?? []).map((f, j) => (
                     <div key={j} className="sf-row">
                       <span className="sf-key">{f.key}</span>
-                      {f.json ? <JsonTree doc={f.json} /> : <span className="sf-val">{f.value}</span>}
+                      {f.json ? <JsonTree doc={f.json} /> : <span className="sf-val"><Visible text={f.value} /></span>}
                     </div>
                   ))}
                 </td>
