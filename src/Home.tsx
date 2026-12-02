@@ -133,8 +133,12 @@ export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, 
                     <Star size={13} />
                   </button>
                   <EngineIcon engine={p.engine} size="sm" />
-                  <span className="conn-name" title={p.name}>{p.name}</span>
-                  {/* Always present, so the host and badge columns line up whether or not a row is connected. */}
+                  {/* Name on top, host underneath: the name gets the full width on any list size. */}
+                  <span className="home-text">
+                    <span className="conn-name" title={p.name}>{p.name}</span>
+                    <span className="home-host muted mono" title={p.path ?? `${p.ssh ? `${p.ssh.host} → ` : ""}${p.host}`}>{p.path ?? `${p.ssh ? `${p.ssh.host} → ` : ""}${p.host}`}</span>
+                  </span>
+                  {/* Always present, so the badge column lines up whether or not a row is connected. */}
                   <span className="home-status">
                     {connected.has(p.id!) && <span className="live-dot ok" title="Connected" />}
                     {connected.has(p.id!) && (
@@ -151,7 +155,6 @@ export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, 
                       </button>
                     )}
                   </span>
-                  <span className="home-host muted mono" title={p.path ?? `${p.ssh ? `${p.ssh.host} → ` : ""}${p.host}`}>{p.path ?? `${p.ssh ? `${p.ssh.host} → ` : ""}${p.host}`}</span>
                   <EnvBadge env={p.environment} />
                 </div>
               ))}
