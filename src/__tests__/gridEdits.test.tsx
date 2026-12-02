@@ -85,6 +85,8 @@ describe("table grid editing", () => {
     });
     expect(calls("applyEdits")).toEqual([{ op: "applyEdits", schema: "public", table: "users", edits: [{ kind: "update", key: { id: "1" }, set: { name: "Z" } }] }]);
     expect(calls("tableRows")).toHaveLength(2); // reloaded after save
+    expect(v.getByText("Saved · 1 updated")).toBeTruthy();
+    expect(v.container.querySelectorAll(".dg-row")[0].classList.contains("flash")).toBe(true);
   });
 
   it("opening the editor on NULL and leaving it unchanged stages nothing", async () => {

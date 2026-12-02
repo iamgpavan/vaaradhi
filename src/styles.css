@@ -713,6 +713,11 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .dg-row.inserted .dg-num { color: var(--ok); font-weight: 600; }
 .edit-bar { display: flex; align-items: center; gap: 8px; height: 36px; flex-shrink: 0; padding: 0 10px 0 14px; border-top: 1px solid var(--line); background: var(--warn-soft); font-size: var(--fs-sm); }
 .edit-bar b { font-weight: 600; }
+.edit-bar { animation: rise 0.15s ease-out; }
+.edit-bar.saved { background: var(--ok-soft); color: var(--ok); font-weight: 500; }
+.dg-row.flash { animation: row-flash 1.6s ease-out; }
+@keyframes row-flash { from { background: var(--ok-soft); box-shadow: inset 3px 0 0 var(--ok); } to { background: transparent; box-shadow: inset 3px 0 0 transparent; } }
+@media (prefers-reduced-motion: reduce) { .edit-bar, .dg-row.flash { animation: none; } }
 .edit-bar .err { color: var(--danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .field-edit { display: flex; align-items: flex-start; gap: 6px; }
 .field-edit textarea { flex: 1; min-width: 0; resize: vertical; padding: 5px 7px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); font: 12px/1.5 var(--font-mono); }

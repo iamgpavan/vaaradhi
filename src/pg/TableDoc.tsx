@@ -67,6 +67,13 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string>();
   const [showRow, setShowRow] = useInspectorPref();
+  /** After a save: a short confirmation and a brief highlight on the rows that were updated. */
+  const [saved, setSaved] = useState<{ text: string; rows: number[] }>();
+  useEffect(() => {
+    if (!saved) return;
+    const t = setTimeout(() => setSaved(undefined), 2600);
+    return () => clearTimeout(t);
+  }, [saved]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -188,9 +195,12 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
     setSaving(true);
     setSaveError(undefined);
     try {
-      await client.call({ op: "applyEdits", schema, table, edits });
+      const r = await client.call<{ updated: number; deleted: number; inserted: number }>({ op: "applyEdits", schema, table, edits });
+      const updatedRows = Object.keys(staged.updates).map(Number).filter((i) => !staged.deletes.includes(i));
       setStaged(EMPTY_STAGED);
       await load();
+      const parts = [r?.updated && `${r.updated} updated`, r?.inserted && `${r.inserted} added`, r?.deleted && `${r.deleted} deleted`].filter(Boolean);
+      setSaved({ text: `Saved${parts.length ? ` · ${parts.join(", ")}` : ""}`, rows: updatedRows });
     } catch (e) {
       setSaveError(asApiError(e).message);
     } finally {
@@ -300,7 +310,9 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
                   }}
                   rowClass={(r) => {
                     const p = at(r);
-                    return p.ins != null ? "inserted" : staged.deletes.includes(p.row!) ? "deleted" : undefined;
+                    if (p.ins != null) return "inserted";
+                    if (staged.deletes.includes(p.row!)) return "deleted";
+                    return saved?.rows.includes(p.row!) ? "flash" : undefined;
                   }}
                   onRowNumberClick={() => setShowRow(true)}
                   rowLabel={(r) => (r < nIns ? "+" : String(offset + r - nIns + 1))}
@@ -319,6 +331,11 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
               />
             )}
           </div>
+          {saved && !count && (
+            <div className="edit-bar saved" role="status">
+              {saved.text}
+            </div>
+          )}
           {(count > 0 || saveError) && (
             <div className="edit-bar" role="status">
               <b>
