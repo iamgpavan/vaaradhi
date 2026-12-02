@@ -487,6 +487,8 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .palette-item.cursor { background: var(--accent-soft); }
 .palette-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .palette-meta { color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.palette-sub { color: var(--muted); font-size: var(--fs-sm); }
+.palette-foot { padding: 7px 14px; border-top: 1px solid var(--line); font-size: var(--fs-xs); color: var(--muted); }
 .palette-check { color: var(--accent); }
 .palette-msg { display: flex; align-items: center; gap: 8px; padding: 12px; font-size: var(--fs-md); color: var(--text-2); }
 .palette-msg.error { color: var(--danger); }
@@ -653,7 +655,7 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .tree-conn.lost { background: var(--danger); }
 .kind-database .tree-icon { color: var(--accent); }
 .kind-database > .tree-name { font-weight: 500; }
-.ws-filter-hint { font-size: 10.5px; color: var(--muted); padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; }
+.ws-filter-hint { all: unset; cursor: pointer; font-size: 10.5px; color: var(--muted); padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; }
 .ctx-menu { width: 200px; display: flex; flex-direction: column; gap: 1px; }
 .ctx-item { all: unset; display: block; height: 26px; line-height: 26px; padding: 0 8px; border-radius: var(--radius-s); cursor: default; }
 .ctx-item:hover:not(:disabled), .ctx-item:focus-visible { background: var(--bg-hover); }

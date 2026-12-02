@@ -23,6 +23,7 @@ function backend(cmd: string, args?: { database?: string } & Partial<Call>) {
   if (op.op === "query") return Promise.resolve({ columns: [], rows: [], rowCount: 0, truncated: false, affected: 0, elapsedMs: 1 });
   if (op.op === "tableRows") return Promise.resolve({ columns: [], rows: [], total: 0, estimated: false, elapsedMs: 1 });
   if (op.op === "tableStructure") return Promise.resolve({ columns: [], indexes: [], constraints: [], referencedBy: [] });
+  if (op.op === "completions") return Promise.resolve([{ schema: "public", name: `${sessionId.slice(2)}_orders`, columns: [] }, { schema: "public", name: `${sessionId.slice(2)}_users`, columns: [] }]);
   if (op.op === "databases") return Promise.resolve([{ name: "app", current: true }, { name: "shop", current: false }]);
   if (op.op === "browse") {
     const db = sessionId.slice(2);
@@ -166,5 +167,24 @@ describe("multi-database sidebar", () => {
       fireEvent.click(v.getByRole("menuitem", { name: "Refresh" }));
     });
     expect(browses()).toBe(before + 2);
+  });
+
+  it("⌘P opens any table in the connected databases", async () => {
+    let v!: ReturnType<typeof render>;
+    await act(async () => {
+      v = mount();
+    });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "p", metaKey: true });
+    });
+    const input = v.getByPlaceholderText("Open table…");
+    await act(async () => {
+      fireEvent.change(input, { target: { value: "usr" } });
+    });
+    expect(v.getAllByRole("button").filter((b) => b.classList.contains("palette-item")).map((b) => b.textContent)).toEqual(["app_users public"]);
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Enter" });
+    });
+    expect(v.getAllByRole("tab").some((t) => t.textContent?.includes("app_users"))).toBe(true);
   });
 });

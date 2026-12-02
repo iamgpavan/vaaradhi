@@ -16,6 +16,7 @@ import { autoColor, loadColors, resolveColor, saveColor, tableColorKey, type Col
 import { TabColorMenu } from "../TabColorMenu";
 import { OverviewDoc } from "./OverviewDoc";
 import { QueryDoc } from "./QueryDoc";
+import { QuickOpen } from "./QuickOpen";
 import { selectStar } from "./sql";
 import { TableDoc, type TableState } from "./TableDoc";
 
@@ -140,6 +141,7 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
   const [colorMenu, setColorMenu] = useState<{ id: string; x: number; y: number }>();
   const [treeMenu, setTreeMenu] = useState<{ path: string[]; node: TreeNode; x: number; y: number }>();
   const [reveal, setReveal] = useState<string>();
+  const [quickOpen, setQuickOpen] = useState(false);
   const [treeEpoch, setTreeEpoch] = useState(0);
   /** Reload counters per tree path; a path's children reload when it or any ancestor is bumped. */
   const [epochs, setEpochs] = useState<Record<string, number>>({});
@@ -364,7 +366,10 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
     if (!visible) return;
     const onKey = (e: KeyboardEvent) => {
       const i = docs.findIndex((d) => d.id === active);
-      if (e.metaKey && e.key === "t") {
+      if (e.metaKey && e.key === "p") {
+        e.preventDefault();
+        setQuickOpen(true);
+      } else if (e.metaKey && e.key === "t") {
         e.preventDefault();
         newQuery();
       } else if (e.metaKey && e.key === "w") {
@@ -515,7 +520,9 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
         <div className="ws-filter">
           <Search size={12} />
           <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter tables" spellCheck={false} />
-          {multiDb && <span className="ws-filter-hint" title="Go to database (⌘K)">⌘K</span>}
+          <button className="ws-filter-hint" onClick={() => setQuickOpen(true)} title="Open any table (⌘P)">
+            ⌘P
+          </button>
         </div>
         {(multiDb || baseClient) && (
           <Tree
@@ -535,6 +542,13 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
         )}
       </aside>
 
+      {quickOpen && (
+        <QuickOpen
+          sources={Object.entries(clients).filter(([db]) => !scoped || db === initialDb).map(([db, client]) => ({ db, label: dbLabel(db), client }))}
+          onPick={(db, schema, table) => openTable(db, schema, table)}
+          onClose={() => setQuickOpen(false)}
+        />
+      )}
       {treeMenu && (
         <ContextMenu x={treeMenu.x} y={treeMenu.y} title={treeMenu.path[treeMenu.path.length - 1]} items={treeMenuItems(treeMenu.path, treeMenu.node)} onClose={closeTreeMenu} />
       )}

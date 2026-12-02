@@ -12,6 +12,7 @@ import { PANES, usePaneWidth } from "../pane";
 import type { TabColor } from "../tabColors";
 import { DatabasePicker, type DbEntry } from "../workspace/DatabasePicker";
 import { SqlEditor, type SchemaTable, type SqlEditorHandle } from "./SqlEditor";
+import { invalidateSchema, schemaFor } from "./schemaCache";
 import { SchemaPicker } from "./SchemaPicker";
 import { splitStatements, tokenize } from "./sql";
 
@@ -60,16 +61,6 @@ interface Run {
 
 type Panel = { kind: "result"; index: number } | { kind: "messages" } | { kind: "history" } | { kind: "saved" };
 
-// One autocomplete fetch per session, shared by every query tab on it.
-const schemaCache = new WeakMap<SessionClient, Promise<SchemaTable[]>>();
-function schemaFor(client: SessionClient) {
-  let p = schemaCache.get(client);
-  if (!p) {
-    p = client.call<SchemaTable[]>({ op: "completions" }).catch(() => []);
-    schemaCache.set(client, p);
-  }
-  return p;
-}
 
 const ago = (ms: number) => {
   const s = Math.round((Date.now() - ms) / 1000);
@@ -150,7 +141,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
       if (!run.ok) break; // stop at the first error, like psql -v ON_ERROR_STOP
     }
     if (out.some((r) => r.ok && !r.plan && DDL.has(firstWord(r.sql)))) {
-      schemaCache.delete(client);
+      invalidateSchema(client);
       schemaFor(client).then(setSchema);
       onSchemaChanged?.();
     }

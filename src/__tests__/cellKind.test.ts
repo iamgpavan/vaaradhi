@@ -26,3 +26,14 @@ describe("cell kinds", () => {
     expect(valueKind("hello")).toBe("text");
   });
 });
+
+import { score } from "../pg/QuickOpen";
+describe("quick-open ranking", () => {
+  it("prefers name prefix, then substring, then subsequence", () => {
+    const s = (q: string, t: string) => score(q, "public", t);
+    expect(s("ord", "orders")).toBeGreaterThan(s("ord", "user_orders"));
+    expect(s("ord", "user_orders")).toBeGreaterThan(s("uo", "user_orders"));
+    expect(s("xyz", "orders")).toBe(-1);
+    expect(s("public.ord", "orders")).toBeGreaterThan(0);
+  });
+});
