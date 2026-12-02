@@ -397,10 +397,6 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
   font: 13px/1.6 var(--font-mono); tab-size: 2;
 }
 .editor::placeholder { color: var(--muted); }
-.editor-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--bg-subtle); }
-.db-chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: var(--radius-sm); border: 1px solid var(--line); font: 500 var(--fs-xs) var(--font-mono); color: var(--text-2); white-space: nowrap; }
-.db-chip.differs { color: var(--warn); border-color: currentColor; background: var(--warn-soft); }
-.editor-bar .kbd { background: transparent; border-color: rgb(255 255 255 / 0.3); color: inherit; opacity: 0.8; }
 
 .result-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .result-bar { display: flex; align-items: center; gap: 10px; height: 34px; flex-shrink: 0; padding: 0 14px; border-bottom: 1px solid var(--line); }
@@ -629,7 +625,37 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .doc-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .statusbar { display: flex; align-items: center; gap: 10px; height: 30px; flex-shrink: 0; padding: 0 8px 0 14px; border-top: 1px solid var(--line); background: var(--bg-subtle); font-size: var(--fs-sm); color: var(--text-2); font-variant-numeric: tabular-nums; }
 .statusbar select { height: 22px; width: auto; padding: 0 22px 0 8px; font-size: 11.5px; background-position: calc(100% - 12px) 9px, calc(100% - 8px) 9px; }
-.doc .editor-pane { flex: 0 0 36%; }
+.doc .editor-pane { min-height: 96px; border-bottom: 0; }
+
+/* Query tab: toolbar on top, "Run on" target, resizable editor/results */
+.query-bar { display: flex; align-items: center; gap: 8px; height: 40px; flex-shrink: 0; padding: 0 10px; border-bottom: 1px solid var(--line); background: var(--bg-subtle); }
+.query-bar .kbd { background: transparent; border-color: rgb(255 255 255 / 0.3); color: inherit; opacity: 0.8; }
+.run-on { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.run-on-label { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
+.run-on-btn { height: 26px; max-width: 240px; font: 500 var(--fs-sm) var(--font-mono); }
+.run-on-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-on[data-color] .run-on-btn { border-color: var(--tc); box-shadow: inset 3px 0 0 var(--tc); }
+.run-on[data-color] .run-on-btn svg:first-child { color: var(--tc); }
+.splitter-y { flex-shrink: 0; height: 5px; margin: -2px 0; position: relative; z-index: 5; cursor: row-resize; touch-action: none; }
+.splitter-y::after { content: ""; position: absolute; left: 0; right: 0; top: 2px; height: 1px; background: var(--line); transition: background 0.12s; }
+.splitter-y:hover::after, .splitter-y:focus-visible::after, body.resizing .splitter-y::after { top: 1px; height: 3px; background: var(--accent); }
+.splitter-y:focus-visible { outline: none; }
+.panel-count { font: 500 10.5px var(--font-mono); color: var(--muted); padding: 0 5px; border-radius: 8px; background: var(--bg-subtle); }
+.message-db { color: var(--muted); font-family: var(--font-mono); }
+
+/* Multi-database tree */
+.tree-conn { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: var(--ok); }
+.tree-conn.off { background: transparent; box-shadow: inset 0 0 0 1px var(--muted); }
+.tree-conn.reconnecting { background: var(--warn); }
+.tree-conn.lost { background: var(--danger); }
+.kind-database .tree-icon { color: var(--accent); }
+.kind-database > .tree-name { font-weight: 500; }
+.ws-filter-hint { font-size: 10.5px; color: var(--muted); padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; }
+.ctx-menu { width: 200px; display: flex; flex-direction: column; gap: 1px; }
+.ctx-item { all: unset; display: flex; align-items: center; height: 26px; padding: 0 8px; border-radius: var(--radius-s); cursor: default; }
+.ctx-item:hover:not(:disabled), .ctx-item:focus-visible { background: var(--bg-hover); }
+.ctx-item.danger { color: var(--danger); }
+.ctx-item:disabled { opacity: 0.45; }
 
 /* Virtualised grid */
 .dg { flex: 1; min-height: 0; overflow: auto; position: relative; font: 12px/28px var(--font-mono); user-select: text; }

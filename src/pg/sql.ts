@@ -185,3 +185,12 @@ export function aliases(statement: string): Record<string, string> {
   }
   return out;
 }
+
+/** Quote an identifier for the engine's SQL dialect. */
+export function quoteIdent(engine: string, name: string): string {
+  return engine === "mysql" ? "`" + name.replace(/`/g, "``") + "`" : '"' + name.replace(/"/g, '""') + '"';
+}
+
+/** Starter query for a table opened from the tree. */
+export const selectStar = (engine: string, schema: string, table: string) =>
+  `SELECT * FROM ${quoteIdent(engine, schema)}.${quoteIdent(engine, table)} LIMIT 100;`;

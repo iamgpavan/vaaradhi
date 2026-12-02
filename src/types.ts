@@ -53,6 +53,11 @@ export interface EngineInfo {
   network: boolean;
   /** Several databases per server, switched with the picker. */
   databases: boolean;
+  /**
+   * Schemas are separate default databases (MySQL): a query tab can run on its
+   * own session opened with that schema as the default, picked in the tab.
+   */
+  schemaScopedQuery?: boolean;
   /** Supports the `overview` op (server and database snapshot tab). */
   overview?: boolean;
   /** Supports the `schemaGraph` op (ER diagram tab). */
@@ -74,7 +79,7 @@ export const ENGINES: Record<Engine, EngineInfo> = {
     form: { databasePlaceholder: "postgres" },
   },
   mysql: {
-    label: "MySQL", model: "sql", defaultPort: 3306, network: true, databases: false, overview: true, diagram: true,
+    label: "MySQL", model: "sql", defaultPort: 3306, network: true, databases: false, schemaScopedQuery: true, overview: true, diagram: true,
     explain: { plain: "EXPLAIN ", analyze: "EXPLAIN ANALYZE " },
     form: { databasePlaceholder: "optional" },
   },

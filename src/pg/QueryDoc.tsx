@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowRightLeft, Bookmark, CheckCircle2, Clock, Database, FileSearch, Loader2, Play, PlayCircle, Trash2, XCircle } from "lucide-react";
+import { Bookmark, CheckCircle2, ChevronDown, ChevronUp, Clock, FileSearch, Loader2, Play, PlayCircle, Trash2, XCircle } from "lucide-react";
 import { api, asApiError, type HistoryEntry, type ResultSet, type SavedQuery } from "../api";
 import { DataGrid } from "../grid/DataGrid";
 import { Inspector } from "../grid/Inspector";
@@ -7,24 +7,50 @@ import type { SessionClient } from "../session";
 import { ENGINES } from "../types";
 import { queryWithConfirm, useConfirm } from "../useConfirm";
 import { Kbd, WriteLock } from "../ui";
+import { Splitter } from "../Splitter";
+import { PANES, usePaneWidth } from "../pane";
+import type { TabColor } from "../tabColors";
+import { DatabasePicker, type DbEntry } from "../workspace/DatabasePicker";
 import { SqlEditor, type SchemaTable, type SqlEditorHandle } from "./SqlEditor";
-import { splitStatements } from "./sql";
+import { splitStatements, tokenize } from "./sql";
 
 interface Props {
   client: SessionClient;
   active: boolean;
   sql: string;
   onSqlChange: (sql: string) => void;
-  /** Database this tab runs on; shown so it can't be confused with the sidebar's. */
-  database?: string;
-  /** The sidebar's database when it differs from `database`. */
-  sidebarDb?: string;
-  /** Rebind this tab to `sidebarDb`. */
-  onUseSidebarDb?: () => void;
+  /** Where this tab runs, shown and switchable at the top of the editor. */
+  target?: QueryTarget;
+  /** A statement changed the schema (CREATE/ALTER/DROP…): the tree should reload. */
+  onSchemaChanged?: () => void;
+}
+
+const DDL = new Set(["CREATE", "ALTER", "DROP", "RENAME", "COMMENT"]);
+
+/** First keyword of a statement, skipping whitespace and comments. */
+function firstWord(sql: string): string {
+  const t = tokenize(sql).find((x) => x.kind !== "space" && x.kind !== "comment");
+  return t ? t.text.toUpperCase() : "";
+}
+
+export interface QueryTarget {
+  /** Database (or default schema) this tab runs on. */
+  label: string;
+  kind: "database" | "schema";
+  /** The tab's color, so the picker matches the tab and the tree. */
+  color?: TabColor;
+  /** Session used to list the choices. */
+  baseClient: SessionClient;
+  /** Choices (default: the `databases` op). */
+  list?: () => Promise<DbEntry[]>;
+  onPick: (name: string) => void | Promise<void>;
+  onOpenInNewTab: (name: string) => void;
 }
 
 interface Run {
   sql: string;
+  /** Database it ran on. */
+  db?: string;
   ok: boolean;
   result?: ResultSet;
   error?: string;
@@ -52,7 +78,7 @@ const ago = (ms: number) => {
   return new Date(ms).toLocaleDateString();
 };
 
-export function QueryDoc({ client, active, sql, onSqlChange, database, sidebarDb, onUseSidebarDb }: Props) {
+export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaChanged }: Props) {
   const { confirm, dialog } = useConfirm();
   const editor = useRef<SqlEditorHandle>(null);
   const [runs, setRuns] = useState<Run[]>([]);
@@ -67,6 +93,9 @@ export function QueryDoc({ client, active, sql, onSqlChange, database, sidebarDb
   const [saved, setSaved] = useState<SavedQuery[]>([]);
   const [saving, setSaving] = useState<string | null>(null);
   const cancelled = useRef(false);
+  const editorHeight = usePaneWidth(PANES.queryEditor);
+  const [collapsed, setCollapsed] = useState(false);
+  const ranOn = target?.label ?? client.database ?? undefined;
 
   useEffect(() => {
     schemaFor(client).then(setSchema);
@@ -85,6 +114,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, database, sidebarDb
   const execute = async (statements: string[], plan = false) => {
     if (running || !statements.length) return;
     setRunning(true);
+    setCollapsed(false);
     cancelled.current = false;
     setSelected(undefined);
     const out: Run[] = [];
@@ -98,9 +128,9 @@ export function QueryDoc({ client, active, sql, onSqlChange, database, sidebarDb
       let run: Run;
       try {
         const result = await queryWithConfirm<ResultSet>(client, text, confirm);
-        run = { sql: stmt, ok: true, result, plan };
+        run = { sql: stmt, db: ranOn, ok: true, result, plan };
       } catch (e) {
-        run = { sql: stmt, ok: false, error: asApiError(e).message, plan };
+        run = { sql: stmt, db: ranOn, ok: false, error: asApiError(e).message, plan };
       }
       out.push(run);
       setRuns([...out]);
@@ -116,6 +146,11 @@ export function QueryDoc({ client, active, sql, onSqlChange, database, sidebarDb
         })
         .catch(() => {});
       if (!run.ok) break; // stop at the first error, like psql -v ON_ERROR_STOP
+    }
+    if (out.some((r) => r.ok && !r.plan && DDL.has(firstWord(r.sql)))) {
+      schemaCache.delete(client);
+      schemaFor(client).then(setSchema);
+      onSchemaChanged?.();
     }
     const firstGrid = out.findIndex((r) => r.ok && r.result && r.result.columns.length);
     setPanel(out.some((r) => !r.ok) || firstGrid < 0 ? { kind: "messages" } : { kind: "result", index: firstGrid });
@@ -152,6 +187,9 @@ export function QueryDoc({ client, active, sql, onSqlChange, database, sidebarDb
       if (active && e.metaKey && e.key === "." && running) {
         e.preventDefault();
         cancel();
+      } else if (active && e.metaKey && e.key === "j") {
+        e.preventDefault();
+        setCollapsed((c) => !c);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -162,10 +200,82 @@ export function QueryDoc({ client, active, sql, onSqlChange, database, sidebarDb
   const current = panel.kind === "result" ? runs[panel.index] : undefined;
   const currentCols = current?.result?.columns.map((name) => ({ name })) ?? [];
 
+  const swatchStyle = target?.color ? ({ "--tc": `var(--tc-${target.color})` } as React.CSSProperties) : undefined;
+  const startSave = () => setSaving(sql.split("\n")[0].slice(0, 60) || "Untitled");
+
   return (
     <div className="doc">
       {dialog}
-      <div className="editor-pane">
+      <div className="query-bar">
+        {saving != null ? (
+          <form
+            className="save-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (saving.trim() && sql.trim()) saveCurrent(saving.trim());
+            }}
+          >
+            <Bookmark size={12} />
+            <input autoFocus value={saving} onChange={(e) => setSaving(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setSaving(null)} placeholder="Name this query" maxLength={120} />
+            <button className="btn primary sm" disabled={!saving.trim() || !sql.trim()}>
+              Save
+            </button>
+            <button type="button" className="btn ghost sm" onClick={() => setSaving(null)}>
+              Cancel
+            </button>
+          </form>
+        ) : (
+          <>
+            {target && (
+              <div className="run-on" data-color={target.color} style={swatchStyle}>
+                <span className="run-on-label">Run on</span>
+                <DatabasePicker
+                  client={target.baseClient}
+                  current={target.label}
+                  active={active}
+                  list={target.list}
+                  label={target.label}
+                  buttonClass="db-btn run-on-btn"
+                  buttonTitle={`This tab runs on ${target.kind} “${target.label}” — click or ⌘K to change`}
+                  placeholder={`Run this tab on ${target.kind}…`}
+                  verb="use"
+                  onPick={target.onPick}
+                  onSwitched={() => {}}
+                  onOpenInNewTab={target.onOpenInNewTab}
+                />
+              </div>
+            )}
+            <WriteLock client={client} />
+            {explainSyntax?.analyze && (
+              <label className="toggle small" title={client.readOnly ? "EXPLAIN ANALYZE executes the query" : "Only on read-only connections, because ANALYZE executes the query"}>
+                <input type="checkbox" checked={analyze && client.readOnly} disabled={!client.readOnly} onChange={(e) => setAnalyze(e.target.checked)} />
+                <span className="switch" />
+                Analyze
+              </label>
+            )}
+            <span className="spacer" />
+            <button className="btn ghost sm" onClick={startSave} title="Save query (⌘S)">
+              <Bookmark size={12} /> Save
+            </button>
+            <button className="btn ghost sm" onClick={explain} disabled={running} title="Explain (⌘E)">
+              <FileSearch size={12} /> Explain
+            </button>
+            <button className="btn sm" onClick={runAll} disabled={running} title="Run all (⌘⇧↵)">
+              <PlayCircle size={12} /> Run all
+            </button>
+            {running ? (
+              <button className="btn sm danger" onClick={cancel} title="Cancel (⌘.)">
+                <Loader2 size={13} className="spin" /> Cancel
+              </button>
+            ) : (
+              <button className="btn primary sm" onClick={runCurrent} title={`Run statement at cursor${ranOn ? ` on ${ranOn}` : ""} (⌘↵)`}>
+                <Play size={12} /> Run <Kbd>⌘↵</Kbd>
+              </button>
+            )}
+          </>
+        )}
+      </div>
+      <div className="editor-pane" style={{ flex: collapsed ? "1 1 auto" : `0 1 ${editorHeight.width}px` }}>
         <SqlEditor
           ref={editor}
           value={sql}
@@ -173,96 +283,41 @@ export function QueryDoc({ client, active, sql, onSqlChange, database, sidebarDb
           onRun={runCurrent}
           onRunAll={runAll}
           onExplain={explain}
-          onSave={() => setSaving(sql.split("\n")[0].slice(0, 60) || "Untitled")}
+          onSave={startSave}
           schema={schema}
           placeholder="Write SQL…  ⌘↵ run · ⌘⇧↵ run all · ⌘E explain · ⌃Space complete"
         />
-        <div className="editor-bar">
-          {saving != null ? (
-            <form
-              className="save-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (saving.trim() && sql.trim()) saveCurrent(saving.trim());
-              }}
-            >
-              <Bookmark size={12} />
-              <input autoFocus value={saving} onChange={(e) => setSaving(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setSaving(null)} placeholder="Name this query" maxLength={120} />
-              <button className="btn primary sm" disabled={!saving.trim() || !sql.trim()}>
-                Save
-              </button>
-              <button type="button" className="btn ghost sm" onClick={() => setSaving(null)}>
-                Cancel
-              </button>
-            </form>
-          ) : (
-            <>
-              {database && (
-                <span className={`db-chip${sidebarDb ? " differs" : ""}`} title={`This tab runs on database “${database}”`}>
-                  <Database size={11} /> {database}
-                </span>
-              )}
-              {sidebarDb && onUseSidebarDb && (
-                <button className="btn ghost sm" onClick={onUseSidebarDb} disabled={running} title={`Run this tab on “${sidebarDb}” instead`}>
-                  <ArrowRightLeft size={12} /> Use {sidebarDb}
-                </button>
-              )}
-              <WriteLock client={client} />
-              {explainSyntax?.analyze && (
-                <label className="toggle small" title={client.readOnly ? "EXPLAIN ANALYZE executes the query" : "Only on read-only connections, because ANALYZE executes the query"}>
-                  <input type="checkbox" checked={analyze && client.readOnly} disabled={!client.readOnly} onChange={(e) => setAnalyze(e.target.checked)} />
-                  <span className="switch" />
-                  Analyze
-                </label>
-              )}
-              <span className="spacer" />
-              <button className="btn ghost sm" onClick={() => setSaving(sql.split("\n")[0].slice(0, 60) || "Untitled")} title="Save query (⌘S)">
-                <Bookmark size={12} /> Save
-              </button>
-              <button className="btn ghost sm" onClick={explain} disabled={running} title="Explain (⌘E)">
-                <FileSearch size={12} /> Explain
-              </button>
-              <button className="btn sm" onClick={runAll} disabled={running} title="Run all (⌘⇧↵)">
-                <PlayCircle size={12} /> Run all
-              </button>
-              {running ? (
-                <button className="btn sm danger" onClick={cancel} title="Cancel (⌘.)">
-                  <Loader2 size={13} className="spin" /> Cancel
-                </button>
-              ) : (
-                <button className="btn primary sm" onClick={runCurrent} title="Run statement at cursor (⌘↵)">
-                  <Play size={12} /> Run <Kbd>⌘↵</Kbd>
-                </button>
-              )}
-            </>
-          )}
-        </div>
       </div>
+      {!collapsed && <Splitter state={editorHeight} label="Resize editor" axis="y" />}
 
       <div className="panel-tabs">
         {gridRuns.map(({ r, i }, n) => (
-          <button key={i} className={panel.kind === "result" && panel.index === i ? "on" : ""} onClick={() => setPanel({ kind: "result", index: i })}>
-            {r.plan ? "Plan" : `Result ${gridRuns.length > 1 ? n + 1 : ""}`}
+          <button key={i} className={panel.kind === "result" && panel.index === i ? "on" : ""} onClick={() => (setPanel({ kind: "result", index: i }), setCollapsed(false))}>
+            {r.plan ? "Plan" : `Result${gridRuns.length > 1 ? ` ${n + 1}` : ""}`}
+            {!r.plan && r.result && <span className="panel-count">{r.result.rowCount.toLocaleString()}</span>}
           </button>
         ))}
-        <button className={panel.kind === "messages" ? "on" : ""} onClick={() => setPanel({ kind: "messages" })}>
+        <button className={panel.kind === "messages" ? "on" : ""} onClick={() => (setPanel({ kind: "messages" }), setCollapsed(false))}>
           Messages {runs.some((r) => !r.ok) && <span className="err-dot" />}
         </button>
-        <button className={panel.kind === "history" ? "on" : ""} onClick={() => setPanel({ kind: "history" })}>
+        <button className={panel.kind === "history" ? "on" : ""} onClick={() => (setPanel({ kind: "history" }), setCollapsed(false))}>
           History
         </button>
-        <button className={panel.kind === "saved" ? "on" : ""} onClick={() => setPanel({ kind: "saved" })}>
+        <button className={panel.kind === "saved" ? "on" : ""} onClick={() => (setPanel({ kind: "saved" }), setCollapsed(false))}>
           Saved
         </button>
         <span className="spacer" />
-        {current?.result && (
+        {current?.result && !collapsed && (
           <span className="result-meta">
-            {current.result.rowCount.toLocaleString()} rows{current.result.truncated && ` · first ${current.result.rows.length.toLocaleString()}`} · {current.result.elapsedMs} ms
+            {current.result.rowCount.toLocaleString()} rows{current.result.truncated && ` · first ${current.result.rows.length.toLocaleString()}`} · {current.result.elapsedMs} ms{current.db && ` · ${current.db}`}
           </span>
         )}
+        <button className="icon-btn sm" onClick={() => setCollapsed((c) => !c)} aria-label={collapsed ? "Show results" : "Hide results"} title={`${collapsed ? "Show" : "Hide"} results (⌘J)`}>
+          {collapsed ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+        </button>
       </div>
 
-      <div className="doc-body">
+      <div className="doc-body" hidden={collapsed}>
         <div className="doc-main">
           {panel.kind === "result" &&
             (!current ? (
@@ -282,6 +337,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, database, sidebarDb
                   <div className="message-body">
                     <code>{r.sql.length > 200 ? r.sql.slice(0, 200) + "…" : r.sql}</code>
                     <span>
+                      {r.db && <span className="message-db">{r.db} · </span>}
                       {r.ok
                         ? r.result?.columns.length
                           ? `${r.result.rowCount.toLocaleString()} rows · ${r.result.elapsedMs} ms`

@@ -2,18 +2,21 @@ import { uid } from "../id";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Code2, Gauge, Network, Plus, Search, Table2, X } from "lucide-react";
 import { api, asApiError, type SessionInfo, type TreeNode } from "../api";
+import { ContextMenu, type MenuItem } from "../ContextMenu";
 import { ErrorBoundary } from "../ErrorBoundary";
 import type { SessionClient } from "../session";
 import { Splitter } from "../Splitter";
 import { PANES, usePaneWidth } from "../pane";
 import { ENGINES } from "../types";
-import { Tree } from "../Tree";
+import { pathId, Tree } from "../Tree";
+import { useConfirm } from "../useConfirm";
 import type { Parking } from "../warm";
-import { DatabasePicker } from "../workspace/DatabasePicker";
+import { DatabasePicker, type DbEntry } from "../workspace/DatabasePicker";
 import { autoColor, loadColors, resolveColor, saveColor, tableColorKey, type ColorChoice, type TabColor } from "../tabColors";
 import { TabColorMenu } from "../TabColorMenu";
 import { OverviewDoc } from "./OverviewDoc";
 import { QueryDoc } from "./QueryDoc";
+import { selectStar } from "./sql";
 import { TableDoc, type TableState } from "./TableDoc";
 
 // The diagram pulls in React Flow and the ELK layout engine; load them on first use.
@@ -32,6 +35,7 @@ type Doc = (
 type Remembered = { db: string; kind: "query" } | { db: string; kind: "table"; schema: string; table: string };
 
 const DOCS_KEY = "vaaradhi.docs.v1";
+const EXPANDED_KEY = "vaaradhi.expanded.v1";
 const MAX_DOCS = 20;
 
 function loadDocs(pid: string): Remembered[] {
@@ -48,6 +52,25 @@ function saveDocs(pid: string, docs: Doc[]) {
     // overview tab is not remembered: it opens with every connection anyway.
     all[pid] = docs.filter((d) => d.kind === "table" || d.kind === "query").map((d) => (d.kind === "table" ? { db: d.db, kind: d.kind, schema: d.schema, table: d.table } : { db: d.db, kind: d.kind }));
     localStorage.setItem(DOCS_KEY, JSON.stringify(all));
+  } catch {
+    /* best-effort */
+  }
+}
+
+/** Databases expanded in the sidebar, per connection (names only). */
+function loadExpanded(pid: string): string[] | undefined {
+  try {
+    const v = JSON.parse(localStorage.getItem(EXPANDED_KEY) ?? "{}")[pid];
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !x.includes("\u0000")) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+function saveExpanded(pid: string, dbs: Iterable<string>) {
+  try {
+    const all = JSON.parse(localStorage.getItem(EXPANDED_KEY) ?? "{}");
+    all[pid] = [...dbs];
+    localStorage.setItem(EXPANDED_KEY, JSON.stringify(all));
   } catch {
     /* best-effort */
   }
@@ -78,21 +101,32 @@ interface Props {
 /** Tabs of an unmounted connection, kept in memory so they come back as they were (minus results). */
 interface Snapshot {
   clients: Record<string, SessionClient>;
-  sideDb: string;
+  focusDb: string;
   docs: Doc[];
   active: string;
   queryCount: number;
+  open?: string[];
 }
 
-/** Any SQL engine: sidebar tree for one database + document tabs (tables, queries) across databases. */
+/**
+ * Any SQL engine: sidebar tree + document tabs (tables, queries).
+ *
+ * Sessions are keyed by database. Postgres (`databases`) lists every database at
+ * the tree root; expanding one opens its session. MySQL (`schemaScopedQuery`)
+ * keeps one tree on the default session ("") and lets a query tab run on a
+ * session whose default schema is another one.
+ */
 export function SqlConnection({ profileId, initial, visible, makeClient, onSummary, parking }: Props) {
   const caps = ENGINES[initial.engine];
+  const multiDb = caps.databases;
+  const scoped = !!caps.schemaScopedQuery;
   const pane = usePaneWidth(PANES.sidebar);
-  // Engines without a database picker keep everything on one session (key "").
-  const initialDb = caps.databases ? (initial.database ?? "postgres") : "";
+  const { confirm, dialog } = useConfirm();
+  // Engines without databases keep their default session under key "".
+  const initialDb = multiDb ? (initial.database ?? "postgres") : "";
   const [snap] = useState(() => parking.get<Snapshot>(profileId));
   const [clients, setClients] = useState<Record<string, SessionClient>>(() => snap?.clients ?? { [initialDb]: initial });
-  const [sideDb, setSideDb] = useState(snap?.sideDb ?? initialDb);
+  const [focusDb, setFocusDb] = useState(snap?.focusDb ?? initialDb);
   const [docs, setDocs] = useState<Doc[]>(() =>
     snap?.docs ?? [
       ...(caps.overview ? [{ id: nextId(), db: initialDb, kind: "overview" as const }] : []),
@@ -104,6 +138,16 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
   const [error, setError] = useState<string>();
   const [colors, setColors] = useState(() => loadColors(profileId));
   const [colorMenu, setColorMenu] = useState<{ id: string; x: number; y: number }>();
+  const [treeMenu, setTreeMenu] = useState<{ path: string[]; node: TreeNode; x: number; y: number }>();
+  const [reveal, setReveal] = useState<string>();
+  const [treeEpoch, setTreeEpoch] = useState(0);
+  /** Reload counters per tree path; a path's children reload when it or any ancestor is bumped. */
+  const [epochs, setEpochs] = useState<Record<string, number>>({});
+  /** Expanded tree paths (any depth), so a tree remount keeps its shape. Databases among them are remembered. */
+  const openPaths = useRef<Set<string>>(
+    new Set(snap?.open ?? (multiDb ? (loadExpanded(profileId) ?? [initialDb]) : [])),
+  );
+  const expandedDbs = () => [...openPaths.current].filter((p) => !p.includes("\u0000"));
   const clientsRef = useRef(clients);
   clientsRef.current = clients;
   const docsRef = useRef(docs);
@@ -114,6 +158,11 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
   mounted.current.add(active);
 
   const alive = useRef(false);
+
+  /** Display name of a session key ("" is the profile's default database). */
+  const dbLabel = (key: string) => key || initial.database || "default";
+  /** Session key for a schema picked in a MySQL query tab: the default schema reuses the default session. */
+  const keyFor = (name: string) => (scoped && name === (initial.database ?? "") ? "" : name);
 
   /** Adopt a client for `db`, or close it when the tab set already has one (no orphan sessions). */
   const adopt = useCallback((db: string, c: SessionClient): SessionClient => {
@@ -147,10 +196,12 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
     },
     [profileId, makeClient, parking, adopt],
   );
+  const getClientRef = useRef(getClient);
+  getClientRef.current = getClient;
 
   // Park tabs on unmount (connection evicted from the warm set, see warm.ts).
   const latest = useRef<Snapshot>(null!);
-  latest.current = { clients, sideDb, docs, active, queryCount: queryCount.current };
+  latest.current = { clients, focusDb, docs, active, queryCount: queryCount.current, open: [...openPaths.current] };
   useEffect(() => {
     alive.current = true;
     const stop = parking.receive(profileId, (item) => {
@@ -206,31 +257,29 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
     }
     setDocs((d) => [...d, doc]);
     setActive(doc.id);
+    setFocusDb(doc.db);
   };
 
-  const newQuery = (db = sideDb) => openDoc({ id: nextId(), db, kind: "query", title: `Query ${++queryCount.current}`, sql: "" });
-
-  const openTable = (schema: string, table: string) => {
-    const existing = docs.find((d) => d.kind === "table" && d.db === sideDb && d.schema === schema && d.table === table);
-    if (existing) setActive(existing.id);
-    else openDoc({ id: nextId(), db: sideDb, kind: "table", schema, table });
+  const newQuery = (db = focusDb, sql = "") => {
+    getClient(db).catch((e) => setError(asApiError(e).message));
+    openDoc({ id: nextId(), db, kind: "query", title: `Query ${++queryCount.current}`, sql });
   };
 
-  const openOverview = () => {
-    const existing = docs.find((d) => d.kind === "overview" && d.db === sideDb);
-    if (existing) setActive(existing.id);
-    else openDoc({ id: nextId(), db: sideDb, kind: "overview" });
+  const openTable = (db: string, schema: string, table: string) => {
+    const existing = docs.find((d) => d.kind === "table" && d.db === db && d.schema === schema && d.table === table);
+    if (existing) activate(existing.id);
+    else openDoc({ id: nextId(), db, kind: "table", schema, table });
   };
 
-  const openDiagram = () => {
-    const existing = docs.find((d) => d.kind === "diagram" && d.db === sideDb);
-    if (existing) setActive(existing.id);
-    else openDoc({ id: nextId(), db: sideDb, kind: "diagram" });
+  const openSingleton = (kind: "overview" | "diagram", db = focusDb) => {
+    const existing = docs.find((d) => d.kind === kind && d.db === db);
+    if (existing) activate(existing.id);
+    else openDoc({ id: nextId(), db, kind });
   };
 
-  /** Release a database's session once no tab uses it (the sidebar database always keeps one). */
+  /** Release a database's session once neither a tab nor the expanded tree uses it (the first database always keeps one). */
   const releaseIfUnused = (db: string, rest: Doc[]) => {
-    if (db === sideDb || rest.some((d) => d.db === db)) return;
+    if (db === initialDb || openPaths.current.has(db) || rest.some((d) => d.db === db)) return;
     clientsRef.current[db]?.close();
     const { [db]: _, ...keep } = clientsRef.current;
     clientsRef.current = keep;
@@ -245,6 +294,7 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
         const from = cur.find((x) => x.id === id)?.db;
         const next = cur.map((x) => (x.id === id && x.kind === "query" ? { ...x, db } : x));
         setDocs(next);
+        setFocusDb(db);
         if (from !== undefined && from !== db) releaseIfUnused(from, next);
       })
       .catch((e) => setError(asApiError(e).message));
@@ -256,14 +306,45 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
     const rest = docs.filter((d) => d.id !== id);
     setDocs(rest);
     mounted.current.delete(id);
-    if (active === id && rest.length) setActive(rest[Math.max(0, idx - 1)].id);
+    if (active === id && rest.length) {
+      const next = rest[Math.max(0, idx - 1)];
+      setActive(next.id);
+      setFocusDb(next.db);
+    }
     releaseIfUnused(closing.db, rest);
   };
 
   const activate = (id: string) => {
     setActive(id);
     const d = docs.find((x) => x.id === id);
-    if (d && d.db !== sideDb) setSideDb(d.db);
+    if (d) setFocusDb(d.db);
+  };
+
+  /** Close every tab on a database, collapse it in the tree and drop its session. */
+  const closeDatabase = async (db: string) => {
+    const tabs = docs.filter((d) => d.db === db);
+    if (tabs.some((d) => d.kind === "query" && d.sql.trim())) {
+      const ok = await confirm({ title: "Close database", message: `Close ${tabs.length} tab${tabs.length > 1 ? "s" : ""} on “${db}”? Query text in them is lost.`, action: "Close" });
+      if (!ok) return;
+    }
+    for (const p of [...openPaths.current]) if (p === db || p.startsWith(db + "\u0000")) openPaths.current.delete(p);
+    saveExpanded(profileId, expandedDbs());
+    const rest = docsRef.current.filter((d) => d.db !== db);
+    for (const d of tabs) mounted.current.delete(d.id);
+    setDocs(rest);
+    if (tabs.some((d) => d.id === active) && rest.length) {
+      setActive(rest[0].id);
+      setFocusDb(rest[0].db);
+    } else if (focusDb === db) setFocusDb(initialDb);
+    setTreeEpoch((n) => n + 1);
+    releaseIfUnused(db, rest);
+  };
+
+  /** Expand a database in the tree and scroll to it. */
+  const revealDb = (db: string) => {
+    setFocusDb(db);
+    setReveal(undefined);
+    requestAnimationFrame(() => setReveal(db));
   };
 
   useEffect(() => {
@@ -286,70 +367,164 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
   });
 
   // Auto colors only help once tabs span more than one database.
-  const multiDb = new Set(docs.map((d) => d.db)).size > 1;
+  const tabDbs = new Set(docs.map((d) => d.db));
+  const manyDbs = tabDbs.size > 1;
   const choiceOf = (d: Doc): ColorChoice | undefined => (d.kind === "table" ? colors[tableColorKey(d.db, d.schema, d.table)] : d.color);
-  const colorOf = (d: Doc): TabColor | undefined => resolveColor(choiceOf(d), multiDb ? autoColor(d.db) : undefined);
+  const colorOf = (d: Doc): TabColor | undefined => resolveColor(choiceOf(d), manyDbs ? autoColor(d.db) : undefined);
   const setChoice = (d: Doc, c: ColorChoice | undefined) => {
     if (d.kind === "table") setColors(saveColor(profileId, tableColorKey(d.db, d.schema, d.table), c));
     else setDocs((ds) => ds.map((x) => (x.id === d.id ? { ...x, color: c } : x)));
   };
   const menuDoc = colorMenu && docs.find((d) => d.id === colorMenu.id);
-  const sideColor = multiDb ? autoColor(sideDb) : undefined;
-
   const closeColorMenu = useCallback(() => setColorMenu(undefined), []);
-  const sideClient = clients[sideDb];
-  const load = useMemo(
-    () => (path: string[]) => (sideClient ? sideClient.call<TreeNode[]>({ op: "browse", path }) : Promise.resolve([])),
-    [sideClient],
+  const closeTreeMenu = useCallback(() => setTreeMenu(undefined), []);
+
+  const baseClient = clients[initialDb];
+  const activeDoc = docs.find((d) => d.id === active);
+
+  // Tree root: every database (Postgres), or the default session's schemas.
+  const load = useCallback(
+    async (path: string[]): Promise<TreeNode[]> => {
+      if (!multiDb) {
+        const c = clientsRef.current[initialDb];
+        return c ? c.call<TreeNode[]>({ op: "browse", path }) : [];
+      }
+      if (!path.length) {
+        const c = clientsRef.current[initialDb] ?? (await getClientRef.current(initialDb));
+        const list = await c.call<DbEntry[]>({ op: "databases" });
+        return list.map((d) => ({ name: d.name, kind: "database", leaf: false }));
+      }
+      const [db, ...rest] = path;
+      const c = await getClientRef.current(db);
+      return c.call<TreeNode[]>({ op: "browse", path: rest });
+    },
+    [multiDb, initialDb],
+  );
+
+  const onToggle = (path: string[], open: boolean) => {
+    const id = pathId(path);
+    if (open) openPaths.current.add(id);
+    else openPaths.current.delete(id);
+    if (!multiDb || path.length !== 1) return;
+    saveExpanded(profileId, expandedDbs());
+    if (open) setFocusDb(path[0]);
+    else releaseIfUnused(path[0], docsRef.current);
+  };
+
+  const epochOf = (path: string[]) => {
+    let n = epochs[""] ?? 0;
+    for (let i = 1; i <= path.length; i++) n += epochs[pathId(path.slice(0, i))] ?? 0;
+    return n;
+  };
+  const refreshTree = (path: string[]) => setEpochs((e) => ({ ...e, [pathId(path)]: (e[pathId(path)] ?? 0) + 1 }));
+
+  /** Split a tree path into (session key, path within that database). */
+  const splitPath = (path: string[]): [string, string[]] => (multiDb ? [path[0], path.slice(1)] : [initialDb, path]);
+
+  const onTreeOpen = (path: string[], node: TreeNode) => {
+    const [db, rest] = splitPath(path);
+    if (multiDb && path.length === 1) setFocusDb(db);
+    if (rest.length === 2 && node.kind !== "column") openTable(db, rest[0], rest[1]);
+  };
+
+  const selected = activeDoc
+    ? activeDoc.kind === "table"
+      ? pathId(multiDb ? [activeDoc.db, activeDoc.schema, activeDoc.table] : [activeDoc.schema, activeDoc.table])
+      : multiDb
+        ? pathId([activeDoc.db])
+        : undefined
+    : undefined;
+
+  const decorate = (path: string[], node: TreeNode) => {
+    if (!multiDb || path.length !== 1 || node.kind !== "database") return null;
+    const db = path[0];
+    const c = clients[db];
+    const color = manyDbs && tabDbs.has(db) ? autoColor(db) : undefined;
+    return (
+      <>
+        {color && <span className="db-swatch" style={swatch(color)} title="Tabs on this database use this color" />}
+        <span className={`tree-conn ${c ? c.status : "off"}`} title={c ? `Connected · ${c.status}` : "Not connected — expand to connect"} />
+      </>
+    );
+  };
+
+  const treeMenuItems = (path: string[], node: TreeNode): MenuItem[] => {
+    const [db, rest] = splitPath(path);
+    // MySQL: a query started from a schema runs with that schema as the default.
+    const queryDb = scoped && rest[0] ? keyFor(rest[0]) : db;
+    const items: MenuItem[] = [];
+    if (rest.length === 2 && node.kind !== "column") {
+      items.push({ label: "Open", onSelect: () => openTable(db, rest[0], rest[1]) });
+      items.push({ label: "New query (SELECT …)", onSelect: () => newQuery(queryDb, selectStar(initial.engine, rest[0], rest[1])) });
+      return items;
+    }
+    items.push({ label: "New query", onSelect: () => newQuery(queryDb) });
+    if (!node.leaf && node.kind !== "column") items.push({ label: "Refresh", onSelect: () => refreshTree(path) });
+    if (multiDb && path.length === 1) {
+      if (caps.overview) items.push({ label: "Overview", onSelect: () => openSingleton("overview", db) });
+      if (caps.diagram) items.push({ label: "Schema diagram", onSelect: () => openSingleton("diagram", db) });
+      items.push({ label: "Close database", danger: true, disabled: db === initialDb, onSelect: () => void closeDatabase(db) });
+    }
+    return items;
+  };
+
+  // ⌘K: in a query tab it picks the tab's database (QueryDoc), elsewhere it jumps to a database in the tree.
+  const queryActive = activeDoc?.kind === "query";
+  const pickerList = useMemo(
+    () =>
+      scoped && baseClient
+        ? () => baseClient.call<TreeNode[]>({ op: "browse", path: [] }).then((ns) => ns.map((n) => ({ name: n.name, current: false })))
+        : undefined,
+    [scoped, baseClient],
   );
 
   return (
     <div className="pgc" style={pane.columns}>
+      {dialog}
       <Splitter state={pane} label="Resize sidebar" />
       <aside className="ws-side">
-        <div className="ws-side-head">
-          {sideColor && <span className="db-swatch" style={swatch(sideColor)} title="Tabs on this database use this color" />}
-          {sideClient && caps.databases && (
-            <DatabasePicker
-              client={sideClient}
-              current={sideDb}
-              active={visible}
-              onPick={async (db) => {
-                try {
-                  await getClient(db);
-                  setSideDb(db);
-                } catch (e) {
-                  setError(asApiError(e).message);
-                }
-              }}
-              onSwitched={() => {}}
-              onOpenInNewTab={async (db) => {
-                try {
-                  await getClient(db);
-                  setSideDb(db);
-                  newQuery(db);
-                } catch (e) {
-                  setError(asApiError(e).message);
-                }
-              }}
-            />
-          )}
-        </div>
-        <div className="ws-filter">
-          <Search size={12} />
-          <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter tables" spellCheck={false} />
-        </div>
-        {sideClient && (
-          <Tree
-            key={sideDb}
-            load={load}
-            filter={filter}
-            onOpen={(path, node) => {
-              if (path.length === 2 && node.kind !== "column") openTable(path[0], path[1]);
+        {multiDb && baseClient && (
+          <DatabasePicker
+            client={baseClient}
+            current={focusDb}
+            active={visible && !queryActive}
+            hideButton
+            placeholder="Go to database…"
+            verb="go to"
+            onPick={(db) => revealDb(db)}
+            onSwitched={() => {}}
+            onOpenInNewTab={(db) => {
+              revealDb(db);
+              newQuery(db);
             }}
           />
         )}
+        <div className="ws-filter">
+          <Search size={12} />
+          <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter tables" spellCheck={false} />
+          {multiDb && <span className="ws-filter-hint" title="Go to database (⌘K)">⌘K</span>}
+        </div>
+        {(multiDb || baseClient) && (
+          <Tree
+            key={treeEpoch}
+            load={load}
+            filter={filter}
+            filterDepth={multiDb ? 2 : 1}
+            openPaths={openPaths.current}
+            reveal={reveal}
+            selected={selected}
+            onToggle={onToggle}
+            onOpen={onTreeOpen}
+            onContextMenu={(path, node, x, y) => setTreeMenu({ path, node, x, y })}
+            decorate={decorate}
+            epochOf={epochOf}
+          />
+        )}
       </aside>
+
+      {treeMenu && (
+        <ContextMenu x={treeMenu.x} y={treeMenu.y} title={treeMenu.path[treeMenu.path.length - 1]} items={treeMenuItems(treeMenu.path, treeMenu.node)} onClose={closeTreeMenu} />
+      )}
 
       <section className="pgc-main">
         <div className="tabbar" role="tablist">
@@ -368,11 +543,11 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
                 e.preventDefault();
                 setColorMenu({ id: d.id, x: e.clientX, y: e.clientY });
               }}
-              title={`${d.db} · ${docTitle(d)} — right-click for a color`}
+              title={`${dbLabel(d.db)} · ${docTitle(d)} — right-click for a color`}
             >
               {d.kind === "table" ? <Table2 size={12} className="tab-icon" /> : d.kind === "overview" ? <Gauge size={12} className="tab-icon" /> : d.kind === "diagram" ? <Network size={12} className="tab-icon" /> : <Code2 size={12} className="tab-icon" />}
               <span className="tab-label">{d.kind === "table" ? d.table : docTitle(d)}</span>
-              {d.db !== sideDb && <span className="tab-db">{d.db}</span>}
+              {manyDbs && <span className="tab-db">{dbLabel(d.db)}</span>}
               <span className={`tab-dot ${clients[d.db]?.status ?? "reconnecting"}`} />
               <button className="tab-close" aria-label="Close tab" onMouseDown={(e) => e.stopPropagation()} onClick={() => closeDoc(d.id)}>
                 <X size={11} />
@@ -380,16 +555,16 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
             </div>
             );
           })}
-          <button className="tab-new" onClick={() => newQuery()} title="New query (⌘T)">
+          <button className="tab-new" onClick={() => newQuery()} title={`New query on ${dbLabel(focusDb)} (⌘T)`}>
             <Plus size={13} />
           </button>
           {caps.overview && (
-            <button className="tab-new" onClick={openOverview} title="Overview">
+            <button className="tab-new" onClick={() => openSingleton("overview")} title={`Overview of ${dbLabel(focusDb)}`}>
               <Gauge size={13} />
             </button>
           )}
           {caps.diagram && (
-            <button className="tab-new" onClick={openDiagram} title="Schema diagram">
+            <button className="tab-new" onClick={() => openSingleton("diagram")} title={`Schema diagram of ${dbLabel(focusDb)}`}>
               <Network size={13} />
             </button>
           )}
@@ -417,10 +592,11 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
         {docs.map((d) => {
           if (!mounted.current.has(d.id)) return null;
           const client = clients[d.db];
+          const color = colorOf(d);
           return (
             <div key={d.id} className="tab-body" hidden={d.id !== active}>
               {!client ? (
-                <div className="result-empty muted">Connecting to {d.db}…</div>
+                <div className="result-empty muted">Connecting to {dbLabel(d.db)}…</div>
               ) : (
                 <ErrorBoundary scope="this tab">
                   {d.kind === "table" ? (
@@ -435,7 +611,7 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
                     <OverviewDoc client={client} />
                   ) : d.kind === "diagram" ? (
                     <Suspense fallback={<div className="result-empty muted">Loading diagram…</div>}>
-                      <DiagramDoc client={client} onOpenTable={openTable} />
+                      <DiagramDoc client={client} onOpenTable={(schema: string, table: string) => openTable(d.db, schema, table)} />
                     </Suspense>
                   ) : (
                     <QueryDoc
@@ -443,9 +619,20 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
                       active={visible && d.id === active}
                       sql={d.sql}
                       onSqlChange={(sql) => setDocs((cur) => cur.map((x) => (x.id === d.id && x.kind === "query" ? { ...x, sql } : x)))}
-                      database={caps.databases ? d.db : undefined}
-                      sidebarDb={caps.databases && sideDb !== d.db ? sideDb : undefined}
-                      onUseSidebarDb={() => rebindDoc(d.id, sideDb)}
+                      onSchemaChanged={() => refreshTree(multiDb ? [d.db] : [])}
+                      target={
+                        multiDb || scoped
+                          ? {
+                              label: dbLabel(d.db),
+                              kind: multiDb ? "database" : "schema",
+                              color,
+                              baseClient: baseClient ?? client,
+                              list: pickerList,
+                              onPick: (name) => rebindDoc(d.id, keyFor(name)),
+                              onOpenInNewTab: (name) => newQuery(keyFor(name)),
+                            }
+                          : undefined
+                      }
                     />
                   )}
                 </ErrorBoundary>
