@@ -29,12 +29,43 @@ interface Props {
   exportName?: string;
   /** Extra right-click actions for a cell (e.g. editing). */
   cellMenu?: (row: number, col: number) => MenuItem[];
+  /** Editing: a cell opens an inline editor on double-click or Enter when this allows it. */
+  canEdit?: (row: number, col: number) => boolean;
+  onEdit?: (row: number, col: number, value: string | null) => void;
+  /** Delete/Backspace on the selected row. */
+  onDeleteRow?: (row: number) => void;
+  /** Extra classes for staged state (edited cells, deleted or new rows). */
+  cellClass?: (row: number, col: number) => string | undefined;
+  rowClass?: (row: number) => string | undefined;
+  /** Row number column text; defaults to the position in the table. */
+  rowLabel?: (row: number) => string | undefined;
+}
+
+interface Editing {
+  row: number;
+  col: number;
+  value: string;
+  /** Typed into: an untouched editor on a NULL cell must not turn it into "". */
+  dirty: boolean;
 }
 
 const ROW_H = 28;
 
 /** Virtualised, sortable, resizable grid. Renders only visible rows. */
-export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selected, onSelect, exportName = "results", cellMenu }: Props) {
+export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selected, onSelect, exportName = "results", cellMenu, canEdit, onEdit, onDeleteRow, cellClass, rowClass, rowLabel }: Props) {
+  const [editing, setEditing] = useState<Editing>();
+  const startEdit = (row: number, col: number, initial?: string) => {
+    if (!canEdit?.(row, col)) return false;
+    setCell({ row, col });
+    setEditing({ row, col, value: initial ?? rows[row][col] ?? "", dirty: initial != null });
+    return true;
+  };
+  const commitEdit = (next?: { row: number; col: number }) => {
+    if (editing?.dirty) onEdit?.(editing.row, editing.col, editing.value);
+    setEditing(undefined);
+    if (next) startEdit(next.row, next.col);
+    else scrollRef.current?.focus();
+  };
   const scrollRef = useRef<HTMLDivElement>(null);
   const [cell, setCell] = useState<{ row: number; col: number }>();
   const [menu, setMenu] = useState<{ row: number; col: number; x: number; y: number }>();
@@ -79,7 +110,13 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
 
   // ⌘C copies the selected row unless the user selected text themselves.
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (!(e.metaKey && e.key === "c") || selected == null || !rows[selected]) return;
+    if (editing || selected == null || !rows[selected]) return;
+    if (e.key === "Enter" && cell && cell.row === selected && startEdit(cell.row, cell.col)) return e.preventDefault();
+    if ((e.key === "Delete" || e.key === "Backspace") && onDeleteRow) {
+      e.preventDefault();
+      return onDeleteRow(selected);
+    }
+    if (!(e.metaKey && e.key === "c")) return;
     if (window.getSelection()?.toString()) return;
     e.preventDefault();
     if (cell && cell.row === selected) copy(rows[selected][cell.col] ?? "NULL", "cell");
@@ -172,19 +209,20 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
           return (
             <div
               key={v.key}
-              className={`dg-row ${selected === v.index ? "selected" : ""}`}
+              className={`dg-row ${selected === v.index ? "selected" : ""} ${rowClass?.(v.index) ?? ""}`}
               style={{ transform: `translateY(${v.start + ROW_H}px)`, width: total }}
               onClick={() => onSelect?.(v.index)}
             >
               <div className="dg-cell dg-num" style={{ width: numWidth }}>
-                {offset + v.index + 1}
+                {rowLabel?.(v.index) ?? offset + v.index + 1}
               </div>
               {row.map((val, i) => (
                 <div
                   key={i}
-                  className={`dg-cell ${val == null ? "null" : ""} ${cell?.row === v.index && cell.col === i ? "focus" : ""}`}
+                  className={`dg-cell ${val == null ? "null" : ""} ${cell?.row === v.index && cell.col === i ? "focus" : ""} ${cellClass?.(v.index, i) ?? ""}`}
                   style={{ width: colWidths[i] }}
                   onClick={() => setCell({ row: v.index, col: i })}
+                  onDoubleClick={() => startEdit(v.index, i)}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     setCell({ row: v.index, col: i });
@@ -192,7 +230,36 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
                     setMenu({ row: v.index, col: i, x: e.clientX, y: e.clientY });
                   }}
                 >
-                  {val ?? "NULL"}
+                  {editing && editing.row === v.index && editing.col === i ? (
+                    <input
+                      className="dg-input"
+                      autoFocus
+                      aria-label={`Edit ${columns[i].name}`}
+                      value={editing.value}
+                      placeholder={val == null ? "NULL" : undefined}
+                      spellCheck={false}
+                      onClick={(e) => e.stopPropagation()}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                      onChange={(e) => setEditing({ ...editing, value: e.target.value, dirty: true })}
+                      onBlur={() => commitEdit()}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === "Enter") commitEdit();
+                        else if (e.key === "Escape") {
+                          setEditing(undefined);
+                          scrollRef.current?.focus();
+                        } else if (e.key === "Tab") {
+                          e.preventDefault();
+                          const step = e.shiftKey ? -1 : 1;
+                          let j = i + step;
+                          while (j >= 0 && j < columns.length && !canEdit?.(v.index, j)) j += step;
+                          commitEdit(j >= 0 && j < columns.length ? { row: v.index, col: j } : undefined);
+                        }
+                      }}
+                    />
+                  ) : (
+                    (val ?? "NULL")
+                  )}
                 </div>
               ))}
             </div>

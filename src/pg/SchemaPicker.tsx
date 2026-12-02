@@ -14,8 +14,8 @@ export function SchemaPicker({ client, database }: { client: SessionClient; data
 
   useEffect(() => {
     let live = true;
-    client.call<TreeNode[]>({ op: "browse", path: [] }).then((n) => live && setSchemas(n.map((x) => x.name)), () => {});
-    client.call<{ schemas: string[] }>({ op: "searchPath" }).then((r) => live && setCurrent(r.schemas[0]), () => {});
+    client.call<TreeNode[]>({ op: "browse", path: [] }).then((n) => live && Array.isArray(n) && setSchemas(n.map((x) => x.name)), () => {});
+    client.call<{ schemas: string[] }>({ op: "searchPath" }).then((r) => live && setCurrent(r?.schemas?.[0]), () => {});
     return () => {
       live = false;
     };

@@ -79,6 +79,7 @@ export type Op =
   | { op: "overview" }
   | { op: "schemaGraph"; schema: string }
   | { op: "completions" }
+  | { op: "applyEdits"; schema: string; table: string; edits: import("./grid/edits").Edit[] }
   | { op: "searchPath" }
   | { op: "setSearchPath"; schemas: string[] };
 

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, Copy, X } from "lucide-react";
 import type { GridColumn } from "./DataGrid";
 
@@ -36,8 +36,48 @@ function CopyButton({ text, label }: { text: string; label?: string }) {
   );
 }
 
+/** Text editor for one field; commits on blur when the text changed. */
+function FieldEditor({ value, onCommit, label }: { value: string | null; onCommit: (v: string | null) => void; label: string }) {
+  const [text, setText] = useState(value ?? "");
+  const [dirty, setDirty] = useState(false);
+  useEffect(() => {
+    setText(value ?? "");
+    setDirty(false);
+  }, [value]);
+  return (
+    <div className="field-edit">
+      <textarea
+        aria-label={`Edit ${label}`}
+        value={text}
+        placeholder={value == null ? "NULL" : undefined}
+        rows={Math.min(8, Math.max(1, text.split("\n").length))}
+        spellCheck={false}
+        onChange={(e) => (setText(e.target.value), setDirty(true))}
+        onBlur={() => dirty && onCommit(text)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") (e.stopPropagation(), setText(value ?? ""), setDirty(false));
+        }}
+      />
+      {value != null && (
+        <button className="btn ghost sm" onClick={() => onCommit(null)} title="Set to NULL">
+          NULL
+        </button>
+      )}
+    </div>
+  );
+}
+
+interface Props {
+  columns: GridColumn[];
+  row: (string | null)[];
+  onClose: () => void;
+  /** Editable fields; edits are staged by the caller. */
+  canEdit?: (col: number) => boolean;
+  onEdit?: (col: number, value: string | null) => void;
+}
+
 /** Selected row as a vertical form. */
-export function Inspector({ columns, row, onClose }: { columns: GridColumn[]; row: (string | null)[]; onClose: () => void }) {
+export function Inspector({ columns, row, onClose, canEdit, onEdit }: Props) {
   const asJson = JSON.stringify(Object.fromEntries(columns.map((c, i) => [c.name, row[i]])), null, 2);
   return (
     <aside className="inspector">
@@ -60,7 +100,13 @@ export function Inspector({ columns, row, onClose }: { columns: GridColumn[]; ro
                 <span className="spacer" />
                 {v != null && <CopyButton text={row[i]!} />}
               </div>
-              {v == null ? <div className="field-view-null">NULL</div> : <pre className="field-view-value">{v}</pre>}
+              {onEdit && canEdit?.(i) ? (
+                <FieldEditor value={row[i]} label={c.name} onCommit={(nv) => onEdit(i, nv)} />
+              ) : v == null ? (
+                <div className="field-view-null">NULL</div>
+              ) : (
+                <pre className="field-view-value">{v}</pre>
+              )}
             </div>
           );
         })}

@@ -299,6 +299,19 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
       })
       .catch((e) => setError(asApiError(e).message));
 
+  /** Table tabs with unsaved grid edits. */
+  const dirty = useRef(new Set<string>());
+  /** Close a tab, asking first when it has unsaved edits. */
+  const requestClose = async (id: string) => {
+    if (dirty.current.has(id)) {
+      const d = docs.find((x) => x.id === id);
+      const ok = await confirm({ title: "Discard changes", message: `${d ? docTitle(d) : "This tab"} has unsaved changes. Close it and discard them?`, action: "Discard" });
+      if (!ok) return;
+    }
+    dirty.current.delete(id);
+    closeDoc(id);
+  };
+
   const closeDoc = (id: string) => {
     const idx = docs.findIndex((d) => d.id === id);
     if (idx < 0) return;
@@ -323,8 +336,8 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
   /** Close every tab on a database, collapse it in the tree and drop its session. */
   const closeDatabase = async (db: string) => {
     const tabs = docs.filter((d) => d.db === db);
-    if (tabs.some((d) => d.kind === "query" && d.sql.trim())) {
-      const ok = await confirm({ title: "Close database", message: `Close ${tabs.length} tab${tabs.length > 1 ? "s" : ""} on “${db}”? Query text in them is lost.`, action: "Close" });
+    if (tabs.some((d) => (d.kind === "query" && d.sql.trim()) || dirty.current.has(d.id))) {
+      const ok = await confirm({ title: "Close database", message: `Close ${tabs.length} tab${tabs.length > 1 ? "s" : ""} on “${db}”? Query text and unsaved edits in them are lost.`, action: "Close" });
       if (!ok) return;
     }
     for (const p of [...openPaths.current]) if (p === db || p.startsWith(db + "\u0000")) openPaths.current.delete(p);
@@ -356,7 +369,7 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
         newQuery();
       } else if (e.metaKey && e.key === "w") {
         e.preventDefault();
-        if (active) closeDoc(active);
+        if (active) void requestClose(active);
       } else if (e.ctrlKey && e.key === "Tab" && docs.length > 1) {
         e.preventDefault();
         activate(docs[(i + (e.shiftKey ? -1 : 1) + docs.length) % docs.length].id);
@@ -538,7 +551,7 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
               className={`tab ${d.id === active ? "active" : ""}`}
               data-color={color}
               style={color ? swatch(color) : undefined}
-              onMouseDown={(e) => (e.button === 1 ? closeDoc(d.id) : e.button === 0 ? activate(d.id) : undefined)}
+              onMouseDown={(e) => (e.button === 1 ? void requestClose(d.id) : e.button === 0 ? activate(d.id) : undefined)}
               onContextMenu={(e) => {
                 e.preventDefault();
                 setColorMenu({ id: d.id, x: e.clientX, y: e.clientY });
@@ -549,7 +562,7 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
               <span className="tab-label">{d.kind === "table" ? d.table : docTitle(d)}</span>
               {manyDbs && <span className="tab-db">{dbLabel(d.db)}</span>}
               <span className={`tab-dot ${clients[d.db]?.status ?? "reconnecting"}`} />
-              <button className="tab-close" aria-label="Close tab" onMouseDown={(e) => e.stopPropagation()} onClick={() => closeDoc(d.id)}>
+              <button className="tab-close" aria-label="Close tab" onMouseDown={(e) => e.stopPropagation()} onClick={() => void requestClose(d.id)}>
                 <X size={11} />
               </button>
             </div>
@@ -606,6 +619,11 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
                       table={d.table}
                       state={d.view}
                       onStateChange={(view) => setDocs((cur) => cur.map((x) => (x.id === d.id && x.kind === "table" ? { ...x, view } : x)))}
+                      active={visible && d.id === active}
+                      onDirtyChange={(isDirty) => {
+                        if (isDirty) dirty.current.add(d.id);
+                        else dirty.current.delete(d.id);
+                      }}
                     />
                   ) : d.kind === "overview" ? (
                     <OverviewDoc client={client} />
