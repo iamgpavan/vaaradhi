@@ -2,7 +2,8 @@
 // compare-and-set change on the backend (`redisEdit`, see redis_edits.rs).
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, Clock, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Check, Clock, MoreHorizontal, Pencil, Plus, Trash2, TriangleAlert, X } from "lucide-react";
+import { ContextMenu } from "../ContextMenu";
 import { asApiError } from "../api";
 import { looksClipped } from "../grid/edits";
 import { parseQuery } from "../mongo/relaxed";
@@ -88,9 +89,10 @@ export function KeyActions({ client, keyName, ttl, onChanged, onRenamed, onDelet
     if (!(await confirm({ title: "Rename key", message: `Rename “${keyName}” to “${to}”? Code that uses the old name will no longer find it.`, action: "Rename" }))) return;
     if (await run({ action: "rename", to })) (close(), onRenamed(to));
   };
+  const [menu, setMenu] = useState<{ x: number; y: number }>();
+  const [deleting, setDeleting] = useState(false);
   const del = async () => {
-    if (!(await confirm({ title: "Delete key", message: `Delete “${keyName}”? This can't be undone.`, action: "Delete" }))) return;
-    if (await run({ action: "delete" })) onDeleted();
+    if (await run({ action: "delete" })) (setDeleting(false), onDeleted());
   };
 
   return (
@@ -114,13 +116,65 @@ export function KeyActions({ client, keyName, ttl, onChanged, onRenamed, onDelet
           <button className="btn ghost sm" onClick={() => (setMode("rename"), setText(keyName))} title="Rename (never over an existing key)">
             <Pencil size={12} /> Rename
           </button>
-          <button className="btn ghost sm danger" onClick={del} title="Delete this key">
-            <Trash2 size={12} /> Delete
+          <button
+            className="icon-btn sm"
+            aria-label="More key actions"
+            title="More"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setMenu({ x: r.right - 200, y: r.bottom + 4 });
+            }}
+          >
+            <MoreHorizontal size={14} />
           </button>
         </>
       )}
       {error && <span className="rx-err">{error}</span>}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={[{ label: "Delete key…", danger: true, onSelect: () => setDeleting(true) }]} onClose={() => setMenu(undefined)} />}
+      {deleting && <TypeToDelete keyName={keyName} busy={busy} error={error} onConfirm={del} onCancel={() => (setDeleting(false), setError(undefined))} />}
     </>
+  );
+}
+
+/** Deleting a whole key needs its name typed back, so a stray click or Enter can't do it. */
+function TypeToDelete({ keyName, busy, error, onConfirm, onCancel }: { keyName: string; busy: boolean; error?: string; onConfirm: () => void; onCancel: () => void }) {
+  const [typed, setTyped] = useState("");
+  const match = typed === keyName;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onCancel();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onCancel]);
+  return (
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
+      <div className="confirm" role="alertdialog" aria-labelledby="del-title">
+        <div className="confirm-head">
+          <TriangleAlert size={18} />
+          <h3 id="del-title">Delete key</h3>
+        </div>
+        <p>
+          This removes <b className="mono">{keyName}</b> and everything in it. It can't be undone.
+        </p>
+        <p className="muted small">Type the key name to confirm:</p>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (match) onConfirm();
+          }}
+        >
+          <input className="rx-input mono del-input" autoFocus aria-label="Type the key name" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={keyName} spellCheck={false} autoComplete="off" />
+          {error && <p className="rx-err">{error}</p>}
+          <div className="confirm-actions">
+            <button type="button" className="btn" onClick={onCancel}>
+              Cancel
+            </button>
+            <button className="btn danger-solid" disabled={!match || busy}>
+              Delete key
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
   );
 }
 

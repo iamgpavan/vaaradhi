@@ -66,7 +66,7 @@ describe("Redis editors", () => {
     expect(sent()).toEqual([{ op: "redisEdit", key: "q", action: "listRemove", index: 2, expect: "a" }]);
   });
 
-  it("key: TTL in seconds, delete asks first", async () => {
+  it("key: TTL in seconds; delete is in a menu and needs the name typed", async () => {
     const { client, sent } = mk();
     const onDeleted = vi.fn();
     const v = render(<KeyActions client={client} keyName="s" ttl={-1} onChanged={() => {}} onRenamed={() => {}} onDeleted={onDeleted} />);
@@ -75,10 +75,18 @@ describe("Redis editors", () => {
     await act(async () => {
       fireEvent.click(v.getByRole("button", { name: "Set TTL" }));
     });
-    fireEvent.click(v.getByRole("button", { name: /Delete/ }));
-    expect(v.getByRole("alertdialog").textContent).toContain("can't be undone");
+    // No delete button in the header: it's in the ⋯ menu.
+    expect(v.queryByRole("button", { name: /^Delete/ })).toBeNull();
+    fireEvent.click(v.getByRole("button", { name: "More key actions" }));
+    fireEvent.click(v.getByRole("menuitem", { name: "Delete key…" }));
+    const dlg = within(v.getByRole("alertdialog"));
+    const go = dlg.getByRole("button", { name: "Delete key" }) as HTMLButtonElement;
+    expect(go.disabled).toBe(true);
+    fireEvent.change(dlg.getByRole("textbox", { name: "Type the key name" }), { target: { value: "x" } });
+    expect(go.disabled).toBe(true);
+    fireEvent.change(dlg.getByRole("textbox", { name: "Type the key name" }), { target: { value: "s" } });
     await act(async () => {
-      fireEvent.click(within(v.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+      fireEvent.click(go);
     });
     expect(sent()).toEqual([
       { op: "redisEdit", key: "s", action: "expire", ttlMs: 90000 },

@@ -1229,3 +1229,5 @@ td.mono.nowrap { white-space: nowrap; }
 .rx-form { flex-wrap: nowrap; }
 .rx-bar.end .rx-form { flex: 0 1 560px; min-width: 0; }
 .rx-bar.end .rx-input { flex: 1; min-width: 0 !important; }
+.del-input { width: 100%; box-sizing: border-box; margin: 4px 0 8px; }
+.confirm .muted.small { margin-bottom: 0; }
