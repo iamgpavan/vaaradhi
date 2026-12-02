@@ -16,6 +16,9 @@ use crate::error::{AppError, AppResult};
 use crate::profiles::{Profile, TlsMode};
 use crate::tunnel::{LocalForward, Tunnel};
 
+/// Time allowed to reach a cluster given by connection string.
+const REMOTE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// The returned forward (if tunneled) must live as long as the client.
 pub async fn connect(
     p: &Profile,
@@ -90,13 +93,15 @@ async fn uri_options(uri: &str, p: &Profile, s: &Secrets) -> AppResult<ClientOpt
         Some(user) => with_username(uri, user),
         None => uri.to_owned(),
     };
-    let mut opts = tokio::time::timeout(TIMEOUT, ClientOptions::parse(&uri))
+    let mut opts = tokio::time::timeout(REMOTE_TIMEOUT, ClientOptions::parse(&uri))
         .await
         .map_err(|_| conn_err("MongoDB", "timed out resolving the connection string"))?
         .map_err(mongo_err)?;
     opts.app_name = Some("Vaaradhi".to_owned());
-    opts.connect_timeout = Some(TIMEOUT);
-    opts.server_selection_timeout = Some(TIMEOUT);
+    // Clusters behind a connection string (Atlas) are remote replica sets: every
+    // member needs TCP + TLS + auth before one is picked, so allow more time.
+    opts.connect_timeout = Some(REMOTE_TIMEOUT);
+    opts.server_selection_timeout = Some(REMOTE_TIMEOUT);
     if let Some(cred) = opts.credential.as_mut()
         && cred.username.is_some()
     {
@@ -136,8 +141,42 @@ fn with_username(uri: &str, user: &str) -> String {
     format!("{scheme}://{enc}@{rest}")
 }
 
+/// Driver errors with a plain-language cause first: connection problems with
+/// Atlas usually differ between machines (DNS, IP access list, VPN), and the
+/// driver's own message does not say which.
 pub(super) fn mongo_err(e: mongodb::error::Error) -> AppError {
-    conn_err("MongoDB", e)
+    match hint(&e) {
+        Some(h) => conn_err("MongoDB", format!("{h}\nDetails: {e}")),
+        None => conn_err("MongoDB", e),
+    }
+}
+
+fn hint(e: &mongodb::error::Error) -> Option<&'static str> {
+    use mongodb::error::ErrorKind;
+    Some(match e.kind.as_ref() {
+        ErrorKind::DnsResolve { .. } => {
+            "Couldn't look up the cluster's address (the SRV record of a mongodb+srv:// string). \
+             Check the host name and this computer's DNS or VPN; some networks don't answer SRV lookups. \
+             If it keeps failing, use the cluster's standard mongodb:// connection string (Atlas: Connect → Drivers, \
+             or an older driver version), which lists the hosts directly."
+        }
+        ErrorKind::Authentication { .. } => {
+            "Authentication failed. Check the user name and password; Atlas database users \
+             authenticate against the admin database (authSource=admin)."
+        }
+        ErrorKind::ServerSelection { message, .. } => {
+            let m = message.to_lowercase();
+            if m.contains("certificate") || m.contains("tls") || m.contains("handshake") {
+                "The TLS connection failed. Keep TLS on \"verify-full\" for Atlas; a proxy or antivirus \
+                 that inspects TLS on this computer can also cause this."
+            } else {
+                "Couldn't reach any server of the cluster in time. For Atlas, add this computer's public IP \
+                 address to the project's Network Access list. Also check VPN, firewall or proxy rules for \
+                 outgoing port 27017."
+            }
+        }
+        _ => return None,
+    })
 }
 
 pub async fn version(c: &Client) -> AppResult<String> {
@@ -513,6 +552,31 @@ impl Driver for MongoDriver {
 
 #[cfg(test)]
 mod tests {
+
+    #[tokio::test]
+    async fn unreachable_cluster_explains_access_list_and_network() {
+        let opts = mongodb::options::ClientOptions::builder()
+            .hosts(vec![mongodb::options::ServerAddress::Tcp {
+                host: "127.0.0.1".into(),
+                port: Some(1),
+            }])
+            .server_selection_timeout(std::time::Duration::from_millis(300))
+            .build();
+        let c = mongodb::Client::with_options(opts).unwrap();
+        let msg = super::version(&c).await.unwrap_err().to_string();
+        assert!(msg.contains("Network Access list"), "{msg}");
+        assert!(msg.contains("Details:"), "{msg}");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn unresolvable_srv_explains_dns() {
+        let e = mongodb::options::ClientOptions::parse("mongodb+srv://no-such-cluster.invalid")
+            .await
+            .unwrap_err();
+        let msg = super::mongo_err(e).to_string();
+        assert!(msg.contains("SRV record"), "{msg}");
+    }
     use super::{parse_pipeline, with_username};
 
     #[test]
