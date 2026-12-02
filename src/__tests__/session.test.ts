@@ -37,6 +37,16 @@ describe("SessionClient", () => {
     expect(invoke).toHaveBeenCalledTimes(2); // no third (retry) call
   });
 
+  it("resends a write when the session had expired (it never reached the database)", async () => {
+    const c = new SessionClient(info("s1", false), "p1", () => {});
+    invoke
+      .mockRejectedValueOnce({ code: "expired", message: "session expired" })
+      .mockResolvedValueOnce(info("s2", false))
+      .mockResolvedValueOnce({ affected: 1 });
+    await expect(c.call({ op: "query", text: "some-write-statement" })).resolves.toEqual({ affected: 1 });
+    expect(invoke).toHaveBeenNthCalledWith(3, "session_call", { sessionId: "s2", op: { op: "query", text: "some-write-statement" } });
+  });
+
   it("stops retrying on non-transient errors and reports lost", async () => {
     const c = new SessionClient(info("s1"), "p1", () => {});
     invoke.mockRejectedValueOnce(lost).mockRejectedValueOnce({ code: "unknown_host_key", message: "host key" });

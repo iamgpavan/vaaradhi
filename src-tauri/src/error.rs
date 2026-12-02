@@ -39,6 +39,10 @@ pub enum AppError {
     /// The connection is gone; the UI should open a fresh session.
     #[error("connection lost: {0}")]
     Disconnected(String),
+    /// The session id is unknown (closed when idle, or by Disconnect). The call
+    /// never reached the database, so the UI may reopen and resend it.
+    #[error("session expired")]
+    Expired,
     #[error("cancelled")]
     Cancelled,
     /// A destructive statement on a write-capable connection; resend with `confirmed`.
@@ -65,6 +69,7 @@ impl AppError {
             Self::HostKeyChanged { .. } => "host_key_changed",
             Self::Timeout => "timeout",
             Self::Disconnected(_) => "disconnected",
+            Self::Expired => "expired",
             Self::Cancelled => "cancelled",
             Self::NeedsConfirmation(_) => "needs_confirmation",
             Self::Keychain(_) => "keychain",

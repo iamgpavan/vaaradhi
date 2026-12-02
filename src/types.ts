@@ -68,6 +68,11 @@ export interface EngineInfo {
   diagram?: boolean;
   /** Opt-in live views (stream tail, Pub/Sub, key watch) via `live_start`. */
   live?: boolean;
+  /**
+   * One backend session serves every tab (the client is not bound to a database),
+   * so new tabs reuse it instead of opening another.
+   */
+  sharedSession?: boolean;
   /** EXPLAIN syntax for the query tab. */
   explain?: { plain: string; analyze?: string };
   /** Connection form hints for the database and user fields. */
@@ -98,7 +103,7 @@ export const ENGINES: Record<Engine, EngineInfo> = {
     databaseName: (n) => `db${n}`,
   },
   mongo: {
-    label: "MongoDB", model: "document", defaultPort: 27017, network: true, databases: false, overview: true, diagram: true,
+    label: "MongoDB", model: "document", defaultPort: 27017, network: true, databases: false, sharedSession: true, overview: true, diagram: true,
     form: { databasePlaceholder: "admin" },
   },
 };

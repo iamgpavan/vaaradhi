@@ -207,6 +207,9 @@ impl Drop for InFlight<'_> {
 /// Production sessions unused this long are closed by the backend, whatever the UI
 /// does, so an unattended Mac never sits on an open production connection.
 pub const PROD_IDLE: Duration = Duration::from_secs(15 * 60);
+/// Other sessions unused this long are closed too, unless a live view uses them,
+/// so forgotten tabs don't pile up toward [`MAX_SESSIONS`]. The UI reopens on next use.
+pub const DEV_IDLE: Duration = Duration::from_secs(30 * 60);
 
 /// Close production sessions (and their live views) idle for at least `max_idle`.
 /// Returns the closed ids. The UI reopens a session on next use ("disconnected").
@@ -216,9 +219,13 @@ pub fn reap_idle(
     max_idle: Duration,
 ) -> AppResult<Vec<Uuid>> {
     let mut closed = Vec::new();
+    let watched: std::collections::HashSet<Uuid> =
+        lock(&state.lives)?.values().map(|l| l.session_id).collect();
     lock(&state.sessions)?.retain(|id, e| {
+        let unused = now.duration_since(e.last_used);
         let idle = e.in_flight == 0
-            && (e.prod && now.duration_since(e.last_used) >= max_idle
+            && (e.prod && unused >= max_idle
+                || !e.prod && unused >= DEV_IDLE && !watched.contains(id)
                 || e.write_until.is_some_and(|t| now >= t));
         if idle {
             closed.push(*id);
@@ -616,10 +623,9 @@ async fn open(
 pub async fn session_call(state: State<'_, AppState>, session_id: Uuid, op: Op) -> AppResult<Json> {
     let (tx, profile_id) = {
         let mut sessions = lock(&state.sessions)?;
-        // Unknown id = session already gone; "disconnected" makes the client reopen it.
-        let e = sessions
-            .get_mut(&session_id)
-            .ok_or_else(|| AppError::Disconnected("session not found".into()))?;
+        // Unknown id = session already gone; "expired" makes the client reopen it
+        // and resend, which is safe because nothing reached the database.
+        let e = sessions.get_mut(&session_id).ok_or(AppError::Expired)?;
         let now = std::time::Instant::now();
         // Past the write-unlock deadline only a cancel still gets through; the
         // reaper closes the session once the running op is done.
@@ -966,6 +972,26 @@ mod idle_tests {
         assert!(sessions.contains_key(&busy_prod));
         assert!(sessions.contains_key(&idle_dev));
         assert!(!lock(&s.lives).unwrap().contains_key(&live));
+    }
+
+    #[test]
+    fn idle_dev_sessions_close_after_half_an_hour_unless_watched() {
+        let s = state();
+        let t0 = Instant::now();
+        let idle = add(&s, false, t0);
+        let watched = add(&s, false, t0);
+        let recent = add(&s, false, t0 + DEV_IDLE - Duration::from_secs(60));
+        reserve_live(&mut lock(&s.lives).unwrap(), watched, true).unwrap();
+
+        assert!(
+            reap_idle(&s, t0 + DEV_IDLE - Duration::from_secs(1), PROD_IDLE)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(reap_idle(&s, t0 + DEV_IDLE, PROD_IDLE).unwrap(), vec![idle]);
+        let sessions = lock(&s.sessions).unwrap();
+        assert!(sessions.contains_key(&watched));
+        assert!(sessions.contains_key(&recent));
     }
 
     #[test]
