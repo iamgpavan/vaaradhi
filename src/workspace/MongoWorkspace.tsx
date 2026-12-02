@@ -102,6 +102,9 @@ function CollectionView({ client, target }: { client: SessionClient; target: Tar
       .catch(() => setSchema({ sampled: 0, fields: [] }));
   }, [client, target]);
 
+  // How documents are shown (find results and pipeline output), remembered for the session.
+  const [layout, setLayout] = useDraft<DocsLayout>(client, "mongo:layout", "table");
+
   const types: FieldTypes = useMemo(() => Object.fromEntries((schema?.fields ?? []).map((f) => [f.path, f.types])), [schema]);
 
   return (
@@ -118,12 +121,18 @@ function CollectionView({ client, target }: { client: SessionClient; target: Tar
           {target.db}.<b>{target.collection}</b>
         </span>
         <WriteLock client={client} />
+        {(mode === "documents" || mode === "aggregate") && (
+          <>
+            <span className="spacer" />
+            <LayoutSwitch value={layout} onChange={setLayout} />
+          </>
+        )}
       </div>
       {mode === "documents" && (
         // Keyed per collection so its drafts (filter, sort, limit) are read for that collection, not carried over.
-        <Documents key={`${target.db}.${target.collection}`} client={client} target={target} schema={schema} types={types} />
+        <Documents key={`${target.db}.${target.collection}`} client={client} target={target} schema={schema} types={types} layout={layout} />
       )}
-      {mode === "aggregate" && <Aggregate client={client} target={target} />}
+      {mode === "aggregate" && <Aggregate client={client} target={target} layout={layout} />}
       {mode === "schema" && <SchemaView schema={schema} />}
       {mode === "indexes" && <Indexes client={client} target={target} />}
     </div>
@@ -178,12 +187,14 @@ function LayoutSwitch({ value, onChange }: { value: DocsLayout; onChange: (v: Do
     <div className="seg small" role="group" aria-label="Layout">
       {(["table", "json", "tree"] as const).map((v) => (
         <button key={v} className={value === v ? "on" : ""} onClick={() => onChange(v)} aria-pressed={value === v}>
-          {v[0].toUpperCase() + v.slice(1)}
+          {LAYOUT_LABEL[v]}
         </button>
       ))}
     </div>
   );
 }
+
+const LAYOUT_LABEL: Record<DocsLayout, string> = { table: "Table", json: "JSON", tree: "Tree" };
 
 const LIMITS = [20, 50, 100, 200, 500, 1000];
 
@@ -203,12 +214,11 @@ function sortKeys(text: string): SortKey[] {
     .map(([column, v]) => ({ column, desc: v === -1 }));
 }
 
-export function Documents({ client, target, schema, types }: { client: SessionClient; target: Target; schema?: Schema; types: FieldTypes }) {
+export function Documents({ client, target, schema, types, layout = "table" }: { client: SessionClient; target: Target; schema?: Schema; types: FieldTypes; layout?: DocsLayout }) {
   const at = `${target.db}.${target.collection}`;
   const [filter, setFilter] = useDraft(client, `mongo:filter:${at}`, "");
   const [sort, setSort] = useDraft(client, `mongo:sort:${at}`, "");
   const [limit, setLimit] = useDraft(client, `mongo:limit:${at}`, 50);
-  const [layout, setLayout] = useDraft<DocsLayout>(client, `mongo:layout`, "table");
   const [builder, setBuilder] = useState(false);
   const [skip, setSkip] = useState(0);
   const [result, setResult] = useState<FindResult>();
@@ -325,7 +335,6 @@ export function Documents({ client, target, schema, types }: { client: SessionCl
         )}
         <span className="spacer" />
         {schema && <span className="muted">{schema.fields.length} fields sampled</span>}
-        <LayoutSwitch value={layout} onChange={setLayout} />
         <button className="icon-btn sm" disabled={skip === 0 || running} onClick={() => find({ skip: Math.max(0, skip - limit) })} aria-label="Previous page">
           <ChevronLeft size={14} />
         </button>
@@ -358,8 +367,7 @@ interface Stage {
   enabled: boolean;
 }
 
-function Aggregate({ client, target }: { client: SessionClient; target: Target }) {
-  const [layout, setLayout] = useState<DocsLayout>("table");
+function Aggregate({ client, target, layout }: { client: SessionClient; target: Target; layout: DocsLayout }) {
   const [stages, setStages] = useDraft<Stage[]>(client, `mongo:pipeline:${target.db}.${target.collection}`, () => [{ id: uid("st"), op: "$match", body: "{}", enabled: true }]);
   const [result, setResult] = useState<{ docs: Doc[]; upTo: number; elapsedMs: number }>();
   const [error, setError] = useState<string>();
@@ -452,7 +460,6 @@ function Aggregate({ client, target }: { client: SessionClient; target: Target }
             <span className="result-meta">
               {result.docs.length} docs · {result.elapsedMs} ms
             </span>
-            <LayoutSwitch value={layout} onChange={setLayout} />
           </div>
           <DocsView docs={result.docs} view={layout} />
         </>

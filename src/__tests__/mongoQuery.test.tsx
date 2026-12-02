@@ -8,7 +8,7 @@ vi.mock("@tanstack/react-virtual", () => ({
   }),
 }));
 import { parseQuery } from "../mongo/relaxed";
-import { Documents } from "../workspace/MongoWorkspace";
+import { Documents, MongoWorkspace } from "../workspace/MongoWorkspace";
 import type { SessionClient } from "../session";
 
 afterEach(() => cleanup());
@@ -84,5 +84,34 @@ describe("Mongo query bar", () => {
     });
     expect((v.getByRole("textbox", { name: "Sort" }) as HTMLInputElement).value).toBe("{ name: 1 }");
     expect(last()).toMatchObject({ sort: '{"name":1}', skip: 0 });
+  });
+});
+
+describe("Mongo layouts", () => {
+  it("switches between table, JSON and tree from the collection toolbar", async () => {
+    const call = vi.fn(async (req: { op: string; path?: string[] }) => {
+      if (req.op === "browse") return req.path!.length ? [{ name: "orders", kind: "collection", leaf: true }] : [{ name: "app", kind: "database", leaf: false }];
+      if (req.op === "sampleSchema") return { sampled: 1, fields: [] };
+      if (req.op === "find") return { documents: [{ _id: { $oid: "5f8702f9c1723edc6ce280f0" }, n: 1 }], total: 1, elapsedMs: 1 };
+      return [];
+    });
+    const client = { call, drafts: new Map(), cancel: vi.fn(), readOnly: true, prod: false } as unknown as SessionClient;
+    const v = render(<MongoWorkspace client={client} />);
+    await act(async () => {});
+    await act(async () => {
+      fireEvent.click(await v.findByText("app"));
+    });
+    await act(async () => {
+      fireEvent.click(await v.findByText("orders"));
+    });
+    await waitFor(() => expect(v.container.querySelector(".dg-row")).toBeTruthy());
+    await act(async () => {
+      fireEvent.click(v.getByRole("button", { name: "JSON" }));
+    });
+    expect(v.container.querySelector("pre.doc-card")?.textContent).toContain("5f8702f9c1723edc6ce280f0");
+    await act(async () => {
+      fireEvent.click(v.getByRole("button", { name: "Tree" }));
+    });
+    expect(v.container.querySelector(".tree-card-head")?.textContent).toContain('ObjectId("5f8702f9c1723edc6ce280f0")');
   });
 });
