@@ -963,6 +963,14 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .tree-card.closed .tree-card-head { border-bottom: 0; border-radius: var(--radius-sm); }
 .tree-card-head:hover { background: var(--bg-hover); }
 .tree-card-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tree-card { position: relative; }
+.tree-card-head { padding-right: 40px; }
+.json-card { position: relative; flex-shrink: 0; }
+.card-copy { position: absolute; top: 4px; right: 6px; opacity: 0; transition: opacity 0.1s; }
+.json-card:hover .card-copy, .tree-card:hover .card-copy, .card-copy:focus-visible { opacity: 1; }
+.jt-copy { all: unset; display: none; vertical-align: -2px; margin-left: 6px; padding: 1px 3px; border-radius: var(--radius-xs); color: var(--muted); cursor: pointer; }
+.jt-row:hover > .jt-copy { display: inline-block; }
+.jt-copy:hover { background: var(--bg-active); color: var(--text); }
 .tree-card-n { color: var(--muted); font-size: var(--fs-xs); }
 .jt-branch { cursor: default; }
 .jt-branch:hover { background: var(--bg-hover); border-radius: var(--radius-xs); }

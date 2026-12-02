@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Eye, Gauge, Loader2, Net
 import { asApiError, type TreeNode } from "../api";
 import { DataGrid, type SortKey } from "../grid/DataGrid";
 import { Inspector, useInspectorPref } from "../grid/Inspector";
+import { CopyButton } from "../CopyButton";
 import { DocCard } from "../mongo/JsonTree";
 import { documentsToGrid, toMongoFilter, type FieldTypes } from "../mongo/mongoFilter";
 import { parseQuery } from "../mongo/relaxed";
@@ -104,6 +105,8 @@ function CollectionView({ client, target }: { client: SessionClient; target: Tar
 
   // How documents are shown (find results and pipeline output), remembered for the session.
   const [layout, setLayout] = useDraft<DocsLayout>(client, "mongo:layout", "table");
+  /** Documents on screen (find page or pipeline output), for Copy all. */
+  const [shown, setShown] = useState<Doc[]>([]);
 
   const types: FieldTypes = useMemo(() => Object.fromEntries((schema?.fields ?? []).map((f) => [f.path, f.types])), [schema]);
 
@@ -124,15 +127,18 @@ function CollectionView({ client, target }: { client: SessionClient; target: Tar
         {(mode === "documents" || mode === "aggregate") && (
           <>
             <span className="spacer" />
+            {layout !== "table" && shown.length > 0 && (
+              <CopyButton text={() => JSON.stringify(shown, null, 2)} label="Copy all" title="Copy the documents shown as a JSON array" />
+            )}
             <LayoutSwitch value={layout} onChange={setLayout} />
           </>
         )}
       </div>
       {mode === "documents" && (
         // Keyed per collection so its drafts (filter, sort, limit) are read for that collection, not carried over.
-        <Documents key={`${target.db}.${target.collection}`} client={client} target={target} schema={schema} types={types} layout={layout} />
+        <Documents key={`${target.db}.${target.collection}`} client={client} target={target} schema={schema} types={types} layout={layout} onDocs={setShown} />
       )}
-      {mode === "aggregate" && <Aggregate client={client} target={target} layout={layout} />}
+      {mode === "aggregate" && <Aggregate client={client} target={target} layout={layout} onDocs={setShown} />}
       {mode === "schema" && <SchemaView schema={schema} />}
       {mode === "indexes" && <Indexes client={client} target={target} />}
     </div>
@@ -165,9 +171,10 @@ function DocsView({ docs, view, sort, onSort }: { docs: Doc[]; view: DocsLayout;
           <div className="docs">
             {docs.map((d, i) =>
               view === "json" ? (
-                <pre key={i} className="doc-card">
-                  {JSON.stringify(d, null, 2)}
-                </pre>
+                <div key={i} className="json-card">
+                  <pre className="doc-card">{JSON.stringify(d, null, 2)}</pre>
+                  <CopyButton text={() => JSON.stringify(d, null, 2)} title="Copy document as JSON" className="icon-btn sm card-copy" />
+                </div>
               ) : (
                 <DocCard key={i} doc={d} index={i} />
               ),
@@ -214,7 +221,21 @@ function sortKeys(text: string): SortKey[] {
     .map(([column, v]) => ({ column, desc: v === -1 }));
 }
 
-export function Documents({ client, target, schema, types, layout = "table" }: { client: SessionClient; target: Target; schema?: Schema; types: FieldTypes; layout?: DocsLayout }) {
+export function Documents({
+  client,
+  target,
+  schema,
+  types,
+  layout = "table",
+  onDocs,
+}: {
+  client: SessionClient;
+  target: Target;
+  schema?: Schema;
+  types: FieldTypes;
+  layout?: DocsLayout;
+  onDocs?: (docs: Doc[]) => void;
+}) {
   const at = `${target.db}.${target.collection}`;
   const [filter, setFilter] = useDraft(client, `mongo:filter:${at}`, "");
   const [sort, setSort] = useDraft(client, `mongo:sort:${at}`, "");
@@ -225,6 +246,7 @@ export function Documents({ client, target, schema, types, layout = "table" }: {
   const [error, setError] = useState<string>();
   const [running, setRunning] = useState(false);
   const pf = parseQuery(filter === "{}" ? "" : filter);
+  useEffect(() => onDocs?.(result?.documents ?? []), [result, onDocs]);
   const ps = parseQuery(sort);
 
   const find = async (o: { filter?: string; sort?: string; skip?: number; limit?: number } = {}) => {
@@ -367,9 +389,10 @@ interface Stage {
   enabled: boolean;
 }
 
-function Aggregate({ client, target, layout }: { client: SessionClient; target: Target; layout: DocsLayout }) {
+function Aggregate({ client, target, layout, onDocs }: { client: SessionClient; target: Target; layout: DocsLayout; onDocs: (docs: Doc[]) => void }) {
   const [stages, setStages] = useDraft<Stage[]>(client, `mongo:pipeline:${target.db}.${target.collection}`, () => [{ id: uid("st"), op: "$match", body: "{}", enabled: true }]);
   const [result, setResult] = useState<{ docs: Doc[]; upTo: number; elapsedMs: number }>();
+  useEffect(() => onDocs(result?.docs ?? []), [result, onDocs]);
   const [error, setError] = useState<string>();
   const [running, setRunning] = useState(false);
 

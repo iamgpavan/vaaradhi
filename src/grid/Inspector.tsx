@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, Copy, X } from "lucide-react";
+import { X } from "lucide-react";
+import { CopyButton } from "../CopyButton";
 import type { GridColumn } from "./DataGrid";
 
 function pretty(v: string | null, type?: string) {
@@ -12,28 +13,6 @@ function pretty(v: string | null, type?: string) {
     }
   }
   return v;
-}
-
-function CopyButton({ text, label }: { text: string; label?: string }) {
-  const [done, setDone] = useState(false);
-  return (
-    <button
-      className={label ? "btn sm" : "icon-btn sm"}
-      title="Copy"
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(text);
-          setDone(true);
-          setTimeout(() => setDone(false), 1200);
-        } catch {
-          /* clipboard unavailable */
-        }
-      }}
-    >
-      {done ? <Check size={12} /> : <Copy size={12} />}
-      {label}
-    </button>
-  );
 }
 
 /** Text editor for one field; commits on blur when the text changed. */

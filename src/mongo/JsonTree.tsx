@@ -1,6 +1,10 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
+import { CopyButton } from "../CopyButton";
 import { cellText } from "./mongoFilter";
+
+/** Text to copy for a value: strings as-is, everything else as JSON. */
+const copyText = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
 
 const isLeafObject = (v: Record<string, unknown>) => "$oid" in v || "$date" in v || "$numberDecimal" in v || "$numberLong" in v;
 
@@ -24,6 +28,7 @@ function Node({ name, v, depth }: { name: string; v: unknown; depth: number }) {
         <span className="jt-key">{name}</span>
         <span className="jt-colon">: </span>
         <Value v={v} />
+        <CopyButton text={() => copyText(v)} title={`Copy ${name}`} className="jt-copy" size={11} />
       </div>
     );
   const entries = Array.isArray(v) ? v.map((x, i) => [String(i), x] as const) : Object.entries(v as Record<string, unknown>);
@@ -33,6 +38,7 @@ function Node({ name, v, depth }: { name: string; v: unknown; depth: number }) {
         <ChevronRight size={12} className={`chev ${open ? "open" : ""}`} />
         <span className="jt-key">{name}</span>
         <span className="jt-meta"> {Array.isArray(v) ? `[${entries.length}]` : `{${entries.length}}`}</span>
+        <CopyButton text={() => copyText(v)} title={`Copy ${name}`} className="jt-copy" size={11} />
       </div>
       {open && entries.map(([k, x]) => <Node key={k} name={k} v={x} depth={depth + 1} />)}
     </>
@@ -64,6 +70,7 @@ export function DocCard({ doc, index }: { doc: Record<string, unknown>; index: n
           {fields} field{fields === 1 ? "" : "s"}
         </span>
       </button>
+      <CopyButton text={() => JSON.stringify(doc, null, 2)} title="Copy document as JSON" className="icon-btn sm card-copy" />
       {open && <JsonTree doc={doc} />}
     </div>
   );

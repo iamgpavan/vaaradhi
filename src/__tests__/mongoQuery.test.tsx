@@ -113,5 +113,21 @@ describe("Mongo layouts", () => {
       fireEvent.click(v.getByRole("button", { name: "Tree" }));
     });
     expect(v.container.querySelector(".tree-card-head")?.textContent).toContain('ObjectId("5f8702f9c1723edc6ce280f0")');
+
+    // Copy: one field, one document, all shown documents.
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    await act(async () => {
+      fireEvent.click(v.getByRole("button", { name: "Copy n" }));
+    });
+    expect(writeText).toHaveBeenLastCalledWith("1");
+    await act(async () => {
+      fireEvent.click(v.getByRole("button", { name: "Copy document as JSON" }));
+    });
+    expect(JSON.parse((writeText.mock.calls[writeText.mock.calls.length - 1] as unknown as [string])[0])).toEqual({ _id: { $oid: "5f8702f9c1723edc6ce280f0" }, n: 1 });
+    await act(async () => {
+      fireEvent.click(v.getByRole("button", { name: "Copy all" }));
+    });
+    expect(JSON.parse((writeText.mock.calls[writeText.mock.calls.length - 1] as unknown as [string])[0])).toHaveLength(1);
   });
 });
