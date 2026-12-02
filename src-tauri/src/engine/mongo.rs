@@ -165,19 +165,28 @@ fn hint(e: &mongodb::error::Error) -> Option<&'static str> {
             "Authentication failed. Check the user name and password; Atlas database users \
              authenticate against the admin database (authSource=admin)."
         }
-        ErrorKind::ServerSelection { message, .. } => {
-            let m = message.to_lowercase();
-            if m.contains("certificate") || m.contains("tls") || m.contains("handshake") {
-                "The TLS connection failed. Keep TLS on \"verify-full\" for Atlas; a proxy or antivirus \
-                 that inspects TLS on this computer can also cause this."
-            } else {
-                "Couldn't reach any server of the cluster in time. For Atlas, add this computer's public IP \
-                 address to the project's Network Access list. Also check VPN, firewall or proxy rules for \
-                 outgoing port 27017."
-            }
-        }
+        ErrorKind::ServerSelection { message, .. } => selection_hint(message),
         _ => return None,
     })
+}
+
+/// Server selection failures: the per-server errors inside the message tell
+/// whether the request ever left this computer.
+fn selection_hint(message: &str) -> &'static str {
+    let m = message.to_lowercase();
+    if m.contains("certificate") || m.contains("tls") || m.contains("handshake") {
+        "The TLS connection failed. Keep TLS on \"verify-full\" for Atlas; a proxy or antivirus \
+         that inspects TLS on this computer can also cause this."
+    } else if m.contains("network is down") || m.contains("network is unreachable") {
+        // ENETDOWN / ENETUNREACH: nothing was sent, so the server's access list is not the cause.
+        "This computer has no network route to the cluster (\"network is down\"), so the request never \
+         left this Mac. Check Wi-Fi or Ethernet, and that your VPN is connected (or that it is not \
+         blocking this traffic), then try again."
+    } else {
+        "Couldn't reach any server of the cluster in time. For Atlas, add this computer's public IP \
+         address to the project's Network Access list. Also check VPN, firewall or proxy rules for \
+         outgoing port 27017."
+    }
 }
 
 pub async fn version(c: &Client) -> AppResult<String> {
@@ -586,6 +595,17 @@ mod tests {
         let msg = super::version(&c).await.unwrap_err().to_string();
         assert!(msg.contains("Network Access list"), "{msg}");
         assert!(msg.contains("Details:"), "{msg}");
+    }
+
+    #[test]
+    fn network_down_does_not_blame_the_access_list() {
+        let m = "Kind: Server selection timeout: No available servers. Topology: { Servers: [ { Address: \
+                 a.mongodb.net:27017, Error: Kind: I/O error: Network is down (os error 50) } ] }";
+        let h = super::selection_hint(m);
+        assert!(h.contains("network is down"), "{h}");
+        assert!(!h.contains("Network Access list"), "{h}");
+        assert!(super::selection_hint("Network is unreachable (os error 51)").contains("VPN"));
+        assert!(super::selection_hint("connection refused").contains("Network Access list"));
     }
 
     #[tokio::test]
