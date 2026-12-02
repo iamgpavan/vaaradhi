@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronRight, Columns3, Database, Eye, FolderTree, Layers, Loader2, Table2 } from "lucide-react";
+import { ChevronRight, Columns3, Database, Eye, FolderTree, Layers, Table2 } from "lucide-react";
 import { asApiError, type TreeNode } from "./api";
 import { shortType } from "./grid/columns";
+import { TreeSkeleton } from "./ui";
 
 const KIND_ICON: Record<string, typeof Table2> = {
   schema: FolderTree,
@@ -98,12 +99,7 @@ function Children({ path, depth, ...rest }: Props & { path: string[]; depth: num
   }, [pathId(path), epoch]);
 
   if (error) return <div className="tree-msg error" style={{ paddingLeft: 12 + depth * 14 }}>{error}</div>;
-  if (!nodes)
-    return (
-      <div className="tree-msg" style={{ paddingLeft: 12 + depth * 14 }}>
-        <Loader2 size={12} className="spin" />
-      </div>
-    );
+  if (!nodes) return <TreeSkeleton indent={26 + depth * 14} />;
   const q = depth === (rest.filterDepth ?? 1) ? rest.filter?.trim().toLowerCase() : undefined;
   const shown = q ? nodes.filter((n) => n.name.toLowerCase().includes(q)) : nodes;
   if (!shown.length) return <div className="tree-msg muted" style={{ paddingLeft: 12 + depth * 14 }}>Empty</div>;

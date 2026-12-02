@@ -1,4 +1,4 @@
-import { WriteLock, Loading } from "../ui";
+import { WriteLock, GridSkeleton } from "../ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Loader2, PanelRight, Plus, RefreshCw, Rows3, TableProperties } from "lucide-react";
 import { asApiError } from "../api";
@@ -306,7 +306,7 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
                   rowLabel={(r) => (r < nIns ? "+" : String(offset + r - nIns + 1))}
                 />
               ) : (
-                <Loading label="Loading rows…" />
+                <GridSkeleton label="Loading rows…" cols={Math.min(Math.max(columns.length, 3), 8)} />
               )}
             </div>
             {data && !error && showRow && (

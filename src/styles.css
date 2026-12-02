@@ -1093,3 +1093,15 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .pubsub-payload { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
 .pubsub-detail { flex: 0 0 auto; max-height: 40%; overflow: auto; border-top: 1px solid var(--line-strong); padding: 8px 12px; background: var(--bg-subtle); }
 .pubsub-detail-head { margin-bottom: 6px; }
+
+/* Loading placeholders */
+.skel-grid { flex: 1; overflow: hidden; padding: 0; }
+.skel-row { display: flex; align-items: center; height: 28px; border-bottom: 1px solid var(--line); }
+.skel-row::before { content: ""; width: 44px; flex-shrink: 0; }
+.skel-cell { flex: 1; min-width: 0; padding: 0 10px; }
+.skel-row.head { height: 32px; background: var(--bg-subtle); }
+.skel-tree { display: flex; align-items: center; height: 26px; padding-right: 12px; }
+.skel-bar { display: block; height: 9px; border-radius: 4px; background: linear-gradient(90deg, var(--bg-hover) 0%, var(--bg-active) 50%, var(--bg-hover) 100%); background-size: 200% 100%; animation: skel 1.3s ease-in-out infinite; }
+.skel-row.head .skel-bar { height: 10px; opacity: 0.8; }
+@keyframes skel { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .skel-bar { animation: none; } }
