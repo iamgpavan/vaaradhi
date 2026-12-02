@@ -1,6 +1,6 @@
 import { WriteLock, Loading } from "../ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Clock, Eye, Folder, HardDrive, ListTree, Loader2, Plus, Radio, RefreshCw, Rows3, Search, Terminal } from "lucide-react";
+import { ChevronRight, Clock, Eye, Folder, HardDrive, ListTree, Loader2, Plus, Radio, RefreshCw, Rows3, Search, Terminal, Trash2 } from "lucide-react";
 import { asApiError } from "../api";
 import { queryWithConfirm, useConfirm } from "../useConfirm";
 import { JsonTree } from "../mongo/JsonTree";
@@ -305,6 +305,18 @@ function ValueView({
   const canLive = !!ENGINES[client.engine].live;
   const isStream = v.type === "stream";
   const [on, setOn] = useState(false);
+  const { confirm, dialog } = useConfirm();
+  const [entryErr, setEntryErr] = useState<string>();
+  const deleteEntry = async (id: string) => {
+    if (!(await confirm({ title: "Delete entry", message: `Delete stream entry ${id} from ${v.key}? It can't be undone.`, action: "Delete entry" }))) return;
+    setEntryErr(undefined);
+    try {
+      await client.call({ op: "redisEdit", key: v.key, action: "streamDel", id });
+      refresh();
+    } catch (e) {
+      setEntryErr(asApiError(e).message);
+    }
+  };
   // Ticks the "… ago" note while a live view is on.
   const [, setNow] = useState(0);
   useEffect(() => {
@@ -324,6 +336,7 @@ function ValueView({
   }, [isStream, tail.entries, v.value]);
   return (
     <div className="value">
+      {dialog}
       <header className="value-head">
         <div className="vh-row">
           <span className={`type-tag t-${v.type}`}>{v.type}</span>
@@ -392,7 +405,8 @@ function ValueView({
         ) : (
           <>
             {writable && isStream && <StreamAdd client={client} keyName={v.key} onChanged={refresh} />}
-            <Value type={v.type} value={value} fresh={tail.fresh} />
+            {entryErr && <div className="status error page-inset">{entryErr}</div>}
+            <Value type={v.type} value={value} fresh={tail.fresh} onDeleteEntry={writable && isStream ? deleteEntry : undefined} />
           </>
         )}
       </div>
@@ -433,7 +447,7 @@ export function LiveNote({ isStream, lastAt, count, newestId: id }: { isStream: 
   );
 }
 
-function Value({ type, value, fresh }: { type: string; value: unknown; fresh?: Set<string> }) {
+function Value({ type, value, fresh, onDeleteEntry }: { type: string; value: unknown; fresh?: Set<string>; onDeleteEntry?: (id: string) => void }) {
   if (type === "string") {
     const s = String(value ?? "");
     let pretty = s;
@@ -536,6 +550,11 @@ function Value({ type, value, fresh }: { type: string; value: unknown; fresh?: S
                     className="icon-btn sm rx-copy"
                     size={11}
                   />
+                  {onDeleteEntry && (
+                    <button className="icon-btn sm rx-copy rx-del" aria-label={`Delete entry ${id}`} title="Delete this entry" onClick={() => onDeleteEntry(id)}>
+                      <Trash2 size={11} />
+                    </button>
+                  )}
                 </td>
                 <td>
                   {streamFields(fields ?? []).map((f, j) => (

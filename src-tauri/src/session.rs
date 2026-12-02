@@ -586,6 +586,58 @@ mod live {
             .await
             .unwrap();
             assert_eq!(r["deleted"], h.as_str());
+            // Stream: add an entry, delete it by id, deleting it again reports a change.
+            let st = format!("{k}:s");
+            let r = handle(
+                &mut c,
+                &p,
+                edit(
+                    &st,
+                    json!({ "action": "create", "kind": "stream", "values": ["event", "a"] }),
+                ),
+            )
+            .await
+            .unwrap();
+            let id = r["value"]["entries"][0][0].as_str().unwrap().to_owned();
+            handle(
+                &mut c,
+                &p,
+                edit(
+                    &st,
+                    json!({ "action": "streamAdd", "fields": ["event", "b"] }),
+                ),
+            )
+            .await
+            .unwrap();
+            let r = handle(
+                &mut c,
+                &p,
+                edit(&st, json!({ "action": "streamDel", "id": id })),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["value"]["entries"].as_array().unwrap().len(), 1);
+            assert!(
+                handle(
+                    &mut c,
+                    &p,
+                    edit(&st, json!({ "action": "streamDel", "id": id }))
+                )
+                .await
+                .is_err()
+            );
+            assert!(
+                handle(
+                    &mut c,
+                    &p,
+                    edit(&st, json!({ "action": "streamDel", "id": "-" }))
+                )
+                .await
+                .is_err()
+            );
+            handle(&mut c, &p, edit(&st, json!({ "action": "delete" })))
+                .await
+                .unwrap();
             for key in [&k2, &l, &z] {
                 handle(&mut c, &p, edit(key, json!({ "action": "delete" })))
                     .await

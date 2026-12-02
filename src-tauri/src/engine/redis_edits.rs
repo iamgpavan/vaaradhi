@@ -1,5 +1,4 @@
-//! Point-and-click Redis edits: one key, one atomic change. Stream entries can be
-//! added but not deleted here (use the console for that, deliberately).
+//! Point-and-click Redis edits: one key, one atomic change.
 //!
 //! Safety rules:
 //! - Only writable sessions (the driver refuses read-only and locked production ones).
@@ -69,6 +68,10 @@ pub enum Action {
     },
     StreamAdd {
         fields: Vec<String>,
+    },
+    /// One entry by id; the UI asks first.
+    StreamDel {
+        id: String,
     },
     /// `None` removes the expiry.
     Expire {
@@ -253,6 +256,15 @@ async fn run(c: &mut Conn, key: &str, a: &Action) -> AppResult<()> {
             let mut cmd = vec!["XADD", key, "*"];
             cmd.extend(fields.iter().map(String::as_str));
             tx(c, &[cmd]).await?;
+        }
+        Action::StreamDel { id } => {
+            if id.is_empty() || id.starts_with('-') || id.starts_with('+') {
+                return Err(AppError::Invalid("not a stream entry id"));
+            }
+            let r = tx(c, &[vec!["XDEL", key, id]]).await?;
+            if matches!(r.first(), Some(Resp::Int(0))) {
+                return Err(changed());
+            }
         }
         Action::Expire { ttl_ms } => {
             let ms;

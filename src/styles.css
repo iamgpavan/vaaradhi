@@ -1231,3 +1231,4 @@ td.mono.nowrap { white-space: nowrap; }
 .rx-bar.end .rx-input { flex: 1; min-width: 0 !important; }
 .del-input { width: 100%; box-sizing: border-box; margin: 4px 0 8px; }
 .confirm .muted.small { margin-bottom: 0; }
+.rx-del:hover { color: var(--danger); }
