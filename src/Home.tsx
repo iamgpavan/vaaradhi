@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Plus, Power, Search, ShieldCheck, Star } from "lucide-react";
+import { Pin, Plus, Power, Search, ShieldCheck, Star } from "lucide-react";
 import { Detail } from "./Detail";
 import { Splitter } from "./Splitter";
 import { PANES, usePaneWidth } from "./pane";
@@ -17,10 +17,14 @@ interface Props {
   onEdit: (p: Profile) => void;
   onNew: () => void;
   onToggleFavorite: (p: Profile) => void;
+  onTogglePin: (p: Profile) => void;
+  /** A pinned rail tile was clicked for a connection that is not open: connect it. */
+  connectRequest?: string;
+  onConnectRequestHandled?: () => void;
   onDisconnect: (p: Profile) => void;
 }
 
-export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, onToggleFavorite, onDisconnect }: Props) {
+export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, onToggleFavorite, onTogglePin, connectRequest, onConnectRequestHandled, onDisconnect }: Props) {
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string>();
   /** Profile to connect as soon as its detail pane is up (double-click or Enter). */
@@ -62,6 +66,14 @@ export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, 
     setSelectedId(p.id);
     setPendingConnect(p.id);
   };
+
+  useEffect(() => {
+    if (!connectRequest) return;
+    const p = profiles.find((x) => x.id === connectRequest);
+    if (p) activate(p);
+    onConnectRequestHandled?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connectRequest]);
 
   if (profiles.length === 0) {
     return (
@@ -140,6 +152,18 @@ export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, 
                   </span>
                   {/* Always present, so the badge column lines up whether or not a row is connected. */}
                   <span className="home-status">
+                    <button
+                      className={`row-pin ${p.pinned ? "on" : ""}`}
+                      title={p.pinned ? "Unpin from the left rail" : "Pin to the left rail"}
+                      aria-label={p.pinned ? `Unpin ${p.name}` : `Pin ${p.name}`}
+                      aria-pressed={!!p.pinned}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onTogglePin(p);
+                      }}
+                    >
+                      <Pin size={12} />
+                    </button>
                     {connected.has(p.id!) && <span className="live-dot ok" title="Connected" />}
                     {connected.has(p.id!) && (
                       <button

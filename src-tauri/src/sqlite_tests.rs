@@ -41,6 +41,7 @@ pub(crate) fn profile(path: &std::path::Path, read_only: bool) -> Profile {
         ssh: None,
         group: None,
         favorite: false,
+        pinned: false,
         path: Some(path.to_string_lossy().into_owned()),
     }
 }

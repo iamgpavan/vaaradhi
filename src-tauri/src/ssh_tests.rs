@@ -127,6 +127,7 @@ fn redis_via_ssh(ssh_port: u16) -> Profile {
         }),
         group: None,
         favorite: false,
+        pinned: false,
         path: None,
     }
 }

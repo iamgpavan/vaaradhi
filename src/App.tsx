@@ -110,6 +110,23 @@ export default function App() {
     };
   }, [disconnect]);
 
+  // Rail order: pinned connections first (connected or not), then other open ones as opened.
+  const pinnedIds = useMemo(
+    () => profiles.filter((p) => p.pinned && p.id).sort((a, b) => a.name.localeCompare(b.name)).map((p) => p.id!),
+    [profiles],
+  );
+  const railOrder = useMemo(() => [...pinnedIds, ...order.filter((pid) => !pinnedIds.includes(pid))], [pinnedIds, order]);
+  /** A pinned connection that is not open yet: Home connects it, through its usual checks. */
+  const [connectRequest, setConnectRequest] = useState<string>();
+  const openFromRail = useCallback(
+    (pid: string) => {
+      if (connsRef.current[pid]) return setView(pid);
+      setView("home");
+      setConnectRequest(pid);
+    },
+    [],
+  );
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.metaKey) return;
@@ -120,16 +137,16 @@ export default function App() {
         e.preventDefault();
         setView("home");
       } else if (/^[1-9]$/.test(e.key)) {
-        const pid = order[Number(e.key) - 1];
+        const pid = railOrder[Number(e.key) - 1];
         if (pid) {
           e.preventDefault();
-          setView(pid);
+          openFromRail(pid);
         }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [order]);
+  }, [railOrder, openFromRail]);
 
   const byId = useMemo(() => new Map(profiles.map((p) => [p.id!, p])), [profiles]);
   const groups = useMemo(() => [...new Set(profiles.map((p) => p.group).filter(Boolean) as string[])].sort(), [profiles]);
@@ -140,9 +157,9 @@ export default function App() {
   holdUnseen(held.current, Object.keys(conns), activePid, isBusy);
   const warm = warmSet(mru, Object.keys(conns), activePid, (pid) => isBusy(pid) || held.current.has(pid));
   const connected = useMemo(() => new Set(Object.keys(conns)), [conns]);
-  const railItems = order
-    .filter((pid) => byId.has(pid) && conns[pid])
-    .map((pid) => ({ profile: byId.get(pid)!, tabs: conns[pid].summary.count, status: conns[pid].summary.status }));
+  const railItems = railOrder
+    .filter((pid) => byId.has(pid) && (conns[pid] || byId.get(pid)!.pinned))
+    .map((pid) => ({ profile: byId.get(pid)!, tabs: conns[pid]?.summary.count ?? 0, status: conns[pid]?.summary.status, pinned: !!byId.get(pid)!.pinned }));
 
   const toggleFavorite = async (p: Profile) => {
     try {
@@ -152,10 +169,29 @@ export default function App() {
       setError(asApiError(e).message);
     }
   };
+  const togglePin = async (p: Profile) => {
+    try {
+      await api.saveProfile({ ...p, pinned: !p.pinned });
+      refresh();
+    } catch (e) {
+      setError(asApiError(e).message);
+    }
+  };
 
   return (
     <div className="app">
-      <Rail open={railItems} active={view} onHome={() => setView("home")} onSelect={setView} onNew={() => setSheet({})} onDisconnect={disconnect} />
+      <Rail
+        items={railItems}
+        active={view}
+        onHome={() => setView("home")}
+        onSelect={openFromRail}
+        onNew={() => setSheet({})}
+        onDisconnect={disconnect}
+        onTogglePin={(pid) => {
+          const p = byId.get(pid);
+          if (p) void togglePin(p);
+        }}
+      />
 
       <main className="main">
         {error && (
@@ -176,6 +212,9 @@ export default function App() {
               onEdit={(p) => setSheet({ profile: p })}
               onNew={() => setSheet({})}
               onToggleFavorite={toggleFavorite}
+              onTogglePin={togglePin}
+              connectRequest={connectRequest}
+              onConnectRequestHandled={() => setConnectRequest(undefined)}
               onDisconnect={(p) => p.id && disconnect(p.id)}
             />
           </ErrorBoundary>

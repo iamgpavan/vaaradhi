@@ -653,6 +653,7 @@ mod tests {
             path: None,
             group: None,
             favorite: false,
+            pinned: false,
         };
         let s = Secrets {
             db_password: Some(zeroize::Zeroizing::new("pw".into())),

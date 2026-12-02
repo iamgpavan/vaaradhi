@@ -85,6 +85,9 @@ pub struct Profile {
     pub group: Option<String>,
     #[serde(default)]
     pub favorite: bool,
+    /// Kept in the left rail even when not connected.
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 impl Profile {
@@ -252,6 +255,7 @@ mod tests {
             ssh: None,
             group: None,
             favorite: false,
+            pinned: false,
             path: None,
         }
     }

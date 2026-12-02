@@ -28,6 +28,8 @@ export interface Profile {
   ssh?: SshConfig;
   group?: string;
   favorite?: boolean;
+  /** Kept in the left rail even when not connected. */
+  pinned?: boolean;
   /** Database file (SQLite). */
   path?: string;
 }
