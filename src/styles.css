@@ -1217,3 +1217,15 @@ tr:hover .rx-copy, .rx-copy:focus-visible { opacity: 1; }
 .vh-actions .rx-err { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live-note { color: var(--text-2); }
 .live-note b { font-weight: 600; color: var(--ok); }
+
+/* Stream entries: wrap long values; copy sits beside the id */
+.sf-row .jt-row { white-space: pre-wrap; word-break: break-word; overflow: visible; }
+.jt-tag { margin-left: 6px; padding: 0 5px; border-radius: 4px; font-size: 10px; color: var(--muted); background: var(--bg-subtle); border: 1px solid var(--line); vertical-align: 1px; }
+.rx-copy { display: inline-grid !important; vertical-align: middle; }
+td.mono.nowrap { white-space: nowrap; }
+/* Add-entry row: one compact line on the right, no empty box */
+.rx-bar.end { justify-content: flex-end; border: 0; background: none; padding: 0; margin-bottom: 12px; }
+.rx-bar.end > .spacer { display: none; }
+.rx-form { flex-wrap: nowrap; }
+.rx-bar.end .rx-form { flex: 0 1 560px; min-width: 0; }
+.rx-bar.end .rx-input { flex: 1; min-width: 0 !important; }

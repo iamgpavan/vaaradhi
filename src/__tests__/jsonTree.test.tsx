@@ -20,3 +20,19 @@ describe("Mongo tree view", () => {
     expect(v.container.querySelector(".jt")).toBeNull();
   });
 });
+
+import { JsonTree } from "../mongo/JsonTree";
+describe("JSON stored as text", () => {
+  it("opens like an object, marked as text, and copies the original string", async () => {
+    const raw = JSON.stringify({ notification_type: "IN_APP", user_id: "508928" });
+    const v = render(<JsonTree doc={{ data: raw }} />);
+    const rows = [...v.container.querySelectorAll(".jt-row")].map((r) => r.textContent);
+    expect(rows[0]).toContain("JSON text");
+    expect(rows).toContain('notification_type: "IN_APP"');
+    const writeText = (await import("vitest")).vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    fireEvent.click(v.getByRole("button", { name: "Copy data" }));
+    await Promise.resolve();
+    expect(writeText).toHaveBeenCalledWith(raw);
+  });
+});
