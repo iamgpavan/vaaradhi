@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp } from "lucide-react";
-import { columnWidth, MIN_COL, shortType } from "./columns";
+import { columnKind, columnWidth, MIN_COL, shortType, valueKind } from "./columns";
 import { api, asApiError } from "../api";
 import { ContextMenu, type MenuItem } from "../ContextMenu";
 import { copyText, toCsv, toJson, toMarkdown, toTsv } from "./copy";
@@ -82,6 +82,7 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
   };
   useEffect(() => () => clearTimeout(noticeTimer.current), []);
   const names = columns.map((c) => c.name);
+  const kinds = useMemo(() => columns.map((c) => columnKind(c.type)), [columns]);
 
   const copy = (text: string, what: string) =>
     copyText(text).then(
@@ -226,7 +227,7 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
               {row.map((val, i) => (
                 <div
                   key={i}
-                  className={`dg-cell ${val == null ? "null" : ""} ${cell?.row === v.index && cell.col === i ? "focus" : ""} ${cellClass?.(v.index, i) ?? ""} ${canEdit?.(v.index, i) ? "editable" : ""} ${editing?.row === v.index && editing.col === i ? "editing" : ""}`}
+                  className={`dg-cell ${val == null ? "null" : `k-${kinds[i] ?? valueKind(val)}`} ${cell?.row === v.index && cell.col === i ? "focus" : ""} ${cellClass?.(v.index, i) ?? ""} ${canEdit?.(v.index, i) ? "editable" : ""} ${editing?.row === v.index && editing.col === i ? "editing" : ""}`}
                   style={{ width: colWidths[i] }}
                   onMouseDown={(e) => {
                     // The second click of a double-click would select the cell's text before the editor opens.
@@ -269,8 +270,14 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
                         }
                       }}
                     />
+                  ) : val == null ? (
+                    <span className="dg-null">NULL</span>
+                  ) : (kinds[i] ?? valueKind(val)) === "bool" && (val === "true" || val === "false" || val === "t" || val === "f") ? (
+                    <span className={`dg-bool ${val[0] === "t" ? "on" : "off"}`}>{val}</span>
+                  ) : val.length > 40 ? (
+                    <span title={val.length > 2000 ? val.slice(0, 2000) + "…" : val}>{val}</span>
                   ) : (
-                    (val ?? "NULL")
+                    val
                   )}
                 </div>
               ))}

@@ -668,7 +668,16 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .dg-row:hover { background: var(--bg-hover); }
 .dg-row.selected { background: var(--accent-soft); }
 .dg-cell { flex-shrink: 0; padding: 0 10px; border-right: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box; }
-.dg-cell.null { color: var(--muted); font-style: italic; }
+.dg-cell.null { color: var(--muted); }
+.dg-null { display: inline-block; padding: 0 5px; line-height: 16px; border-radius: 4px; font-size: 10px; letter-spacing: 0.03em; color: var(--muted); background: var(--bg-subtle); opacity: 0.8; }
+.dg-cell.k-num { text-align: right; font-variant-numeric: tabular-nums; }
+.dg-cell.k-json { color: var(--syn-quoted); }
+.dg-cell.default .dg-null { display: none; }
+.dg-cell.k-time { color: var(--text-2); }
+.dg-cell.k-uuid { color: var(--text-2); }
+.dg-bool { display: inline-block; padding: 0 6px; line-height: 16px; border-radius: 8px; font-size: 10.5px; }
+.dg-bool.on { color: var(--ok); background: var(--ok-soft); }
+.dg-bool.off { color: var(--muted); background: var(--bg-subtle); }
 .dg-cell.focus { box-shadow: inset 0 0 0 1px var(--accent); }
 .dg-cell.editable { cursor: text; }
 .dg-cell.editable:hover:not(.editing) { box-shadow: inset 0 0 0 1px var(--line-strong, var(--line)); }
