@@ -1154,3 +1154,19 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .starter code { font: 12px/1.45 var(--font-mono); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .starter b { font-size: var(--fs-sm); font-weight: 600; }
 .starter-meta { font-size: var(--fs-xs); color: var(--muted); }
+
+/* Mongo document editor */
+.doc-editor { width: min(760px, 92vw); height: min(640px, 86vh); display: flex; flex-direction: column; background: var(--bg); border-radius: 12px; box-shadow: var(--shadow-sheet); overflow: hidden; animation: rise 0.14s ease-out; }
+.doc-editor-head { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px; border-bottom: 1px solid var(--line); color: var(--muted); }
+.doc-editor-head h3 { margin: 0; font-size: var(--fs-lg); font-weight: 600; color: var(--text); }
+.doc-editor-text { flex: 1; resize: none; border: 0; outline: none; padding: 12px 16px; background: var(--bg); color: var(--text); font: 12.5px/1.6 var(--font-mono); tab-size: 2; }
+.doc-editor-text.bad { box-shadow: inset 3px 0 0 var(--danger); }
+.doc-editor-foot { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--bg-subtle); }
+.doc-editor-err { color: var(--danger); font-size: var(--fs-sm); }
+.small { font-size: var(--fs-xs); }
+.tree-card.edited { box-shadow: inset 3px 0 0 var(--warn); }
+.tree-card.deleted { opacity: 0.55; }
+.tree-card.deleted .tree-card-n::after { content: " · will be deleted"; color: var(--danger); }
+.tree-card.inserted { box-shadow: inset 3px 0 0 var(--ok); }
+.tree-card.inserted .tree-card-n::after { content: " · new"; color: var(--ok); }
+.tree-card.edited .tree-card-n::after { content: " · edited"; color: var(--warn); }

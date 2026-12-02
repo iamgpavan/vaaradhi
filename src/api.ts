@@ -82,6 +82,7 @@ export type Op =
   | { op: "schemaGraph"; schema: string }
   | { op: "completions" }
   | { op: "applyEdits"; schema: string; table: string; edits: import("./grid/edits").Edit[] }
+  | { op: "applyEdits"; db: string; collection: string; edits: import("./mongo/edits").MongoEdit[] }
   | { op: "searchPath" }
   | { op: "setSearchPath"; schemas: string[] };
 

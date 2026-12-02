@@ -56,21 +56,49 @@ export function JsonTree({ doc }: { doc: Record<string, unknown> }) {
 }
 
 /** One document as a card: a header with its _id, field count and a Copy button; collapsible. */
-export function DocCard({ doc, index, mode = "tree" }: { doc: Record<string, unknown>; index: number; mode?: "tree" | "json" }) {
+export interface CardAction {
+  label: string;
+  icon: React.ReactNode;
+  onClick: () => void;
+}
+
+export function DocCard({
+  doc,
+  index,
+  mode = "tree",
+  state,
+  label,
+  actions,
+}: {
+  doc: Record<string, unknown>;
+  index: number;
+  mode?: "tree" | "json";
+  /** Staged change on this document. */
+  state?: "edited" | "deleted" | "inserted";
+  /** Header label instead of "#n". */
+  label?: string;
+  actions?: CardAction[];
+}) {
   const [open, setOpen] = useState(true);
   const fields = Object.keys(doc).length;
   return (
-    <div className={`doc-card tree-card${open ? "" : " closed"}`}>
+    <div className={`doc-card tree-card${open ? "" : " closed"}${state ? ` ${state}` : ""}`}>
       <div className="tree-card-head">
         <button className="tree-card-toggle" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label={`Document ${index + 1}`}>
           <ChevronRight size={12} className={`chev ${open ? "open" : ""}`} />
-          <span className="tree-card-n">#{index + 1}</span>
+          <span className="tree-card-n">{label ?? `#${index + 1}`}</span>
           {"_id" in doc && <Value v={doc._id} />}
           <span className="spacer" />
           <span className="jt-meta">
             {fields} field{fields === 1 ? "" : "s"}
           </span>
         </button>
+        {actions?.map((a) => (
+          <button key={a.label} className="btn ghost sm card-copy" onClick={a.onClick} title={a.label} aria-label={a.label}>
+            {a.icon}
+            {a.label}
+          </button>
+        ))}
         <CopyButton text={() => JSON.stringify(doc, null, 2)} label="Copy" title="Copy document as JSON" className="btn ghost sm card-copy" />
       </div>
       {open && (mode === "json" ? <pre className="json-body">{JSON.stringify(doc, null, 2)}</pre> : <JsonTree doc={doc} />)}
