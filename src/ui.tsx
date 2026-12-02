@@ -93,6 +93,36 @@ export function WriteLock({ client, children }: { client: SessionClient; childre
 }
 
 /** Centered loading state for a whole view: spinner plus what is loading. */
+/** Grey bars in the shape of a grid while rows load, so the layout doesn't jump. */
+export function GridSkeleton({ label, rows = 10, cols = 5 }: { label: string; rows?: number; cols?: number }) {
+  return (
+    <div className="skel-grid" role="status" aria-label={label}>
+      {Array.from({ length: rows + 1 }, (_, r) => (
+        <div key={r} className={`skel-row${r === 0 ? " head" : ""}`}>
+          {Array.from({ length: cols }, (_, c) => (
+            <span key={c} className="skel-cell">
+              <span className="skel-bar" style={{ width: `${40 + ((r * 7 + c * 13) % 45)}%` }} />
+            </span>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Placeholder rows for a tree level that is loading. */
+export function TreeSkeleton({ indent }: { indent: number }) {
+  return (
+    <div role="status" aria-label="Loading">
+      {[62, 48, 55].map((w, i) => (
+        <div key={i} className="skel-tree" style={{ paddingLeft: indent }}>
+          <span className="skel-bar" style={{ width: `${w}%` }} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function Loading({ label }: { label: string }) {
   return (
     <div className="result-empty loading" role="status">

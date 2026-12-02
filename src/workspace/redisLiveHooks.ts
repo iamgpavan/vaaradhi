@@ -16,12 +16,22 @@ export function useStreamTail(client: SessionClient, key: string, on: boolean, a
   const visible = usePageVisible();
   const [entries, setEntries] = useState<StreamEntry[]>([]);
   const [fresh, setFresh] = useState<Set<string>>(new Set());
+  /** Entries received since the tail started, and when the last batch arrived. */
+  const [received, setReceived] = useState(0);
+  const [lastAt, setLastAt] = useState<number>();
+  useEffect(() => {
+    if (!on) (setReceived(0), setLastAt(undefined));
+  }, [on]);
   const state = useLive(client, on ? { kind: "stream", key, from: newestShown } : null, active && visible, (m) => {
     const add = m.filter((x) => x.id).map((x) => [x.id!, (x.payload as string[]) ?? []] as StreamEntry);
     setEntries((prev) => appendCapped(prev, add));
     setFresh(new Set(add.map(([id]) => id)));
+    if (add.length) {
+      setReceived((n) => n + add.length);
+      setLastAt(Date.now());
+    }
   });
-  return { state, entries, fresh };
+  return { state, entries, fresh, received, lastAt };
 }
 
 export interface WatchEvent {
@@ -94,5 +104,12 @@ export function useSelectedKey<V extends { key: string }>(client: SessionClient)
     }
   };
 
-  return { selected, valueError, openKey, refreshKey };
+  /** Forget the open key (after it was deleted). */
+  const clearKey = () => {
+    wanted.current = undefined;
+    setSelected(undefined);
+    setValueError(undefined);
+  };
+
+  return { selected, valueError, openKey, refreshKey, clearKey };
 }

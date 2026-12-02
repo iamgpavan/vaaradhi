@@ -106,6 +106,49 @@ pub async fn current_database(c: &Client) -> AppResult<String> {
     Ok(row.get(0))
 }
 
+const MAX_SEARCH_PATH: usize = 8;
+
+/// Schemas unqualified names resolve against, in order (existing ones only).
+pub async fn search_path(c: &Client) -> AppResult<Json> {
+    let row = c
+        .query_one("SELECT current_schemas(false)::text[]", &[])
+        .await
+        .map_err(pg_err)?;
+    Ok(json!({ "schemas": row.get::<_, Vec<String>>(0) }))
+}
+
+/// Session-level `search_path`. Names must be existing schemas; they are quoted
+/// here and passed as a bound value, never spliced into SQL. Runs outside any
+/// transaction, so it is allowed on read-only sessions and is not rolled back.
+pub async fn set_search_path(c: &Client, schemas: &[String]) -> AppResult<()> {
+    if schemas.is_empty() || schemas.len() > MAX_SEARCH_PATH {
+        return Err(AppError::Invalid("pick between 1 and 8 schemas"));
+    }
+    let found: i64 = c
+        .query_one(
+            "SELECT count(DISTINCT nspname) FROM pg_namespace WHERE nspname = ANY($1)",
+            &[&schemas],
+        )
+        .await
+        .map_err(pg_err)?
+        .get(0);
+    let mut unique = schemas.to_vec();
+    unique.sort();
+    unique.dedup();
+    if found as usize != unique.len() || unique.len() != schemas.len() {
+        return Err(AppError::Invalid("unknown or repeated schema"));
+    }
+    let value = schemas
+        .iter()
+        .map(|s| quote_ident(s))
+        .collect::<Vec<_>>()
+        .join(", ");
+    c.query_one("SELECT set_config('search_path', $1, false)", &[&value])
+        .await
+        .map_err(pg_err)?;
+    Ok(())
+}
+
 pub async fn databases(c: &Client) -> AppResult<serde_json::Value> {
     let rows = c
         .query(
@@ -126,7 +169,7 @@ pub async fn browse(c: &Client, path: &[String]) -> AppResult<Vec<Node>> {
     let rows = match path {
         [] => c
             .query(
-                "SELECT nspname, 'schema' FROM pg_namespace
+                "SELECT nspname, 'schema', NULL::bigint FROM pg_namespace
                  WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema'
                  ORDER BY nspname = 'public' DESC, nspname",
                 &[],
@@ -136,7 +179,9 @@ pub async fn browse(c: &Client, path: &[String]) -> AppResult<Vec<Node>> {
             .query(
                 "SELECT c.relname,
                         CASE c.relkind WHEN 'v' THEN 'view' WHEN 'm' THEN 'matview'
-                                       WHEN 'f' THEN 'foreign' ELSE 'table' END
+                                       WHEN 'f' THEN 'foreign' ELSE 'table' END,
+                        -- Planner estimate; -1 (never analyzed) and views show nothing.
+                        CASE WHEN c.relkind IN ('r','p','m') AND c.reltuples >= 0 THEN c.reltuples::bigint END
                  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                  WHERE n.nspname = $1 AND c.relkind IN ('r','p','v','m','f') AND NOT c.relispartition
                  ORDER BY c.relname",
@@ -166,6 +211,7 @@ pub async fn browse(c: &Client, path: &[String]) -> AppResult<Vec<Node>> {
                         kind: "column",
                         detail: Some(if not_null { ty } else { format!("{ty}?") }),
                         leaf: true,
+                        rows: None,
                     }
                 })
                 .collect());
@@ -188,6 +234,7 @@ pub async fn browse(c: &Client, path: &[String]) -> AppResult<Vec<Node>> {
                 },
                 detail: None,
                 leaf: false,
+                rows: r.get(2),
             }
         })
         .collect())
@@ -425,6 +472,16 @@ impl Driver for PgDriver {
             SqlOp::Databases => databases(c).await,
             SqlOp::Overview => super::pg_overview::overview(c).await,
             SqlOp::SchemaGraph { schema } => to_json(super::graph::postgres(c, &schema).await?),
+            SqlOp::ApplyEdits {
+                schema,
+                table,
+                edits,
+            } => pg_table::apply_edits(c, self.profile.read_only, &schema, &table, &edits).await,
+            SqlOp::SearchPath => search_path(c).await,
+            SqlOp::SetSearchPath { schemas } => {
+                set_search_path(c, &schemas).await?;
+                search_path(c).await
+            }
         }
     }
 

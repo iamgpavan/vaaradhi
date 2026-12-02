@@ -34,7 +34,7 @@ describe("SQL connection sessions across unmount", () => {
     const app = new SessionClient(info("app"), "p1", () => {});
     const parking = new Parking();
     // Parked with a tab on db2 whose session never arrived.
-    parking.park("p1", { clients: { app }, sideDb: "app", docs: [{ id: "q2", db: "db2", kind: "query", title: "Query 2", sql: "" }], active: "q2", queryCount: 2 });
+    parking.park("p1", { clients: { app }, focusDb: "app", docs: [{ id: "q2", db: "db2", kind: "query", title: "Query 2", sql: "" }], active: "q2", queryCount: 2 });
     let v!: ReturnType<typeof render>;
     await act(async () => {
       v = mount(parking, app);
@@ -49,18 +49,25 @@ describe("SQL connection sessions across unmount", () => {
     expect(v.container.textContent).not.toMatch(/Connecting to db2/);
   });
 
-  it("'Use <db>' releases the old database's session when nothing else uses it", async () => {
-    invoke.mockImplementation(async (cmd: string) => (cmd === "session_call" ? [] : undefined));
+  it("switching a query tab's database releases the old session when nothing else uses it", async () => {
+    invoke.mockImplementation(async (cmd: string, args?: { op?: { op: string } }) =>
+      cmd === "session_call" ? (args?.op?.op === "databases" ? [{ name: "app", current: true }, { name: "analytics", current: false }] : []) : undefined,
+    );
+    localStorage.setItem("vaaradhi.expanded.v1", JSON.stringify({ p1: [] }));
     const app = new SessionClient(info("app"), "p1", () => {});
     const analytics = new SessionClient(info("analytics"), "p1", () => {});
     const parking = new Parking();
-    parking.park("p1", { clients: { app, analytics }, sideDb: "app", docs: [{ id: "q1", db: "analytics", kind: "query", title: "Query 1", sql: "" }], active: "q1", queryCount: 1 });
+    parking.park("p1", { clients: { app, analytics }, focusDb: "app", docs: [{ id: "q1", db: "analytics", kind: "query", title: "Query 1", sql: "" }], active: "q1", queryCount: 1, open: [] });
     let v!: ReturnType<typeof render>;
     await act(async () => {
       v = mount(parking, app);
     });
     await act(async () => {
-      fireEvent.click(v.getByRole("button", { name: /Use app/ }));
+      fireEvent.click(v.container.querySelector(".run-on-btn")!);
+    });
+    const item = await v.findByText("app", { selector: ".palette-name" });
+    await act(async () => {
+      fireEvent.click(item);
     });
     expect(closes()).toEqual([["close_session", { sessionId: "s-analytics" }]]);
   });

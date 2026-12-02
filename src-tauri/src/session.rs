@@ -329,6 +329,340 @@ mod live {
 
     #[tokio::test]
     #[ignore]
+    async fn postgres_grid_edits() {
+        let mut p = pg();
+        p.read_only = false;
+        with(p, |mut c, p| async move {
+            // A session-local scratch table keeps the shared database untouched.
+            let make = format!("{} TEMP TABLE edit_t (id int PRIMARY KEY, name text, at timestamptz, doc jsonb)", "CREATE");
+            handle(&mut c, &p, json!({ "op": "query", "text": make, "confirmed": true })).await.unwrap();
+            handle(&mut c, &p, q("insert into edit_t values (1, 'a', now(), '{}'), (2, 'b', null, null)")).await.unwrap();
+            let schema = handle(&mut c, &p, q("select nspname from pg_namespace where oid = pg_my_temp_schema()"))
+                .await
+                .unwrap()["rows"][0][0]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let apply = |edits: serde_json::Value| json!({ "op": "applyEdits", "schema": schema, "table": "edit_t", "edits": edits });
+            let r = handle(
+                &mut c,
+                &p,
+                apply(json!([
+                    { "kind": "update", "key": { "id": "1" }, "set": { "at": "2024-01-02 03:04:05+00", "doc": "{\"k\": [1, 2]}" } },
+                    { "kind": "update", "key": { "id": "2" }, "set": { "name": "b" } },
+                    { "kind": "insert", "values": { "id": "3", "name": null } },
+                ])),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r, json!({ "updated": 2, "deleted": 0, "inserted": 1 }));
+            let rows = handle(&mut c, &p, q("select id, doc->'k'->>1, extract(year from at)::int from edit_t order by id")).await.unwrap();
+            assert_eq!(rows["rows"][0], json!(["1", "2", "2024"]));
+            assert_eq!(rows["rows"].as_array().unwrap().len(), 3);
+            // Type errors and missing rows roll everything back.
+            let bad = apply(json!([
+                { "kind": "delete", "key": { "id": "3" } },
+                { "kind": "update", "key": { "id": "1" }, "set": { "at": "not a time" } },
+            ]));
+            assert!(handle(&mut c, &p, bad).await.is_err());
+            let gone = apply(json!([{ "kind": "delete", "key": { "id": "3" } }, { "kind": "delete", "key": { "id": "99" } }]));
+            assert!(handle(&mut c, &p, gone).await.unwrap_err().to_string().contains("nothing was saved"));
+            let n = handle(&mut c, &p, q("select count(*) from edit_t")).await.unwrap();
+            assert_eq!(n["rows"][0][0], "3");
+        })
+        .await;
+        // Read-only profiles are refused before any SQL runs.
+        with(pg(), |mut c, p| async move {
+            let err = handle(&mut c, &p, json!({ "op": "applyEdits", "schema": "public", "table": "x", "edits": [{ "kind": "insert", "values": {} }] }))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("read-only"), "{err}");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn postgres_search_path() {
+        with(pg(), |mut c, p| async move {
+            let sp =
+                |schemas: serde_json::Value| json!({ "op": "setSearchPath", "schemas": schemas });
+            let r = handle(&mut c, &p, sp(json!(["pg_catalog"]))).await.unwrap();
+            assert_eq!(r["schemas"], json!(["pg_catalog"]));
+            // Survives the read-only query wrapper's ROLLBACK.
+            handle(&mut c, &p, q("select 1")).await.unwrap();
+            let r = handle(&mut c, &p, json!({ "op": "searchPath" }))
+                .await
+                .unwrap();
+            assert_eq!(r["schemas"], json!(["pg_catalog"]));
+            for bad in [
+                json!([]),
+                json!(["no_such_schema"]),
+                json!(["public", "public"]),
+                json!(["public\"; drop table x; --"]),
+            ] {
+                assert!(handle(&mut c, &p, sp(bad)).await.is_err());
+            }
+            let r = handle(&mut c, &p, sp(json!(["public"]))).await.unwrap();
+            assert_eq!(r["schemas"], json!(["public"]));
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn redis_edits() {
+        let mut p = local(Engine::Redis, 6379, None, None);
+        p.read_only = false;
+        with(p, |mut c, p| async move {
+            let k = format!("vaaradhi:test:{}", uuid::Uuid::new_v4().simple());
+            let edit = |key: &str, a: serde_json::Value| {
+                let mut v = json!({ "op": "redisEdit", "key": key });
+                v.as_object_mut()
+                    .unwrap()
+                    .extend(a.as_object().unwrap().clone());
+                v
+            };
+            let run = |text: String| json!({ "op": "query", "text": text, "confirmed": true });
+            // Create, then edit a string with compare-and-set.
+            let r = handle(
+                &mut c,
+                &p,
+                edit(
+                    &k,
+                    json!({ "action": "create", "kind": "string", "values": ["a"] }),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["value"], "a");
+            assert!(
+                handle(
+                    &mut c,
+                    &p,
+                    edit(
+                        &k,
+                        json!({ "action": "create", "kind": "string", "values": ["x"] })
+                    )
+                )
+                .await
+                .is_err()
+            );
+            let r = handle(
+                &mut c,
+                &p,
+                edit(
+                    &k,
+                    json!({ "action": "setString", "value": "b", "expect": "a" }),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["value"], "b");
+            // Someone else changes it: a stale expectation saves nothing.
+            handle(&mut c, &p, run(format!("SET {k} c"))).await.unwrap();
+            let err = handle(
+                &mut c,
+                &p,
+                edit(
+                    &k,
+                    json!({ "action": "setString", "value": "d", "expect": "b" }),
+                ),
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                err.to_string().contains("changed since it was loaded"),
+                "{err}"
+            );
+            // TTL and rename.
+            let r = handle(
+                &mut c,
+                &p,
+                edit(&k, json!({ "action": "expire", "ttlMs": 60000 })),
+            )
+            .await
+            .unwrap();
+            assert!(r["ttl"].as_i64().unwrap() > 0);
+            let k2 = format!("{k}:renamed");
+            let r = handle(
+                &mut c,
+                &p,
+                edit(&k, json!({ "action": "rename", "to": k2 })),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["key"], k2.as_str());
+            // Hash: add, edit, delete field.
+            let h = format!("{k}:h");
+            handle(
+                &mut c,
+                &p,
+                edit(
+                    &h,
+                    json!({ "action": "hashSet", "field": "f", "value": "1", "expect": null }),
+                ),
+            )
+            .await
+            .unwrap();
+            assert!(
+                handle(
+                    &mut c,
+                    &p,
+                    edit(
+                        &h,
+                        json!({ "action": "hashSet", "field": "f", "value": "9", "expect": null })
+                    )
+                )
+                .await
+                .is_err()
+            );
+            let r = handle(
+                &mut c,
+                &p,
+                edit(
+                    &h,
+                    json!({ "action": "hashSet", "field": "f", "value": "2", "expect": "1" }),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["value"][0], json!(["f", "2"]));
+            // List: remove the element at one position even when the value repeats.
+            let l = format!("{k}:l");
+            handle(
+                &mut c,
+                &p,
+                edit(
+                    &l,
+                    json!({ "action": "create", "kind": "list", "values": ["x", "y", "x"] }),
+                ),
+            )
+            .await
+            .unwrap();
+            let r = handle(
+                &mut c,
+                &p,
+                edit(
+                    &l,
+                    json!({ "action": "listRemove", "index": 2, "expect": "x" }),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["value"], json!(["x", "y"]));
+            // Sorted set score with expectation.
+            let z = format!("{k}:z");
+            handle(
+                &mut c,
+                &p,
+                edit(
+                    &z,
+                    json!({ "action": "zsetAdd", "member": "m", "score": "1" }),
+                ),
+            )
+            .await
+            .unwrap();
+            let r = handle(
+                &mut c,
+                &p,
+                edit(
+                    &z,
+                    json!({ "action": "zsetScore", "member": "m", "score": "5", "expect": "1" }),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["value"][0][1], "5");
+            // Deleting the last field removes the key.
+            let r = handle(
+                &mut c,
+                &p,
+                edit(
+                    &h,
+                    json!({ "action": "hashDel", "field": "f", "expect": "2" }),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["deleted"], h.as_str());
+            // Stream: add an entry, delete it by id, deleting it again reports a change.
+            let st = format!("{k}:s");
+            let r = handle(
+                &mut c,
+                &p,
+                edit(
+                    &st,
+                    json!({ "action": "create", "kind": "stream", "values": ["event", "a"] }),
+                ),
+            )
+            .await
+            .unwrap();
+            let id = r["value"]["entries"][0][0].as_str().unwrap().to_owned();
+            handle(
+                &mut c,
+                &p,
+                edit(
+                    &st,
+                    json!({ "action": "streamAdd", "fields": ["event", "b"] }),
+                ),
+            )
+            .await
+            .unwrap();
+            let r = handle(
+                &mut c,
+                &p,
+                edit(&st, json!({ "action": "streamDel", "id": id })),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["value"]["entries"].as_array().unwrap().len(), 1);
+            assert!(
+                handle(
+                    &mut c,
+                    &p,
+                    edit(&st, json!({ "action": "streamDel", "id": id }))
+                )
+                .await
+                .is_err()
+            );
+            assert!(
+                handle(
+                    &mut c,
+                    &p,
+                    edit(&st, json!({ "action": "streamDel", "id": "-" }))
+                )
+                .await
+                .is_err()
+            );
+            handle(&mut c, &p, edit(&st, json!({ "action": "delete" })))
+                .await
+                .unwrap();
+            for key in [&k2, &l, &z] {
+                handle(&mut c, &p, edit(key, json!({ "action": "delete" })))
+                    .await
+                    .unwrap();
+            }
+        })
+        .await;
+        // Read-only profiles are refused.
+        let mut ro = local(Engine::Redis, 6379, None, None);
+        ro.read_only = true;
+        with(ro, |mut c, p| async move {
+            let err = handle(
+                &mut c,
+                &p,
+                json!({ "op": "redisEdit", "key": "x", "action": "delete" }),
+            )
+            .await
+            .unwrap_err();
+            assert!(err.to_string().contains("read-only"), "{err}");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn redis_scan_get_and_read_only() {
         with(
             local(Engine::Redis, 6379, None, None),
@@ -354,6 +688,89 @@ mod live {
 
     #[tokio::test]
     #[ignore]
+    async fn mongo_document_edits() {
+        let coll = format!("edits_{}", uuid::Uuid::new_v4().simple());
+        let direct = mongodb::Client::with_uri_str("mongodb://127.0.0.1:27017")
+            .await
+            .unwrap();
+        let raw = direct
+            .database("vaaradhi_test")
+            .collection::<mongodb::bson::Document>(&coll);
+        raw.insert_many([
+            mongodb::bson::doc! { "_id": 1, "name": "a", "n": 1, "old": "x" },
+            mongodb::bson::doc! { "_id": 2, "name": "b", "n": 2 },
+        ])
+        .await
+        .unwrap();
+        let mut p = local(Engine::Mongo, 27017, None, None);
+        p.read_only = false;
+        let c2 = coll.clone();
+        with(p, |mut c, p| async move {
+            let apply = |edits: serde_json::Value| json!({ "op": "applyEdits", "db": "vaaradhi_test", "collection": c2, "edits": edits });
+            let r = handle(
+                &mut c,
+                &p,
+                apply(json!([
+                    { "kind": "update", "id": 1, "set": { "n": 10, "at": { "$date": "2024-01-02T00:00:00Z" } }, "unset": ["old"],
+                      "expect": { "n": 1, "old": "x" }, "missing": ["at"] },
+                    { "kind": "delete", "id": 2 },
+                    { "kind": "insert", "doc": { "_id": 3, "name": "c" } },
+                ])),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["updated"], 1);
+            assert_eq!(r["deleted"], 1);
+            assert_eq!(r["inserted"], 1);
+            let docs = handle(
+                &mut c,
+                &p,
+                json!({ "op": "find", "db": "vaaradhi_test", "collection": c2, "filter": "{}", "sort": "{\"_id\": 1}", "limit": 10 }),
+            )
+            .await
+            .unwrap();
+            assert_eq!(docs["documents"][0]["n"], 10);
+            assert!(docs["documents"][0].get("old").is_none());
+            assert_eq!(docs["documents"][1]["_id"], 3);
+            // Stale expectation (n is 10 now): nothing changes.
+            let err = handle(&mut c, &p, apply(json!([{ "kind": "update", "id": 1, "set": { "n": 5 }, "expect": { "n": 1 } }])))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("changed or deleted"), "{err}");
+            // Standalone: stops at the first problem and reports what was saved.
+            let r = handle(
+                &mut c,
+                &p,
+                apply(json!([
+                    { "kind": "update", "id": 3, "set": { "name": "C" }, "expect": { "name": "c" } },
+                    { "kind": "delete", "id": 99 },
+                    { "kind": "insert", "doc": { "_id": 4 } },
+                ])),
+            )
+            .await
+            .unwrap();
+            if r["atomic"] == false {
+                assert_eq!(r["saved"], 1);
+                assert!(r["error"].as_str().unwrap().contains("changed or deleted"));
+            }
+        })
+        .await;
+        // Read-only profiles are refused.
+        let mut ro = local(Engine::Mongo, 27017, None, None);
+        ro.read_only = true;
+        let c4 = coll.clone();
+        with(ro, |mut c, p| async move {
+            let err = handle(&mut c, &p, json!({ "op": "applyEdits", "db": "vaaradhi_test", "collection": c4, "edits": [{ "kind": "delete", "id": 1 }] }))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("read-only"), "{err}");
+        })
+        .await;
+        raw.drop().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn mongo_browse_and_find() {
         with(
             local(Engine::Mongo, 27017, None, None),
@@ -371,6 +788,18 @@ mod live {
                 .await
                 .unwrap();
                 assert!(r["documents"].is_array());
+                let n = r["documents"].as_array().unwrap().len();
+                // Paging: skipping past every document returns none, and the total is unchanged.
+                let r2 = handle(
+                    &mut c,
+                    &p,
+                    json!({ "op": "find", "db": "admin", "collection": "system.version",
+                            "filter": "{}", "sort": "", "limit": 5, "skip": n }),
+                )
+                .await
+                .unwrap();
+                assert_eq!(r2["documents"].as_array().unwrap().len(), 0);
+                assert_eq!(r2["total"], r["total"]);
             },
         )
         .await;

@@ -1,7 +1,10 @@
-import { useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp } from "lucide-react";
-import { columnWidth, MIN_COL, shortType } from "./columns";
+import { columnKind, columnWidth, inferKind, MIN_COL, shortType } from "./columns";
+import { api, asApiError } from "../api";
+import { ContextMenu, type MenuItem } from "../ContextMenu";
+import { copyText, toCsv, toJson, toMarkdown, toTsv } from "./copy";
 
 export interface GridColumn {
   name: string;
@@ -22,13 +25,107 @@ interface Props {
   onSort?: (next: SortKey[]) => void;
   selected?: number;
   onSelect?: (index: number) => void;
+  /** Base file name for exports, e.g. "public.users". */
+  exportName?: string;
+  /** Extra right-click actions for a cell (e.g. editing). */
+  cellMenu?: (row: number, col: number) => MenuItem[];
+  /** Editing: a cell opens an inline editor on double-click or Enter when this allows it. */
+  canEdit?: (row: number, col: number) => boolean;
+  onEdit?: (row: number, col: number, value: string | null) => void;
+  /** Delete/Backspace on the selected row. */
+  onDeleteRow?: (row: number) => void;
+  /** Extra classes for staged state (edited cells, deleted or new rows). */
+  cellClass?: (row: number, col: number) => string | undefined;
+  rowClass?: (row: number) => string | undefined;
+  /** Row number column text; defaults to the position in the table. */
+  rowLabel?: (row: number) => string | undefined;
+  /** Click on a row's number (opens the row panel). */
+  onRowNumberClick?: (row: number) => void;
+}
+
+interface Editing {
+  row: number;
+  col: number;
+  value: string;
+  /** Typed into: an untouched editor on a NULL cell must not turn it into "". */
+  dirty: boolean;
 }
 
 const ROW_H = 28;
 
 /** Virtualised, sortable, resizable grid. Renders only visible rows. */
-export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selected, onSelect }: Props) {
+export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selected, onSelect, exportName = "results", cellMenu, canEdit, onEdit, onDeleteRow, cellClass, rowClass, rowLabel, onRowNumberClick }: Props) {
+  const [editing, setEditing] = useState<Editing>();
+  const startEdit = (row: number, col: number, initial?: string) => {
+    if (!canEdit?.(row, col)) return false;
+    setCell({ row, col });
+    setEditing({ row, col, value: initial ?? rows[row][col] ?? "", dirty: initial != null });
+    return true;
+  };
+  const commitEdit = (next?: { row: number; col: number }) => {
+    if (editing?.dirty) onEdit?.(editing.row, editing.col, editing.value);
+    setEditing(undefined);
+    if (next) startEdit(next.row, next.col);
+    else scrollRef.current?.focus();
+  };
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [cell, setCell] = useState<{ row: number; col: number }>();
+  const [menu, setMenu] = useState<{ row: number; col: number; x: number; y: number }>();
+  const closeMenu = useCallback(() => setMenu(undefined), []);
+  // Short-lived note for copy/export outcomes.
+  const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
+  const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const onNotice = (text: string, error?: boolean) => {
+    clearTimeout(noticeTimer.current);
+    setNotice({ text, error });
+    noticeTimer.current = setTimeout(() => setNotice(undefined), error ? 6000 : 2500);
+  };
+  useEffect(() => () => clearTimeout(noticeTimer.current), []);
+  const names = columns.map((c) => c.name);
+  // One kind per column, worked out once per result (query results have no types: sample the values).
+  const kinds = useMemo(() => columns.map((c, i) => columnKind(c.type) ?? inferKind(rows.slice(0, 200).map((r) => r[i]))), [columns, rows]);
+
+  const copy = (text: string, what: string) =>
+    copyText(text).then(
+      () => onNotice(`Copied ${what}`),
+      () => onNotice("Clipboard not available", true),
+    );
+  const save = (ext: "csv" | "json" | "md") => {
+    const text = ext === "csv" ? toCsv(names, rows) : ext === "json" ? toJson(names, rows) : toMarkdown(names, rows);
+    api.exportFile(`${exportName}.${ext}`, new TextEncoder().encode(text)).then(
+      (path) => onNotice(`Saved ${rows.length.toLocaleString()} rows to ${path}`),
+      (e) => onNotice(asApiError(e).message, true),
+    );
+  };
+  const plural = (n: number) => `${n.toLocaleString()} row${n === 1 ? "" : "s"}`;
+
+  const menuItems = (row: number, col: number): MenuItem[] => [
+    { label: "Copy cell", onSelect: () => copy(rows[row][col] ?? "NULL", "cell") },
+    { label: "Copy row", onSelect: () => copy(toTsv(names, [rows[row]], false), "row") },
+    { label: "Copy row as JSON", onSelect: () => copy(JSON.stringify(Object.fromEntries(names.map((c, i) => [c, rows[row][i] ?? null])), null, 2), "row as JSON") },
+    { label: `Copy column “${names[col]}”`, onSelect: () => copy(rows.map((r) => r[col] ?? "").join("\n"), "column") },
+    { label: "Copy all as CSV", onSelect: () => copy(toCsv(names, rows), plural(rows.length)) },
+    { label: "Copy all as JSON", onSelect: () => copy(toJson(names, rows), plural(rows.length)) },
+    { label: "Copy all as Markdown", onSelect: () => copy(toMarkdown(names, rows), plural(rows.length)) },
+    { label: "Export CSV to Downloads", onSelect: () => save("csv") },
+    { label: "Export JSON to Downloads", onSelect: () => save("json") },
+    ...(cellMenu?.(row, col) ?? []),
+  ];
+
+  // ⌘C copies the selected row unless the user selected text themselves.
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (editing || selected == null || !rows[selected]) return;
+    if (e.key === "Enter" && cell && cell.row === selected && startEdit(cell.row, cell.col)) return e.preventDefault();
+    if ((e.key === "Delete" || e.key === "Backspace") && onDeleteRow) {
+      e.preventDefault();
+      return onDeleteRow(selected);
+    }
+    if (!(e.metaKey && e.key === "c")) return;
+    if (window.getSelection()?.toString()) return;
+    e.preventDefault();
+    if (cell && cell.row === selected) copy(rows[selected][cell.col] ?? "NULL", "cell");
+    else copy(toTsv(names, [rows[selected]], false), "row");
+  };
   const [widths, setWidths] = useState<Record<string, number>>({});
   // Sized from header and content; a manual resize overrides, double-click the edge to refit.
   const autoWidths = useMemo(() => columns.map((c, i) => columnWidth(c.name, c.type, rows.slice(0, 50).map((r) => r[i]))), [columns, rows]);
@@ -78,7 +175,7 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
   };
 
   return (
-    <div className="dg" ref={scrollRef}>
+    <div className="dg" ref={scrollRef} tabIndex={-1} onKeyDown={onKeyDown}>
       <div className="dg-inner" style={{ width: total, height: virt.getTotalSize() + ROW_H }}>
         <div className="dg-head" style={{ width: total }}>
           <div className="dg-cell dg-num" style={{ width: numWidth }} />
@@ -116,16 +213,73 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
           return (
             <div
               key={v.key}
-              className={`dg-row ${selected === v.index ? "selected" : ""}`}
+              className={`dg-row ${v.index % 2 ? "odd" : ""} ${selected === v.index ? "selected" : ""} ${rowClass?.(v.index) ?? ""}`}
               style={{ transform: `translateY(${v.start + ROW_H}px)`, width: total }}
               onClick={() => onSelect?.(v.index)}
             >
-              <div className="dg-cell dg-num" style={{ width: numWidth }}>
-                {offset + v.index + 1}
+              <div
+                className={`dg-cell dg-num${onRowNumberClick ? " clickable" : ""}`}
+                style={{ width: numWidth }}
+                title={onRowNumberClick ? "Show row details" : undefined}
+                onClick={onRowNumberClick && (() => onRowNumberClick(v.index))}
+              >
+                {rowLabel?.(v.index) ?? offset + v.index + 1}
               </div>
               {row.map((val, i) => (
-                <div key={i} className={`dg-cell ${val == null ? "null" : ""}`} style={{ width: colWidths[i] }}>
-                  {val ?? "NULL"}
+                <div
+                  key={i}
+                  className={`dg-cell ${val == null ? "null" : `k-${kinds[i]}`} ${cell?.row === v.index && cell.col === i ? "focus" : ""} ${cellClass?.(v.index, i) ?? ""} ${canEdit?.(v.index, i) ? "editable" : ""} ${editing?.row === v.index && editing.col === i ? "editing" : ""}`}
+                  style={{ width: colWidths[i] }}
+                  onMouseDown={(e) => {
+                    // The second click of a double-click would select the cell's text before the editor opens.
+                    if (e.detail > 1 && canEdit?.(v.index, i)) e.preventDefault();
+                  }}
+                  onClick={() => setCell({ row: v.index, col: i })}
+                  onDoubleClick={() => startEdit(v.index, i)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setCell({ row: v.index, col: i });
+                    onSelect?.(v.index);
+                    setMenu({ row: v.index, col: i, x: e.clientX, y: e.clientY });
+                  }}
+                >
+                  {editing && editing.row === v.index && editing.col === i ? (
+                    <input
+                      className="dg-input"
+                      autoFocus
+                      onFocus={(e) => e.currentTarget.select()}
+                      aria-label={`Edit ${columns[i].name}`}
+                      value={editing.value}
+                      placeholder={val == null ? "NULL" : undefined}
+                      spellCheck={false}
+                      onClick={(e) => e.stopPropagation()}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                      onChange={(e) => setEditing({ ...editing, value: e.target.value, dirty: true })}
+                      onBlur={() => commitEdit()}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === "Enter") commitEdit();
+                        else if (e.key === "Escape") {
+                          setEditing(undefined);
+                          scrollRef.current?.focus();
+                        } else if (e.key === "Tab") {
+                          e.preventDefault();
+                          const step = e.shiftKey ? -1 : 1;
+                          let j = i + step;
+                          while (j >= 0 && j < columns.length && !canEdit?.(v.index, j)) j += step;
+                          commitEdit(j >= 0 && j < columns.length ? { row: v.index, col: j } : undefined);
+                        }
+                      }}
+                    />
+                  ) : val == null ? (
+                    <span className="dg-null">NULL</span>
+                  ) : kinds[i] === "bool" && (val === "true" || val === "false" || val === "t" || val === "f") ? (
+                    <span className={`dg-bool ${val[0] === "t" ? "on" : "off"}`}>{val}</span>
+                  ) : val.length > 40 ? (
+                    <span title={val.length > 2000 ? val.slice(0, 2000) + "…" : val}>{val}</span>
+                  ) : (
+                    val
+                  )}
                 </div>
               ))}
             </div>
@@ -133,6 +287,12 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
         })}
       </div>
       {rows.length === 0 && <div className="dg-empty">No rows</div>}
+      {notice && (
+        <div className={`dg-notice${notice.error ? " error" : ""}`} role="status">
+          {notice.text}
+        </div>
+      )}
+      {menu && rows[menu.row] && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.row, menu.col)} onClose={closeMenu} />}
     </div>
   );
 }

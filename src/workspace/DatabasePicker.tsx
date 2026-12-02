@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Check, ChevronDown, Database, Loader2, SquarePlus } from "lucide-react";
 import { asApiError } from "../api";
 import type { SessionClient } from "../session";
 import { databaseLabel } from "../types";
 import { Kbd } from "../ui";
 
-interface DbEntry {
+export interface DbEntry {
   name: string;
   current: boolean;
   keys?: number;
@@ -20,10 +20,23 @@ interface Props {
   onOpenInNewTab: (database: string) => void;
   /** If set, picking only reports the choice; the session itself is not switched. */
   onPick?: (database: string) => void | Promise<void>;
+  /** Where the list comes from (default: the `databases` op). */
+  list?: () => Promise<DbEntry[]>;
+  /** No trigger button: the palette opens with ⌘K only. */
+  hideButton?: boolean;
+  /** Button text instead of the current database's name. */
+  label?: string;
+  /** Button class (default `db-btn`). */
+  buttonClass?: string;
+  buttonStyle?: CSSProperties;
+  buttonTitle?: string;
+  placeholder?: string;
+  /** Hint for ↵ in the palette header (default "switch"). */
+  verb?: string;
 }
 
 /** TablePlus-style database switcher (⌘K). */
-export function DatabasePicker({ client, current, active, onSwitched, onOpenInNewTab, onPick }: Props) {
+export function DatabasePicker({ client, current, active, onSwitched, onOpenInNewTab, onPick, list: source, hideButton, label: buttonLabel, buttonClass = "db-btn", buttonStyle, buttonTitle, placeholder = "Switch database…", verb = "switch" }: Props) {
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<DbEntry[]>();
   const [query, setQuery] = useState("");
@@ -56,10 +69,12 @@ export function DatabasePicker({ client, current, active, onSwitched, onOpenInNe
     setQuery("");
     setCursor(0);
     setError(undefined);
-    client.call<DbEntry[]>({ op: "databases" })
+    setList(undefined);
+    (source ? source() : client.call<DbEntry[]>({ op: "databases" }))
       .then(setList)
       .catch((e) => setError(asApiError(e).message));
     requestAnimationFrame(() => inputRef.current?.focus());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, client]);
 
   const shown = useMemo(() => {
@@ -86,15 +101,17 @@ export function DatabasePicker({ client, current, active, onSwitched, onOpenInNe
     }
   };
 
-  const label = current == null ? "Database" : show(current);
+  const label = buttonLabel ?? (current == null ? "Database" : show(current));
 
   return (
     <>
-      <button className="db-btn" onClick={() => setOpen(true)} title="Switch database (⌘K)">
-        <Database size={12} />
-        <span>{label}</span>
-        <ChevronDown size={12} />
-      </button>
+      {!hideButton && (
+        <button className={buttonClass} style={buttonStyle} onClick={() => setOpen(true)} title={buttonTitle ?? "Switch database (⌘K)"}>
+          <Database size={12} />
+          <span>{label}</span>
+          <ChevronDown size={12} />
+        </button>
+      )}
       {open && (
         <div className="overlay light" onMouseDown={(e) => e.target === e.currentTarget && setOpen(false)}>
           <div className="palette" role="dialog" aria-label="Switch database">
@@ -120,10 +137,10 @@ export function DatabasePicker({ client, current, active, onSwitched, onOpenInNe
                     else pick(shown[cursor].name);
                   }
                 }}
-                placeholder="Switch database…"
+                placeholder={placeholder}
                 spellCheck={false}
               />
-              <span className="palette-hint">↵ switch · ⌥↵ new tab</span>
+              <span className="palette-hint">↵ {verb} · ⌥↵ new tab</span>
               <Kbd>esc</Kbd>
             </div>
             <div className="palette-list">

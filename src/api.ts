@@ -37,6 +37,8 @@ export interface TreeNode {
   kind: string;
   detail?: string;
   leaf: boolean;
+  /** Planner's row estimate (tables only; may be stale). */
+  rows?: number;
 }
 
 export interface ResultSet {
@@ -60,7 +62,7 @@ export type Op =
   | { op: "sampleSchema"; db: string; collection: string }
   | { op: "indexes"; db: string; collection: string }
   | { op: "getKey"; key: string }
-  | { op: "find"; db: string; collection: string; filter: string; sort: string; limit: number }
+  | { op: "find"; db: string; collection: string; filter: string; sort: string; limit: number; skip?: number }
   | { op: "databases" }
   | { op: "useDatabase"; name: string }
   | { op: "cancel" }
@@ -78,7 +80,12 @@ export type Op =
   | { op: "tableStructure"; schema: string; table: string }
   | { op: "overview" }
   | { op: "schemaGraph"; schema: string }
-  | { op: "completions" };
+  | { op: "completions" }
+  | { op: "applyEdits"; schema: string; table: string; edits: import("./grid/edits").Edit[] }
+  | { op: "applyEdits"; db: string; collection: string; edits: import("./mongo/edits").MongoEdit[] }
+  | ({ op: "redisEdit"; key: string; action: string } & Record<string, unknown>)
+  | { op: "searchPath" }
+  | { op: "setSearchPath"; schemas: string[] };
 
 /** What a live view follows (Redis). Mirrors `LiveSpec` in `redis_live.rs`. */
 export type LiveSpec =
@@ -134,6 +141,8 @@ export function asApiError(e: unknown): ApiError {
 }
 
 export const api = {
+  /** Save bytes to ~/Downloads (svg, png, csv, json, md); returns the saved path. */
+  exportFile: (name: string, bytes: Uint8Array) => invoke<string>("export_file", bytes, { headers: { "x-file-name": name } }),
   listProfiles: () => invoke<Profile[]>("list_profiles"),
   saveProfile: (profile: Profile, secrets?: SecretsInput) =>
     invoke<Profile>("save_profile", { profile, secrets }),

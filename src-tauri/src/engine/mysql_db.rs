@@ -11,6 +11,7 @@ use mysql_async::{Conn, Opts, OptsBuilder, Row, SslOpts, Value};
 use serde_json::{Value as Json, json};
 
 use super::driver::{Canceller, Driver, SqlOp, parse_op, to_json, unsupported};
+use super::edits::{self, Applied, Edit};
 use super::sqlgen::{self, Column, Dialect, Flavor, Param, RowsQuery};
 use super::{MAX_ROWS, Node, Secrets, clip, conn_err};
 use crate::error::{AppError, AppResult};
@@ -199,24 +200,27 @@ pub async fn browse(c: &mut Conn, path: &[String]) -> AppResult<Vec<Node>> {
                     kind: "schema",
                     detail: None,
                     leaf: false,
+                    rows: None,
                 })
                 .collect())
         }
         [schema] => {
-            let rows: Vec<(String, String)> = c
+            let rows: Vec<(String, String, Option<u64>)> = c
                 .exec(
-                    "SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = ? ORDER BY 1",
+                    "SELECT table_name, table_type, table_rows FROM information_schema.tables WHERE table_schema = ? ORDER BY 1",
                     (schema,),
                 )
                 .await
                 .map_err(my_err)?;
             Ok(rows
                 .into_iter()
-                .map(|(name, ty)| Node {
+                .map(|(name, ty, n)| Node {
                     name,
                     kind: if ty.contains("VIEW") { "view" } else { "table" },
                     detail: None,
                     leaf: false,
+                    // InnoDB's estimate; can be far off on small tables.
+                    rows: n.map(|n| n as i64),
                 })
                 .collect())
         }
@@ -228,10 +232,83 @@ pub async fn browse(c: &mut Conn, path: &[String]) -> AppResult<Vec<Node>> {
                 kind: "column",
                 detail: Some(c.ty),
                 leaf: true,
+                rows: None,
             })
             .collect()),
         _ => Ok(Vec::new()),
     }
+}
+
+/// Primary-key columns in key order (empty when the table has none).
+async fn primary_key(c: &mut Conn, schema: &str, table: &str) -> AppResult<Vec<String>> {
+    c.exec(
+        "SELECT column_name FROM information_schema.key_column_usage
+         WHERE table_schema = ? AND table_name = ? AND constraint_name = 'PRIMARY'
+         ORDER BY ordinal_position",
+        (schema, table),
+    )
+    .await
+    .map_err(my_err)
+}
+
+/// Rows an UPDATE matched. MySQL's affected count leaves out rows whose values
+/// did not change, so read "Rows matched" from the status info instead.
+fn matched_rows(c: &Conn) -> u64 {
+    let info = c.info();
+    info.split("Rows matched:")
+        .nth(1)
+        .and_then(|s| s.split_whitespace().next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| c.affected_rows())
+}
+
+/// Save grid edits in one transaction (see `edits` for the rules).
+async fn apply_edits(
+    c: &mut Conn,
+    read_only: bool,
+    schema: &str,
+    table: &str,
+    list: &[Edit],
+) -> AppResult<Json> {
+    if read_only {
+        return Err(AppError::Invalid("read-only connection"));
+    }
+    let cols = columns(c, schema, table).await?;
+    let pk = primary_key(c, schema, table).await?;
+    edits::check_batch(list, &pk)?;
+    let target = format!("{}.{}", quote(schema), quote(table));
+    let plans = list
+        .iter()
+        .map(|e| edits::plan(&target, &cols, &pk, e, &MySqlDialect, "() VALUES ()"))
+        .collect::<AppResult<Vec<_>>>()?;
+    c.query_drop("START TRANSACTION").await.map_err(my_err)?;
+    let mut res = Ok(());
+    for (p, e) in plans.iter().zip(list) {
+        let params: Vec<Value> = p.params.iter().map(|v| Value::from(v.as_str())).collect();
+        if let Err(err) = c.exec_drop(&p.sql, params).await {
+            res = Err(my_err(err));
+            break;
+        }
+        let n = if matches!(e, Edit::Update { .. }) {
+            matched_rows(c)
+        } else {
+            c.affected_rows()
+        };
+        if p.one_row && n != 1 {
+            res = Err(edits::row_changed());
+            break;
+        }
+    }
+    match res {
+        Ok(()) => c.query_drop("COMMIT").await.map_err(my_err)?,
+        Err(e) => {
+            let _ = c.query_drop("ROLLBACK").await;
+            return Err(e);
+        }
+    }
+    let mut applied = Applied::default();
+    list.iter().for_each(|e| applied.count(e));
+    Ok(serde_json::to_value(applied)?)
 }
 
 async fn columns(c: &mut Conn, schema: &str, table: &str) -> AppResult<Vec<Column>> {
@@ -534,7 +611,14 @@ impl Driver for MysqlDriver {
             SqlOp::Completions => completions(c).await,
             SqlOp::Overview => super::mysql_meta::overview(c).await,
             SqlOp::SchemaGraph { schema } => super::mysql_meta::schema_graph(c, &schema).await,
-            SqlOp::Databases => Err(unsupported()),
+            SqlOp::ApplyEdits {
+                schema,
+                table,
+                edits,
+            } => apply_edits(c, self.read_only, &schema, &table, &edits).await,
+            SqlOp::Databases | SqlOp::SearchPath | SqlOp::SetSearchPath { .. } => {
+                Err(unsupported())
+            }
         }
     }
 }

@@ -1,7 +1,7 @@
-//! Saving exported images (schema diagrams) to the user's Downloads folder.
+//! Saving exports (schema diagram images, result data) to the user's Downloads folder.
 //!
 //! The UI chooses only a file name; the folder is fixed, the name is reduced
-//! to safe characters, only image extensions are accepted, and existing files
+//! to safe characters, only known export extensions are accepted, and existing files
 //! are never overwritten.
 
 use std::fs::OpenOptions;
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use crate::error::{AppError, AppResult};
 
 const MAX_BYTES: usize = 64 << 20;
-const EXTENSIONS: &[&str] = &["svg", "png"];
+const EXTENSIONS: &[&str] = &["svg", "png", "csv", "json", "md"];
 
 /// `name` reduced to letters, digits, `.`, `-` and `_`, with an allowed extension.
 fn safe_name(name: &str) -> AppResult<(String, &'static str)> {
@@ -21,7 +21,9 @@ fn safe_name(name: &str) -> AppResult<(String, &'static str)> {
     let ext = EXTENSIONS
         .iter()
         .find(|e| e.eq_ignore_ascii_case(ext))
-        .ok_or(AppError::Invalid("only .svg and .png can be exported"))?;
+        .ok_or(AppError::Invalid(
+            "only .svg, .png, .csv, .json and .md can be exported",
+        ))?;
     let stem: String = stem
         .chars()
         .map(|c| {
@@ -88,6 +90,10 @@ mod tests {
         );
         assert_eq!(safe_name("../../etc/passwd.png").unwrap().0, "etc-passwd");
         assert_eq!(safe_name("...png").unwrap().0, "export");
+        assert_eq!(
+            safe_name("users rows.CSV").unwrap(),
+            ("users-rows".to_owned(), "csv")
+        );
         assert!(safe_name("x.sh").is_err());
         assert!(safe_name("noext").is_err());
     }

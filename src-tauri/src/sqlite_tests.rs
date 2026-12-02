@@ -341,3 +341,71 @@ async fn sqlite_overview_sizes_tables_and_flags_duplicate_indexes() {
     assert_eq!(hint("users_handle_again"), "duplicate");
     assert!(idx["inlineBar"]["values"].as_array().is_some());
 }
+
+#[tokio::test]
+async fn sqlite_grid_edits_are_atomic_and_keyed_by_primary_key() {
+    let path = fixture();
+    let (tx, ready) = session::spawn(profile(&path, false), secrets(), None).unwrap();
+    ready.await.unwrap().unwrap();
+    let apply = |edits: serde_json::Value| json!({ "op": "applyEdits", "schema": "main", "table": "users", "edits": edits });
+
+    let r = call(
+        &tx,
+        apply(json!([
+            { "kind": "update", "key": { "id": "2" }, "set": { "handle": "ravi'); DROP TABLE users; --", "score": null } },
+            { "kind": "delete", "key": { "id": "4" } },
+            { "kind": "insert", "values": { "name": "Kiran", "score": "4.5" } },
+        ])),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r, json!({ "updated": 1, "deleted": 1, "inserted": 1 }));
+    let rows = call(
+        &tx,
+        rows_op(json!({ "sort": [{ "column": "id", "desc": false }] })),
+    )
+    .await
+    .unwrap();
+    assert_eq!(names(&rows), ["Asha", "Ravi", "Meera", "O'Brien", "Kiran"]);
+    assert_eq!(rows["rows"][1][2], "ravi'); DROP TABLE users; --");
+    assert!(rows["rows"][1][3].is_null());
+
+    // A row that no longer exists rolls back the whole batch, including earlier edits.
+    let err = call(
+        &tx,
+        apply(json!([
+            { "kind": "update", "key": { "id": "1" }, "set": { "name": "Changed" } },
+            { "kind": "delete", "key": { "id": "4" } },
+        ])),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("nothing was saved"), "{err}");
+    let rows = call(
+        &tx,
+        rows_op(json!({ "sort": [{ "column": "id", "desc": false }] })),
+    )
+    .await
+    .unwrap();
+    assert_eq!(names(&rows)[0], "Asha");
+
+    // Rows are only addressed by the full primary key; unknown columns are refused.
+    for bad in [
+        json!([{ "kind": "update", "key": { "name": "Asha" }, "set": { "score": "1" } }]),
+        json!([{ "kind": "update", "key": { "id": "1" }, "set": { "nope": "1" } }]),
+        json!([]),
+    ] {
+        assert!(call(&tx, apply(bad)).await.is_err());
+    }
+
+    // Read-only profiles cannot write.
+    let (ro, ready) = session::spawn(profile(&path, true), secrets(), None).unwrap();
+    ready.await.unwrap().unwrap();
+    let err = call(
+        &ro,
+        apply(json!([{ "kind": "delete", "key": { "id": "1" } }])),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().to_lowercase().contains("readonly"), "{err}");
+}

@@ -1,6 +1,6 @@
 import { WriteLock, Loading } from "../ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Clock, Eye, Folder, HardDrive, ListTree, Loader2, Radio, RefreshCw, Rows3, Search, Terminal } from "lucide-react";
+import { ChevronRight, Clock, Eye, Folder, HardDrive, ListTree, Loader2, Plus, Radio, RefreshCw, Rows3, Search, Terminal, Trash2 } from "lucide-react";
 import { asApiError } from "../api";
 import { queryWithConfirm, useConfirm } from "../useConfirm";
 import { JsonTree } from "../mongo/JsonTree";
@@ -19,6 +19,8 @@ import { ENGINES } from "../types";
 import { clockTime } from "../live";
 import { LiveBadge, PubSub } from "./RedisLive";
 import { useKeyWatch, useSelectedKey, useStreamTail } from "./redisLiveHooks";
+import { CollectionEdit, KeyActions, NewKey, StreamAdd, StringEdit } from "./RedisEdit";
+import { CopyButton } from "../CopyButton";
 
 interface ScanPage {
   cursor: string;
@@ -125,7 +127,9 @@ function Keys({ client, header, active }: { client: SessionClient; header?: Reac
   const [cursor, setCursor] = useState<string>("0");
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string>();
-  const { selected, valueError, openKey, refreshKey } = useSelectedKey<KeyValue>(client);
+  const { selected, valueError, openKey, refreshKey, clearKey } = useSelectedKey<KeyValue>(client);
+  const writable = !client.readOnly;
+  const [newKey, setNewKey] = useState(false);
   const [asTree, setAsTree] = useState(true);
   const [open, setOpen] = useState<Set<string>>(new Set());
 
@@ -216,6 +220,11 @@ function Keys({ client, header, active }: { client: SessionClient; header?: Reac
               </option>
             ))}
           </select>
+          {writable && (
+            <button className="icon-btn sm" onClick={() => setNewKey(true)} aria-label="New key" title="New key">
+              <Plus size={13} />
+            </button>
+          )}
           <div className="seg small">
             <button className={asTree ? "on" : ""} onClick={() => setAsTree(true)} title={`Group by "${SEP}"`}>
               <ListTree size={12} />
@@ -240,21 +249,81 @@ function Keys({ client, header, active }: { client: SessionClient; header?: Reac
         <div className="value-pane">
           {valueError && <div className="status error page-inset">{valueError}</div>}
           {selected ? (
-            <ValueView key={selected.key} v={selected} client={client} active={active} refresh={() => refreshKey(selected.key)} />
+            <ValueView
+              key={selected.key}
+              v={selected}
+              client={client}
+              active={active}
+              refresh={() => refreshKey(selected.key)}
+              writable={writable}
+              onRenamed={(to) => {
+                setKeys((ks) => ks.map((k) => (k.key === selected.key ? { ...k, key: to } : k)));
+                openKey(to);
+              }}
+              onDeleted={() => {
+                setKeys((ks) => ks.filter((k) => k.key !== selected.key));
+                clearKey();
+              }}
+            />
           ) : (
             !valueError && <div className="result-empty muted">Select a key</div>
           )}
         </div>
         <Console client={client} />
       </section>
+      {newKey && (
+        <NewKey
+          client={client}
+          onClose={() => setNewKey(false)}
+          onCreated={(key) => {
+            scan(true);
+            openKey(key);
+          }}
+        />
+      )}
     </div>
   );
 }
 
-function ValueView({ v, client, active, refresh }: { v: KeyValue; client: SessionClient; active: boolean; refresh: () => void }) {
+function ValueView({
+  v,
+  client,
+  active,
+  refresh,
+  writable = false,
+  onRenamed,
+  onDeleted,
+}: {
+  v: KeyValue;
+  client: SessionClient;
+  active: boolean;
+  refresh: () => void;
+  writable?: boolean;
+  onRenamed?: (to: string) => void;
+  onDeleted?: () => void;
+}) {
   const canLive = !!ENGINES[client.engine].live;
   const isStream = v.type === "stream";
   const [on, setOn] = useState(false);
+  const { confirm, dialog } = useConfirm();
+  const [entryErr, setEntryErr] = useState<string>();
+  const deleteEntry = async (id: string) => {
+    if (!(await confirm({ title: "Delete entry", message: `Delete stream entry ${id} from ${v.key}? It can't be undone.`, action: "Delete entry" }))) return;
+    setEntryErr(undefined);
+    try {
+      await client.call({ op: "redisEdit", key: v.key, action: "streamDel", id });
+      refresh();
+    } catch (e) {
+      setEntryErr(asApiError(e).message);
+    }
+  };
+  // Ticks the "… ago" note while a live view is on.
+  const [, setNow] = useState(0);
+  useEffect(() => {
+    if (!on) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [on]);
   const newestShown = isStream ? (v.value as { entries?: StreamEntryRow[] } | undefined)?.entries?.[0]?.[0] : undefined;
   const tail = useStreamTail(client, v.key, canLive && on && isStream, active, newestShown);
   const watch = useKeyWatch(client, v.key, canLive && on && !isStream, active, refresh);
@@ -267,36 +336,55 @@ function ValueView({ v, client, active, refresh }: { v: KeyValue; client: Sessio
   }, [isStream, tail.entries, v.value]);
   return (
     <div className="value">
+      {dialog}
       <header className="value-head">
-        <span className={`type-tag t-${v.type}`}>{v.type}</span>
-        <h3 className="mono">{v.key}</h3>
-        <span className="spacer" />
-        {canLive && (
-          <>
-            <LiveBadge state={state} />
-            <button
-              className={`btn sm ${on ? "on" : ""}`}
-              aria-pressed={on}
-              onClick={() => setOn((x) => !x)}
-              title={
-                isStream
-                  ? "Show new entries as they are added (XREAD BLOCK on its own connection)"
-                  : "Refresh when this key changes: keyspace events if the server sends them, otherwise polling every 2 s. Polling compares type, size, TTL and the part of the value shown here (first 256 KB or first page of items), so an in-place change further in that keeps the size the same is not noticed."
-              }
-            >
-              {isStream ? <Radio size={12} /> : <Eye size={12} />} {isStream ? "Live tail" : "Watch"}
-            </button>
-          </>
-        )}
-        {v.size != null && <span className="muted small">{v.type === "string" ? `${v.size} bytes` : `${v.size} items`}</span>}
-        {v.memory != null && (
-          <span className="muted small ttl" title="MEMORY USAGE">
-            <HardDrive size={12} /> {fmtBytes(v.memory)}
+        <div className="vh-row">
+          <span className={`type-tag t-${v.type}`}>{v.type}</span>
+          <h3 className="mono" title={v.key}>
+            {v.key}
+          </h3>
+          <CopyButton text={v.key} title="Copy key name" size={12} />
+          <span className="spacer" />
+          {writable && (
+            <div className="vh-actions">
+              <KeyActions client={client} keyName={v.key} ttl={v.ttl} onChanged={refresh} onRenamed={(to) => onRenamed?.(to)} onDeleted={() => onDeleted?.()} />
+            </div>
+          )}
+        </div>
+        <div className="vh-meta">
+          {v.size != null && (
+            <span className="chip">
+              <Rows3 size={11} /> {v.type === "string" ? fmtBytes(Number(v.size)) : `${Number(v.size).toLocaleString()} ${v.type === "hash" ? "fields" : v.type === "stream" ? "entries" : "items"}`}
+            </span>
+          )}
+          {v.memory != null && (
+            <span className="chip" title="Memory used (MEMORY USAGE)">
+              <HardDrive size={11} /> {fmtBytes(v.memory)}
+            </span>
+          )}
+          <span className={`chip${v.ttl >= 0 ? " warn" : ""}`} title="Time to live">
+            <Clock size={11} /> {v.ttl >= 0 ? `expires in ${fmtTtl(v.ttl)}` : "no expiry"}
           </span>
-        )}
-        <span className="muted small ttl">
-          <Clock size={12} /> {fmtTtl(v.ttl)}
-        </span>
+          <span className="spacer" />
+          {on && <LiveNote isStream={isStream} lastAt={isStream ? tail.lastAt : watch.events[0]?.at} count={isStream ? tail.received : watch.events.length} newestId={isStream ? newestId(value) : undefined} />}
+          {canLive && (
+            <>
+              <LiveBadge state={state} />
+              <button
+                className={`btn ghost sm ${on ? "on" : ""}`}
+                aria-pressed={on}
+                onClick={() => setOn((x) => !x)}
+                title={
+                  isStream
+                    ? "Show new entries as they are added (XREAD BLOCK on its own connection)"
+                    : "Refresh when this key changes: keyspace events if the server sends them, otherwise polling every 2 s. Polling compares type, size, TTL and the part of the value shown here (first 256 KB or first page of items), so an in-place change further in that keeps the size the same is not noticed."
+                }
+              >
+                {isStream ? <Radio size={12} /> : <Eye size={12} />} {isStream ? "Live tail" : "Watch"}
+              </button>
+            </>
+          )}
+        </div>
       </header>
       {!isStream && on && watch.events.length > 0 && (
         <div className="watch-log muted small" aria-label="Recent changes">
@@ -307,8 +395,20 @@ function ValueView({ v, client, active, refresh }: { v: KeyValue; client: Sessio
           ))}
         </div>
       )}
-      <div className="value-body">
-        <Value type={v.type} value={value} fresh={tail.fresh} />
+      <div className="value-body padded">
+        {writable && v.type === "string" ? (
+          <StringEdit client={client} keyName={v.key} value={String(v.value ?? "")} size={typeof v.size === "number" ? v.size : null} onChanged={refresh}>
+            <Value type={v.type} value={value} fresh={tail.fresh} />
+          </StringEdit>
+        ) : writable && ["hash", "zset", "list", "set"].includes(v.type) ? (
+          <CollectionEdit client={client} keyName={v.key} type={v.type} value={v.value} onChanged={refresh} />
+        ) : (
+          <>
+            {writable && isStream && <StreamAdd client={client} keyName={v.key} onChanged={refresh} />}
+            {entryErr && <div className="status error page-inset">{entryErr}</div>}
+            <Value type={v.type} value={value} fresh={tail.fresh} onDeleteEntry={writable && isStream ? deleteEntry : undefined} />
+          </>
+        )}
       </div>
     </div>
   );
@@ -316,7 +416,38 @@ function ValueView({ v, client, active, refresh }: { v: KeyValue; client: Sessio
 
 type StreamEntryRow = [string, string[]];
 
-function Value({ type, value, fresh }: { type: string; value: unknown; fresh?: Set<string> }) {
+/** Newest entry id shown (stream ids start with the ms timestamp they were added at). */
+function newestId(value: unknown): string | undefined {
+  return (value as { entries?: StreamEntryRow[] } | undefined)?.entries?.[0]?.[0];
+}
+
+const ago = (ms: number) => {
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s ago`;
+  return `${Math.floor(s / 3600)}h ago`;
+};
+
+/** While a live view is on: when the last update arrived and how many since it started. */
+export function LiveNote({ isStream, lastAt, count, newestId: id }: { isStream: boolean; lastAt?: number; count: number; newestId?: string }) {
+  // For streams, the newest entry's own timestamp says when it was written, even before the tail received anything.
+  const written = id ? Number(id.split("-")[0]) : undefined;
+  const at = lastAt ?? (written && Number.isFinite(written) ? written : undefined);
+  return (
+    <span className="chip live-note" title={at ? new Date(at).toLocaleString() : undefined}>
+      {at ? (
+        <>
+          {isStream ? "Last entry" : "Last change"} {clockTime(at)} · {ago(at)}
+        </>
+      ) : (
+        <>Waiting for {isStream ? "new entries" : "changes"}…</>
+      )}
+      {count > 0 && <b> · {count.toLocaleString()} new</b>}
+    </span>
+  );
+}
+
+function Value({ type, value, fresh, onDeleteEntry }: { type: string; value: unknown; fresh?: Set<string>; onDeleteEntry?: (id: string) => void }) {
   if (type === "string") {
     const s = String(value ?? "");
     let pretty = s;
@@ -325,12 +456,12 @@ function Value({ type, value, fresh }: { type: string; value: unknown; fresh?: S
     } catch {
       /* not JSON */
     }
-    return <pre className="code-block">{pretty}</pre>;
+    return <pre className="code-block card">{pretty}</pre>;
   }
   if (type === "hash" || type === "zset") {
     const pairs = (value as [string, string][]) ?? [];
     return (
-      <table className="grid kv">
+      <div className="kv-card"><table className="grid kv">
         <thead>
           <tr>
             <th>{type === "hash" ? "Field" : "Member"}</th>
@@ -345,13 +476,13 @@ function Value({ type, value, fresh }: { type: string; value: unknown; fresh?: S
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
     );
   }
   if (type === "list" || type === "set") {
     const items = (value as string[]) ?? [];
     return (
-      <table className="grid kv">
+      <div className="kv-card"><table className="grid kv">
         <thead>
           <tr>
             <th className="rownum">{type === "list" ? "Index" : "#"}</th>
@@ -366,7 +497,7 @@ function Value({ type, value, fresh }: { type: string; value: unknown; fresh?: S
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
     );
   }
   if (type === "stream") {
@@ -376,7 +507,7 @@ function Value({ type, value, fresh }: { type: string; value: unknown; fresh?: S
         {v.groups.length > 0 && (
           <>
             <h4 className="section-label">Consumer groups</h4>
-            <table className="grid kv">
+            <div className="kv-card"><table className="grid kv">
               <thead>
                 <tr>
                   <th>Group</th>
@@ -397,11 +528,11 @@ function Value({ type, value, fresh }: { type: string; value: unknown; fresh?: S
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           </>
         )}
         <h4 className="section-label">Latest entries</h4>
-        <table className="grid kv">
+        <div className="kv-card"><table className="grid kv">
           <thead>
             <tr>
               <th>ID</th>
@@ -411,7 +542,20 @@ function Value({ type, value, fresh }: { type: string; value: unknown; fresh?: S
           <tbody>
             {(v.entries ?? []).map(([id, fields], i) => (
               <tr key={id ?? i} className={fresh?.has(id) ? "live-new" : undefined}>
-                <td className="mono nowrap">{id}</td>
+                <td className="mono nowrap">
+                  {id}
+                  <CopyButton
+                    text={() => JSON.stringify({ id, fields: Object.fromEntries(streamFields(fields ?? []).map((f) => [f.key, f.json ?? f.value])) }, null, 2)}
+                    title={`Copy entry ${id}`}
+                    className="icon-btn sm rx-copy"
+                    size={11}
+                  />
+                  {onDeleteEntry && (
+                    <button className="icon-btn sm rx-copy rx-del" aria-label={`Delete entry ${id}`} title="Delete this entry" onClick={() => onDeleteEntry(id)}>
+                      <Trash2 size={11} />
+                    </button>
+                  )}
+                </td>
                 <td>
                   {streamFields(fields ?? []).map((f, j) => (
                     <div key={j} className="sf-row">
@@ -423,7 +567,7 @@ function Value({ type, value, fresh }: { type: string; value: unknown; fresh?: S
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       </div>
     );
   }

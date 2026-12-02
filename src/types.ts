@@ -53,6 +53,13 @@ export interface EngineInfo {
   network: boolean;
   /** Several databases per server, switched with the picker. */
   databases: boolean;
+  /**
+   * Schemas are separate default databases (MySQL): a query tab can run on its
+   * own session opened with that schema as the default, picked in the tab.
+   */
+  schemaScopedQuery?: boolean;
+  /** Schema search order for unqualified names can be shown and set per session (`searchPath` ops). */
+  searchPath?: boolean;
   /** Supports the `overview` op (server and database snapshot tab). */
   overview?: boolean;
   /** Supports the `schemaGraph` op (ER diagram tab). */
@@ -69,12 +76,12 @@ export interface EngineInfo {
 
 export const ENGINES: Record<Engine, EngineInfo> = {
   postgres: {
-    label: "PostgreSQL", model: "sql", defaultPort: 5432, network: true, databases: true, overview: true, diagram: true,
+    label: "PostgreSQL", model: "sql", defaultPort: 5432, network: true, databases: true, searchPath: true, overview: true, diagram: true,
     explain: { plain: "EXPLAIN ", analyze: "EXPLAIN (ANALYZE, BUFFERS) " },
     form: { databasePlaceholder: "postgres" },
   },
   mysql: {
-    label: "MySQL", model: "sql", defaultPort: 3306, network: true, databases: false, overview: true, diagram: true,
+    label: "MySQL", model: "sql", defaultPort: 3306, network: true, databases: false, schemaScopedQuery: true, overview: true, diagram: true,
     explain: { plain: "EXPLAIN ", analyze: "EXPLAIN ANALYZE " },
     form: { databasePlaceholder: "optional" },
   },

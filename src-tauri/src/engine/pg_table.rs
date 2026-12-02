@@ -12,6 +12,7 @@ use serde_json::{Value as Json, json};
 use tokio_postgres::Client;
 use tokio_postgres::types::ToSql;
 
+use super::edits::{self, Applied, Edit};
 use super::pg::{pg_err, quote_ident};
 use super::sqlgen::{self, Column, Dialect, Param, RowsQuery};
 use super::{MAX_ROWS, clip};
@@ -32,6 +33,66 @@ impl AsSql for Param {
 
 fn qualified(schema: &str, table: &str) -> String {
     format!("{}.{}", quote_ident(schema), quote_ident(table))
+}
+
+/// Primary-key columns in key order (empty when the table has none).
+pub async fn primary_key(c: &Client, schema: &str, table: &str) -> AppResult<Vec<String>> {
+    let rows = c
+        .query(
+            "SELECT a.attname
+             FROM pg_index i
+             JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
+             WHERE i.indrelid = $1::text::regclass AND i.indisprimary
+             ORDER BY array_position(i.indkey::int2[], a.attnum)",
+            &[&qualified(schema, table)],
+        )
+        .await
+        .map_err(pg_err)?;
+    Ok(rows.iter().map(|r| r.get(0)).collect())
+}
+
+/// Save grid edits in one transaction (see `edits` for the rules).
+pub async fn apply_edits(
+    c: &Client,
+    read_only: bool,
+    schema: &str,
+    table: &str,
+    edits: &[Edit],
+) -> AppResult<Json> {
+    if read_only {
+        return Err(AppError::Invalid("read-only connection"));
+    }
+    let cols = columns(c, schema, table).await?;
+    let pk = primary_key(c, schema, table).await?;
+    edits::check_batch(edits, &pk)?;
+    let target = qualified(schema, table);
+    let plans = edits
+        .iter()
+        .map(|e| edits::plan(&target, &cols, &pk, e, &PgDialect, "DEFAULT VALUES"))
+        .collect::<AppResult<Vec<_>>>()?;
+    c.batch_execute("BEGIN").await.map_err(pg_err)?;
+    let res = async {
+        for p in &plans {
+            let refs: Vec<&(dyn ToSql + Sync)> =
+                p.params.iter().map(|s| s as &(dyn ToSql + Sync)).collect();
+            let n = c.execute(&p.sql, &refs).await.map_err(pg_err)?;
+            if p.one_row && n != 1 {
+                return Err(edits::row_changed());
+            }
+        }
+        Ok(())
+    }
+    .await;
+    match res {
+        Ok(()) => c.batch_execute("COMMIT").await.map_err(pg_err)?,
+        Err(e) => {
+            let _ = c.batch_execute("ROLLBACK").await;
+            return Err(e);
+        }
+    }
+    let mut applied = Applied::default();
+    edits.iter().for_each(|e| applied.count(e));
+    Ok(serde_json::to_value(applied)?)
 }
 
 pub async fn columns(c: &Client, schema: &str, table: &str) -> AppResult<Vec<Column>> {

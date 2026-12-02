@@ -100,6 +100,18 @@ pub enum SqlOp {
     SchemaGraph {
         schema: String,
     },
+    /// Staged grid changes (update cells, delete and insert rows), saved in one transaction.
+    ApplyEdits {
+        schema: String,
+        table: String,
+        edits: Vec<super::edits::Edit>,
+    },
+    /// Effective schema search order for unqualified names (Postgres).
+    SearchPath,
+    /// Set the session's schema search order; each schema must exist (Postgres).
+    SetSearchPath {
+        schemas: Vec<String>,
+    },
 }
 
 #[cfg(test)]

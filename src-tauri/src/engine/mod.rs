@@ -5,8 +5,10 @@
 
 pub mod danger;
 pub mod driver;
+pub mod edits;
 pub mod graph;
 pub mod mongo;
+pub mod mongo_edits;
 pub mod mongo_meta;
 pub mod mysql_db;
 pub mod mysql_meta;
@@ -15,6 +17,7 @@ pub mod pg;
 pub mod pg_overview;
 pub mod pg_table;
 pub mod redis;
+pub mod redis_edits;
 pub mod redis_live;
 pub mod redis_overview;
 pub mod sqlgen;
@@ -77,6 +80,9 @@ pub struct Node {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     pub leaf: bool,
+    /// Planner's row estimate for tables (shown as a hint; may be stale).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rows: Option<i64>,
 }
 
 pub fn conn_err(context: &str, e: impl std::fmt::Display) -> AppError {

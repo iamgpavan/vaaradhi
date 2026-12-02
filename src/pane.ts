@@ -43,4 +43,6 @@ export function usePaneWidth(pane: Pane) {
 export const PANES = {
   home: { key: "home", initial: 400, min: 280, max: 680 },
   sidebar: { key: "sidebar", initial: 260, min: 180, max: 560 },
+  /** Height of the query editor above its results. */
+  queryEditor: { key: "queryEditor", initial: 240, min: 96, max: 1200 },
 } satisfies Record<string, Pane>;

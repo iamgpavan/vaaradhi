@@ -41,3 +41,44 @@ export function columnWidth(name: string, type: string | undefined, values: (str
   }
   return Math.round(Math.min(MAX_COL, Math.max(MIN_COL, longest * CHAR_PX + PAD_PX)));
 }
+
+/** How a cell is drawn: numbers right-aligned, booleans as chips, JSON and times tinted. */
+export type CellKind = "text" | "num" | "bool" | "json" | "time" | "uuid";
+
+const NUMERIC = /^(smallint|integer|bigint|int\d?|tinyint|mediumint|numeric|decimal|real|double|float\d?|smallserial|serial|bigserial|money)\b(?!.*\[\])/i;
+
+export function columnKind(type?: string): CellKind | undefined {
+  if (!type) return undefined;
+  if (/\[\]$/.test(type)) return "text";
+  if (/^bool/i.test(type)) return "bool";
+  if (/^tinyint\(1\)/i.test(type)) return "num";
+  if (NUMERIC.test(type)) return "num";
+  if (/json/i.test(type)) return "json";
+  if (/uuid/i.test(type)) return "uuid";
+  if (/date|time|interval/i.test(type)) return "time";
+  return "text";
+}
+
+/** Kind of an untyped column from a sample of its values: one kind if they all agree, else text. */
+export function inferKind(values: (string | null)[]): CellKind {
+  let kind: CellKind | undefined;
+  let seen = 0;
+  for (const v of values) {
+    if (v == null) continue;
+    const k = valueKind(v);
+    if (kind && k !== kind) return "text";
+    kind = k;
+    if (++seen >= 50) break;
+  }
+  return kind ?? "text";
+}
+
+/** Kind of an untyped value (query results carry no column types). */
+export function valueKind(v: string): CellKind {
+  if (/^-?\d+(\.\d+)?(e[+-]?\d+)?$/i.test(v) && v.length < 32) return "num";
+  if (v === "true" || v === "false") return "bool";
+  if (/^[{[]/.test(v) && /[}\]]$/.test(v)) return "json";
+  if (/^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?([+-]\d{2}(:?\d{2})?|Z)?)?$/.test(v)) return "time";
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)) return "uuid";
+  return "text";
+}
