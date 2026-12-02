@@ -676,6 +676,8 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 /* Floating editor: at least as wide as the cell, wider for short columns, lifted above the grid. */
 .dg-input { all: unset; position: absolute; left: -1px; top: -1px; box-sizing: border-box; min-width: calc(100% + 2px); width: max(calc(100% + 2px), 260px); height: 30px; padding: 0 10px; border-radius: 5px; background: var(--bg); color: var(--text); font: 12px/30px var(--font-mono); box-shadow: 0 0 0 2px var(--accent), 0 6px 18px rgb(0 0 0 / 0.18); cursor: text; }
 .dg-input::placeholder { color: var(--muted); font-style: italic; }
+.dg-num.clickable { cursor: pointer; }
+.dg-num.clickable:hover { color: var(--accent); text-decoration: underline; }
 .inspector-empty { padding: 18px 14px; font-size: var(--fs-sm); }
 .icon-btn.on { color: var(--accent); background: var(--accent-soft); }
 .dg-cell.edited { background: var(--warn-soft); }

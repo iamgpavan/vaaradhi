@@ -39,6 +39,8 @@ interface Props {
   rowClass?: (row: number) => string | undefined;
   /** Row number column text; defaults to the position in the table. */
   rowLabel?: (row: number) => string | undefined;
+  /** Click on a row's number (opens the row panel). */
+  onRowNumberClick?: (row: number) => void;
 }
 
 interface Editing {
@@ -52,7 +54,7 @@ interface Editing {
 const ROW_H = 28;
 
 /** Virtualised, sortable, resizable grid. Renders only visible rows. */
-export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selected, onSelect, exportName = "results", cellMenu, canEdit, onEdit, onDeleteRow, cellClass, rowClass, rowLabel }: Props) {
+export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selected, onSelect, exportName = "results", cellMenu, canEdit, onEdit, onDeleteRow, cellClass, rowClass, rowLabel, onRowNumberClick }: Props) {
   const [editing, setEditing] = useState<Editing>();
   const startEdit = (row: number, col: number, initial?: string) => {
     if (!canEdit?.(row, col)) return false;
@@ -213,7 +215,12 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
               style={{ transform: `translateY(${v.start + ROW_H}px)`, width: total }}
               onClick={() => onSelect?.(v.index)}
             >
-              <div className="dg-cell dg-num" style={{ width: numWidth }}>
+              <div
+                className={`dg-cell dg-num${onRowNumberClick ? " clickable" : ""}`}
+                style={{ width: numWidth }}
+                title={onRowNumberClick ? "Show row details" : undefined}
+                onClick={onRowNumberClick && (() => onRowNumberClick(v.index))}
+              >
                 {rowLabel?.(v.index) ?? offset + v.index + 1}
               </div>
               {row.map((val, i) => (

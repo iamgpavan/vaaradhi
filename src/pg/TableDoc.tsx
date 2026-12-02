@@ -302,6 +302,7 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
                     const p = at(r);
                     return p.ins != null ? "inserted" : staged.deletes.includes(p.row!) ? "deleted" : undefined;
                   }}
+                  onRowNumberClick={() => setShowRow(true)}
                   rowLabel={(r) => (r < nIns ? "+" : String(offset + r - nIns + 1))}
                 />
               ) : (

@@ -145,6 +145,11 @@ describe("table grid editing", () => {
     const v = await mount();
     fireEvent.click(v.container.querySelectorAll(".dg-row")[0]);
     expect(v.container.querySelector(".inspector")).toBeNull();
+    // Clicking the row number opens it.
+    fireEvent.click(v.container.querySelectorAll(".dg-row")[1].querySelector(".dg-num")!);
+    expect(v.container.querySelector(".inspector")?.textContent).toContain("name");
+    fireEvent.click(v.getByRole("button", { name: "Close inspector" }));
+    expect(v.container.querySelector(".inspector")).toBeNull();
     fireEvent.click(v.getByRole("button", { name: "Row details" }));
     expect(v.container.querySelector(".inspector")?.textContent).toContain("name");
     fireEvent.doubleClick(cellAt(v, 0, 1));
