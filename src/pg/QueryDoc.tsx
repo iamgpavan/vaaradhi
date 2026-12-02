@@ -62,6 +62,12 @@ interface Run {
 type Panel = { kind: "result"; index: number } | { kind: "messages" } | { kind: "history" } | { kind: "saved" };
 
 
+/** Latest run of each distinct statement, newest first. */
+function dedupe(h: HistoryEntry[] | undefined): HistoryEntry[] {
+  const seen = new Set<string>();
+  return (h ?? []).filter((e) => e.ok && !seen.has(e.sql.trim()) && seen.add(e.sql.trim()));
+}
+
 const ago = (ms: number) => {
   const s = Math.round((Date.now() - ms) / 1000);
   if (s < 60) return `${s}s ago`;
@@ -86,6 +92,17 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
   const [saving, setSaving] = useState<string | null>(null);
   const cancelled = useRef(false);
   const editorHeight = usePaneWidth(PANES.queryEditor);
+  // A fresh tab offers recent and saved queries instead of an empty results area.
+  const [starters, setStarters] = useState<{ recent: HistoryEntry[]; saved: SavedQuery[] }>();
+  useEffect(() => {
+    let live = true;
+    Promise.all([api.historyList(client.profileId, "").catch(() => []), api.savedList(client.profileId).catch(() => [])]).then(
+      ([h, sv]) => live && setStarters({ recent: dedupe(h).slice(0, 6), saved: (sv ?? []).slice(0, 6) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [client.profileId]);
   const [collapsed, setCollapsed] = useState(false);
   const [showRow, setShowRow] = useInspectorPref();
   const ranOn = target?.label ?? client.database ?? undefined;
@@ -321,7 +338,41 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
         <div className="doc-main">
           {panel.kind === "result" &&
             (!current ? (
-              <div className="result-empty muted">{running ? "Running…" : "Run a query to see results"}</div>
+              running || runs.length || sql.trim() || !starters || (!starters.recent.length && !starters.saved.length) ? (
+                <div className="result-empty muted">{running ? "Running…" : <>Run a query to see results · <Kbd>⌘↵</Kbd> run · <Kbd>⌘P</Kbd> open table</>}</div>
+              ) : (
+                <div className="starters">
+                  {starters.recent.length > 0 && (
+                    <section>
+                      <h4>
+                        <Clock size={12} /> Recent
+                      </h4>
+                      {starters.recent.map((h) => (
+                        <button key={h.id} className="starter" onClick={() => onSqlChange(h.sql)} title="Load into editor">
+                          <code>{h.sql}</code>
+                          <span className="starter-meta">
+                            {h.database && `${h.database} · `}
+                            {ago(h.at)}
+                          </span>
+                        </button>
+                      ))}
+                    </section>
+                  )}
+                  {starters.saved.length > 0 && (
+                    <section>
+                      <h4>
+                        <Bookmark size={12} /> Saved
+                      </h4>
+                      {starters.saved.map((q) => (
+                        <button key={q.id} className="starter" onClick={() => onSqlChange(q.sql)} title="Load into editor">
+                          <b>{q.name}</b>
+                          <code>{q.sql}</code>
+                        </button>
+                      ))}
+                    </section>
+                  )}
+                </div>
+              )
             ) : current.plan && current.result && current.result.columns.length === 1 ? (
               <pre className="code-block plan">{current.result.rows.map((r) => r[0]).join("\n")}</pre>
             ) : current.result ? (

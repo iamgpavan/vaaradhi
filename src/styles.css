@@ -1112,3 +1112,12 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .skel-row.head .skel-bar { height: 10px; opacity: 0.8; }
 @keyframes skel { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 @media (prefers-reduced-motion: reduce) { .skel-bar { animation: none; } }
+
+/* Empty query tab: recent and saved queries */
+.starters { flex: 1; overflow: auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; align-content: start; padding: 16px 18px; }
+.starters h4 { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.starter { all: unset; display: flex; flex-direction: column; gap: 2px; width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: var(--radius-sm); cursor: pointer; }
+.starter:hover, .starter:focus-visible { background: var(--bg-hover); }
+.starter code { font: 12px/1.45 var(--font-mono); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.starter b { font-size: var(--fs-sm); font-weight: 600; }
+.starter-meta { font-size: var(--fs-xs); color: var(--muted); }
