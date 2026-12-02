@@ -146,10 +146,11 @@ describe("multi-database sidebar", () => {
       v = mount();
     });
     const browses = () => invoke.mock.calls.filter(([c, a]) => c === "session_call" && a.op.op === "browse" && a.op.path.length === 0).length;
-    const before = browses();
     await act(async () => {
       fireEvent.mouseDown(v.getAllByRole("tab").find((t) => t.textContent?.includes("Query 1"))!, { button: 0 });
     });
+    // Counted after the query tab mounts (its schema picker lists schemas once).
+    const before = browses();
     const editor = v.container.querySelector<HTMLTextAreaElement>(".tab-body:not([hidden]) textarea")!;
     await act(async () => {
       fireEvent.change(editor, { target: { value: "create table t (id int)" } });

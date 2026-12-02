@@ -441,7 +441,9 @@ impl Driver for SqliteDriver {
             SqlOp::Completions => completions(c).await,
             SqlOp::SchemaGraph { schema } => schema_graph(c, schema).await,
             SqlOp::Overview => super::sqlite_overview::overview(c).await,
-            SqlOp::Databases => Err(unsupported()),
+            SqlOp::Databases | SqlOp::SearchPath | SqlOp::SetSearchPath { .. } => {
+                Err(unsupported())
+            }
         }
     }
 }

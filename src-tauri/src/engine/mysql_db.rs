@@ -534,7 +534,9 @@ impl Driver for MysqlDriver {
             SqlOp::Completions => completions(c).await,
             SqlOp::Overview => super::mysql_meta::overview(c).await,
             SqlOp::SchemaGraph { schema } => super::mysql_meta::schema_graph(c, &schema).await,
-            SqlOp::Databases => Err(unsupported()),
+            SqlOp::Databases | SqlOp::SearchPath | SqlOp::SetSearchPath { .. } => {
+                Err(unsupported())
+            }
         }
     }
 }

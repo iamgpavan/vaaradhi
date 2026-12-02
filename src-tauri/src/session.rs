@@ -329,6 +329,26 @@ mod live {
 
     #[tokio::test]
     #[ignore]
+    async fn postgres_search_path() {
+        with(pg(), |mut c, p| async move {
+            let sp = |schemas: serde_json::Value| json!({ "op": "setSearchPath", "schemas": schemas });
+            let r = handle(&mut c, &p, sp(json!(["pg_catalog"]))).await.unwrap();
+            assert_eq!(r["schemas"], json!(["pg_catalog"]));
+            // Survives the read-only query wrapper's ROLLBACK.
+            handle(&mut c, &p, q("select 1")).await.unwrap();
+            let r = handle(&mut c, &p, json!({ "op": "searchPath" })).await.unwrap();
+            assert_eq!(r["schemas"], json!(["pg_catalog"]));
+            for bad in [json!([]), json!(["no_such_schema"]), json!(["public", "public"]), json!(["public\"; drop table x; --"])] {
+                assert!(handle(&mut c, &p, sp(bad)).await.is_err());
+            }
+            let r = handle(&mut c, &p, sp(json!(["public"]))).await.unwrap();
+            assert_eq!(r["schemas"], json!(["public"]));
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn redis_scan_get_and_read_only() {
         with(
             local(Engine::Redis, 6379, None, None),

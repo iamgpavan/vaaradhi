@@ -12,6 +12,7 @@ import { PANES, usePaneWidth } from "../pane";
 import type { TabColor } from "../tabColors";
 import { DatabasePicker, type DbEntry } from "../workspace/DatabasePicker";
 import { SqlEditor, type SchemaTable, type SqlEditorHandle } from "./SqlEditor";
+import { SchemaPicker } from "./SchemaPicker";
 import { splitStatements, tokenize } from "./sql";
 
 interface Props {
@@ -245,6 +246,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
                 />
               </div>
             )}
+            {ENGINES[client.engine].searchPath && <SchemaPicker client={client} database={target?.label} />}
             <WriteLock client={client} />
             {explainSyntax?.analyze && (
               <label className="toggle small" title={client.readOnly ? "EXPLAIN ANALYZE executes the query" : "Only on read-only connections, because ANALYZE executes the query"}>

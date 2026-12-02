@@ -100,6 +100,12 @@ pub enum SqlOp {
     SchemaGraph {
         schema: String,
     },
+    /// Effective schema search order for unqualified names (Postgres).
+    SearchPath,
+    /// Set the session's schema search order; each schema must exist (Postgres).
+    SetSearchPath {
+        schemas: Vec<String>,
+    },
 }
 
 #[cfg(test)]

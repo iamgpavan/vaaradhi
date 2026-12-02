@@ -20,6 +20,8 @@ export class SessionClient {
    * survives a view being unmounted (see warm.ts) but not a disconnect.
    */
   readonly drafts = new Map<string, unknown>();
+  /** Schema search order picked in a query tab; re-applied when the session is reopened. */
+  searchPath?: string[];
   private reconnecting?: Promise<void>;
   private inflight = 0;
 
@@ -46,6 +48,7 @@ export class SessionClient {
   async unlockWrites() {
     this.info = await api.unlockWrites(this.info.sessionId, this.database);
     this.writeUntil = this.info.writeMsLeft != null ? Date.now() + this.info.writeMsLeft : undefined;
+    await this.restoreSearchPath();
     this.onChange();
   }
 
@@ -61,6 +64,22 @@ export class SessionClient {
   /** A call (query, scan, ...) is still running. */
   get busy() {
     return this.inflight > 0;
+  }
+
+  /** Set the schema search order for every tab on this session; returns the effective order. */
+  async setSearchPath(schemas: string[]): Promise<string[]> {
+    const r = await this.call<{ schemas: string[] }>({ op: "setSearchPath", schemas });
+    this.searchPath = schemas;
+    this.onChange();
+    return r.schemas;
+  }
+
+  private restoreSearchPath() {
+    if (!this.searchPath) return Promise.resolve();
+    return api.call(this.info.sessionId, { op: "setSearchPath", schemas: this.searchPath }).then(
+      () => {},
+      () => {},
+    );
   }
 
   /** Record a database switch (used to restore on reconnect and to label the tab). */
@@ -118,6 +137,7 @@ export class SessionClient {
         try {
           this.info = await api.openSession(this.profileId, this.database);
           this.writeUntil = undefined; // a reopened session is read-only again
+          await this.restoreSearchPath();
           this.setStatus("ok");
           return;
         } catch (e) {

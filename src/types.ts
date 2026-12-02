@@ -58,6 +58,8 @@ export interface EngineInfo {
    * own session opened with that schema as the default, picked in the tab.
    */
   schemaScopedQuery?: boolean;
+  /** Schema search order for unqualified names can be shown and set per session (`searchPath` ops). */
+  searchPath?: boolean;
   /** Supports the `overview` op (server and database snapshot tab). */
   overview?: boolean;
   /** Supports the `schemaGraph` op (ER diagram tab). */
@@ -74,7 +76,7 @@ export interface EngineInfo {
 
 export const ENGINES: Record<Engine, EngineInfo> = {
   postgres: {
-    label: "PostgreSQL", model: "sql", defaultPort: 5432, network: true, databases: true, overview: true, diagram: true,
+    label: "PostgreSQL", model: "sql", defaultPort: 5432, network: true, databases: true, searchPath: true, overview: true, diagram: true,
     explain: { plain: "EXPLAIN ", analyze: "EXPLAIN (ANALYZE, BUFFERS) " },
     form: { databasePlaceholder: "postgres" },
   },

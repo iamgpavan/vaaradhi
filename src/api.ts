@@ -78,7 +78,9 @@ export type Op =
   | { op: "tableStructure"; schema: string; table: string }
   | { op: "overview" }
   | { op: "schemaGraph"; schema: string }
-  | { op: "completions" };
+  | { op: "completions" }
+  | { op: "searchPath" }
+  | { op: "setSearchPath"; schemas: string[] };
 
 /** What a live view follows (Redis). Mirrors `LiveSpec` in `redis_live.rs`. */
 export type LiveSpec =
