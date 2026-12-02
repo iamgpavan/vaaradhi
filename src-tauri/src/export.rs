@@ -21,7 +21,9 @@ fn safe_name(name: &str) -> AppResult<(String, &'static str)> {
     let ext = EXTENSIONS
         .iter()
         .find(|e| e.eq_ignore_ascii_case(ext))
-        .ok_or(AppError::Invalid("only .svg, .png, .csv, .json and .md can be exported"))?;
+        .ok_or(AppError::Invalid(
+            "only .svg, .png, .csv, .json and .md can be exported",
+        ))?;
     let stem: String = stem
         .chars()
         .map(|c| {
@@ -88,7 +90,10 @@ mod tests {
         );
         assert_eq!(safe_name("../../etc/passwd.png").unwrap().0, "etc-passwd");
         assert_eq!(safe_name("...png").unwrap().0, "export");
-        assert_eq!(safe_name("users rows.CSV").unwrap(), ("users-rows".to_owned(), "csv"));
+        assert_eq!(
+            safe_name("users rows.CSV").unwrap(),
+            ("users-rows".to_owned(), "csv")
+        );
         assert!(safe_name("x.sh").is_err());
         assert!(safe_name("noext").is_err());
     }

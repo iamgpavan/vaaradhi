@@ -329,16 +329,78 @@ mod live {
 
     #[tokio::test]
     #[ignore]
+    async fn postgres_grid_edits() {
+        let mut p = pg();
+        p.read_only = false;
+        with(p, |mut c, p| async move {
+            // A session-local scratch table keeps the shared database untouched.
+            let make = format!("{} TEMP TABLE edit_t (id int PRIMARY KEY, name text, at timestamptz, doc jsonb)", "CREATE");
+            handle(&mut c, &p, json!({ "op": "query", "text": make, "confirmed": true })).await.unwrap();
+            handle(&mut c, &p, q("insert into edit_t values (1, 'a', now(), '{}'), (2, 'b', null, null)")).await.unwrap();
+            let schema = handle(&mut c, &p, q("select nspname from pg_namespace where oid = pg_my_temp_schema()"))
+                .await
+                .unwrap()["rows"][0][0]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let apply = |edits: serde_json::Value| json!({ "op": "applyEdits", "schema": schema, "table": "edit_t", "edits": edits });
+            let r = handle(
+                &mut c,
+                &p,
+                apply(json!([
+                    { "kind": "update", "key": { "id": "1" }, "set": { "at": "2024-01-02 03:04:05+00", "doc": "{\"k\": [1, 2]}" } },
+                    { "kind": "update", "key": { "id": "2" }, "set": { "name": "b" } },
+                    { "kind": "insert", "values": { "id": "3", "name": null } },
+                ])),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r, json!({ "updated": 2, "deleted": 0, "inserted": 1 }));
+            let rows = handle(&mut c, &p, q("select id, doc->'k'->>1, extract(year from at)::int from edit_t order by id")).await.unwrap();
+            assert_eq!(rows["rows"][0], json!(["1", "2", "2024"]));
+            assert_eq!(rows["rows"].as_array().unwrap().len(), 3);
+            // Type errors and missing rows roll everything back.
+            let bad = apply(json!([
+                { "kind": "delete", "key": { "id": "3" } },
+                { "kind": "update", "key": { "id": "1" }, "set": { "at": "not a time" } },
+            ]));
+            assert!(handle(&mut c, &p, bad).await.is_err());
+            let gone = apply(json!([{ "kind": "delete", "key": { "id": "3" } }, { "kind": "delete", "key": { "id": "99" } }]));
+            assert!(handle(&mut c, &p, gone).await.unwrap_err().to_string().contains("nothing was saved"));
+            let n = handle(&mut c, &p, q("select count(*) from edit_t")).await.unwrap();
+            assert_eq!(n["rows"][0][0], "3");
+        })
+        .await;
+        // Read-only profiles are refused before any SQL runs.
+        with(pg(), |mut c, p| async move {
+            let err = handle(&mut c, &p, json!({ "op": "applyEdits", "schema": "public", "table": "x", "edits": [{ "kind": "insert", "values": {} }] }))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("read-only"), "{err}");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn postgres_search_path() {
         with(pg(), |mut c, p| async move {
-            let sp = |schemas: serde_json::Value| json!({ "op": "setSearchPath", "schemas": schemas });
+            let sp =
+                |schemas: serde_json::Value| json!({ "op": "setSearchPath", "schemas": schemas });
             let r = handle(&mut c, &p, sp(json!(["pg_catalog"]))).await.unwrap();
             assert_eq!(r["schemas"], json!(["pg_catalog"]));
             // Survives the read-only query wrapper's ROLLBACK.
             handle(&mut c, &p, q("select 1")).await.unwrap();
-            let r = handle(&mut c, &p, json!({ "op": "searchPath" })).await.unwrap();
+            let r = handle(&mut c, &p, json!({ "op": "searchPath" }))
+                .await
+                .unwrap();
             assert_eq!(r["schemas"], json!(["pg_catalog"]));
-            for bad in [json!([]), json!(["no_such_schema"]), json!(["public", "public"]), json!(["public\"; drop table x; --"])] {
+            for bad in [
+                json!([]),
+                json!(["no_such_schema"]),
+                json!(["public", "public"]),
+                json!(["public\"; drop table x; --"]),
+            ] {
                 assert!(handle(&mut c, &p, sp(bad)).await.is_err());
             }
             let r = handle(&mut c, &p, sp(json!(["public"]))).await.unwrap();

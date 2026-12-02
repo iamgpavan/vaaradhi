@@ -12,6 +12,7 @@ use rusqlite::{Connection, InterruptHandle, OpenFlags, params_from_iter};
 use serde_json::{Value as Json, json};
 
 use super::driver::{Canceller, Driver, SqlOp, parse_op, to_json, unsupported};
+use super::edits::{self, Applied, Edit};
 use super::graph::{GraphColumn, GraphEdge, SchemaGraph};
 use super::sqlgen::{self, Column, Dialect, Flavor, Param, RowsQuery};
 use super::{MAX_ROWS, Node, clip};
@@ -145,6 +146,61 @@ pub async fn browse(c: &Conn, path: &[String]) -> AppResult<Vec<Node>> {
             _ => Vec::new(),
         };
         Ok(nodes)
+    })
+    .await
+}
+
+/// Primary-key columns in key order (empty for rowid-only tables).
+fn primary_key(db: &Connection, schema: &str, table: &str) -> AppResult<Vec<String>> {
+    let mut st = db
+        .prepare("SELECT name FROM pragma_table_info(?1, ?2) WHERE pk > 0 ORDER BY pk")
+        .map_err(err)?;
+    let names = st
+        .query_map([table, schema], |r| r.get::<_, String>(0))
+        .map_err(err)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(err)?;
+    Ok(names)
+}
+
+/// Save grid edits in one transaction (see `edits` for the rules). Read-only
+/// profiles open the file read-only, so writes fail there anyway.
+pub async fn apply_edits(
+    c: &Conn,
+    schema: String,
+    table: String,
+    list: Vec<Edit>,
+) -> AppResult<Json> {
+    c.run(move |db| {
+        let cols = columns(db, &schema, &table)?;
+        let pk = primary_key(db, &schema, &table)?;
+        edits::check_batch(&list, &pk)?;
+        let target = format!("{}.{}", quote(&schema), quote(&table));
+        let plans = list
+            .iter()
+            .map(|e| edits::plan(&target, &cols, &pk, e, &SqliteDialect, "DEFAULT VALUES"))
+            .collect::<AppResult<Vec<_>>>()?;
+        db.execute_batch("BEGIN IMMEDIATE").map_err(err)?;
+        let res = plans.iter().try_for_each(|p| {
+            let n = db
+                .execute(&p.sql, params_from_iter(p.params.iter()))
+                .map_err(err)?;
+            if p.one_row && n != 1 {
+                Err(edits::row_changed())
+            } else {
+                Ok(())
+            }
+        });
+        match res {
+            Ok(()) => db.execute_batch("COMMIT").map_err(err)?,
+            Err(e) => {
+                let _ = db.execute_batch("ROLLBACK");
+                return Err(e);
+            }
+        }
+        let mut applied = Applied::default();
+        list.iter().for_each(|e| applied.count(e));
+        Ok(serde_json::to_value(applied)?)
     })
     .await
 }
@@ -441,6 +497,11 @@ impl Driver for SqliteDriver {
             SqlOp::Completions => completions(c).await,
             SqlOp::SchemaGraph { schema } => schema_graph(c, schema).await,
             SqlOp::Overview => super::sqlite_overview::overview(c).await,
+            SqlOp::ApplyEdits {
+                schema,
+                table,
+                edits,
+            } => apply_edits(c, schema, table, edits).await,
             SqlOp::Databases | SqlOp::SearchPath | SqlOp::SetSearchPath { .. } => {
                 Err(unsupported())
             }

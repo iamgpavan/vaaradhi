@@ -138,7 +138,11 @@ pub async fn set_search_path(c: &Client, schemas: &[String]) -> AppResult<()> {
     if found as usize != unique.len() || unique.len() != schemas.len() {
         return Err(AppError::Invalid("unknown or repeated schema"));
     }
-    let value = schemas.iter().map(|s| quote_ident(s)).collect::<Vec<_>>().join(", ");
+    let value = schemas
+        .iter()
+        .map(|s| quote_ident(s))
+        .collect::<Vec<_>>()
+        .join(", ");
     c.query_one("SELECT set_config('search_path', $1, false)", &[&value])
         .await
         .map_err(pg_err)?;
@@ -464,6 +468,11 @@ impl Driver for PgDriver {
             SqlOp::Databases => databases(c).await,
             SqlOp::Overview => super::pg_overview::overview(c).await,
             SqlOp::SchemaGraph { schema } => to_json(super::graph::postgres(c, &schema).await?),
+            SqlOp::ApplyEdits {
+                schema,
+                table,
+                edits,
+            } => pg_table::apply_edits(c, self.profile.read_only, &schema, &table, &edits).await,
             SqlOp::SearchPath => search_path(c).await,
             SqlOp::SetSearchPath { schemas } => {
                 set_search_path(c, &schemas).await?;

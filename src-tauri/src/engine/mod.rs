@@ -5,6 +5,7 @@
 
 pub mod danger;
 pub mod driver;
+pub mod edits;
 pub mod graph;
 pub mod mongo;
 pub mod mongo_meta;
