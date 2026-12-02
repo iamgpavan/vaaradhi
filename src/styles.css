@@ -680,7 +680,8 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .dg-inner { position: relative; }
 .dg-head { position: sticky; top: 0; z-index: 2; display: flex; height: 28px; background: var(--bg-subtle); border-bottom: 1px solid var(--line); }
 .dg-row { position: absolute; top: 0; left: 0; display: flex; height: 28px; border-bottom: 1px solid var(--line); }
-.dg-row:hover { background: var(--bg-hover); }
+.dg-row.odd { background: rgb(127 127 127 / 0.04); }
+.dg-row:hover { background: var(--bg-hover); box-shadow: inset 2px 0 0 var(--line-strong); }
 .dg-row.selected { background: var(--accent-soft); }
 .dg-cell { flex-shrink: 0; padding: 0 10px; border-right: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box; }
 .dg-cell.null { color: var(--muted); }

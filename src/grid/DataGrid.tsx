@@ -212,7 +212,7 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
           return (
             <div
               key={v.key}
-              className={`dg-row ${selected === v.index ? "selected" : ""} ${rowClass?.(v.index) ?? ""}`}
+              className={`dg-row ${v.index % 2 ? "odd" : ""} ${selected === v.index ? "selected" : ""} ${rowClass?.(v.index) ?? ""}`}
               style={{ transform: `translateY(${v.start + ROW_H}px)`, width: total }}
               onClick={() => onSelect?.(v.index)}
             >
