@@ -94,7 +94,7 @@ export class SessionClient {
   }
 
   private isRetrySafe(op: Op) {
-    if (op.op === "cancel" || op.op === "useDatabase" || op.op === "applyEdits") return false;
+    if (op.op === "cancel" || op.op === "useDatabase" || op.op === "applyEdits" || op.op === "redisEdit") return false;
     if (op.op === "query") return this.info.readOnly;
     return true;
   }

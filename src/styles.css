@@ -1170,3 +1170,23 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .tree-card.inserted { box-shadow: inset 3px 0 0 var(--ok); }
 .tree-card.inserted .tree-card-n::after { content: " · new"; color: var(--ok); }
 .tree-card.edited .tree-card-n::after { content: " · edited"; color: var(--warn); }
+
+/* Redis editing */
+.rx-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 0; }
+.rx-form { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rx-input { height: 26px; min-width: 140px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); font-size: 12px; }
+.rx-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.rx-err { color: var(--danger); font-size: var(--fs-sm); }
+.rx-string { display: flex; flex-direction: column; gap: 4px; }
+.rx-textarea { min-height: 220px; resize: vertical; padding: 10px 12px; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); font: 12.5px/1.6 var(--font-mono); }
+.rx-act { width: 64px; text-align: right; white-space: nowrap; }
+.rx-act .icon-btn { opacity: 0; }
+tr:hover .rx-act .icon-btn, .rx-act .icon-btn:focus-visible { opacity: 1; }
+tr.rx-editing td { background: var(--accent-soft); }
+.rx-del { margin-left: 6px; opacity: 0; vertical-align: middle; }
+tr:hover .rx-del, .rx-del:focus-visible { opacity: 1; }
+.rx-new { height: auto; max-height: 86vh; }
+.rx-new-body { display: flex; flex-direction: column; gap: 10px; padding: 14px; }
+.rx-new-body label { display: flex; align-items: center; gap: 10px; }
+.rx-new-body label > span { width: 48px; font-size: var(--fs-sm); color: var(--muted); }
+.rx-new-body .doc-editor-text { min-height: 160px; border: 1px solid var(--line); border-radius: var(--radius-sm); }

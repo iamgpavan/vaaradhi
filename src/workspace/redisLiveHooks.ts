@@ -94,5 +94,12 @@ export function useSelectedKey<V extends { key: string }>(client: SessionClient)
     }
   };
 
-  return { selected, valueError, openKey, refreshKey };
+  /** Forget the open key (after it was deleted). */
+  const clearKey = () => {
+    wanted.current = undefined;
+    setSelected(undefined);
+    setValueError(undefined);
+  };
+
+  return { selected, valueError, openKey, refreshKey, clearKey };
 }

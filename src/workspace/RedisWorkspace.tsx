@@ -1,6 +1,6 @@
 import { WriteLock, Loading } from "../ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Clock, Eye, Folder, HardDrive, ListTree, Loader2, Radio, RefreshCw, Rows3, Search, Terminal } from "lucide-react";
+import { ChevronRight, Clock, Eye, Folder, HardDrive, ListTree, Loader2, Plus, Radio, RefreshCw, Rows3, Search, Terminal, Trash2 } from "lucide-react";
 import { asApiError } from "../api";
 import { queryWithConfirm, useConfirm } from "../useConfirm";
 import { JsonTree } from "../mongo/JsonTree";
@@ -19,6 +19,7 @@ import { ENGINES } from "../types";
 import { clockTime } from "../live";
 import { LiveBadge, PubSub } from "./RedisLive";
 import { useKeyWatch, useSelectedKey, useStreamTail } from "./redisLiveHooks";
+import { CollectionEdit, KeyActions, NewKey, StreamAdd, StringEdit } from "./RedisEdit";
 
 interface ScanPage {
   cursor: string;
@@ -125,7 +126,9 @@ function Keys({ client, header, active }: { client: SessionClient; header?: Reac
   const [cursor, setCursor] = useState<string>("0");
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string>();
-  const { selected, valueError, openKey, refreshKey } = useSelectedKey<KeyValue>(client);
+  const { selected, valueError, openKey, refreshKey, clearKey } = useSelectedKey<KeyValue>(client);
+  const writable = !client.readOnly;
+  const [newKey, setNewKey] = useState(false);
   const [asTree, setAsTree] = useState(true);
   const [open, setOpen] = useState<Set<string>>(new Set());
 
@@ -216,6 +219,11 @@ function Keys({ client, header, active }: { client: SessionClient; header?: Reac
               </option>
             ))}
           </select>
+          {writable && (
+            <button className="icon-btn sm" onClick={() => setNewKey(true)} aria-label="New key" title="New key">
+              <Plus size={13} />
+            </button>
+          )}
           <div className="seg small">
             <button className={asTree ? "on" : ""} onClick={() => setAsTree(true)} title={`Group by "${SEP}"`}>
               <ListTree size={12} />
@@ -240,18 +248,69 @@ function Keys({ client, header, active }: { client: SessionClient; header?: Reac
         <div className="value-pane">
           {valueError && <div className="status error page-inset">{valueError}</div>}
           {selected ? (
-            <ValueView key={selected.key} v={selected} client={client} active={active} refresh={() => refreshKey(selected.key)} />
+            <ValueView
+              key={selected.key}
+              v={selected}
+              client={client}
+              active={active}
+              refresh={() => refreshKey(selected.key)}
+              writable={writable}
+              onRenamed={(to) => {
+                setKeys((ks) => ks.map((k) => (k.key === selected.key ? { ...k, key: to } : k)));
+                openKey(to);
+              }}
+              onDeleted={() => {
+                setKeys((ks) => ks.filter((k) => k.key !== selected.key));
+                clearKey();
+              }}
+            />
           ) : (
             !valueError && <div className="result-empty muted">Select a key</div>
           )}
         </div>
         <Console client={client} />
       </section>
+      {newKey && (
+        <NewKey
+          client={client}
+          onClose={() => setNewKey(false)}
+          onCreated={(key) => {
+            scan(true);
+            openKey(key);
+          }}
+        />
+      )}
     </div>
   );
 }
 
-function ValueView({ v, client, active, refresh }: { v: KeyValue; client: SessionClient; active: boolean; refresh: () => void }) {
+function ValueView({
+  v,
+  client,
+  active,
+  refresh,
+  writable = false,
+  onRenamed,
+  onDeleted,
+}: {
+  v: KeyValue;
+  client: SessionClient;
+  active: boolean;
+  refresh: () => void;
+  writable?: boolean;
+  onRenamed?: (to: string) => void;
+  onDeleted?: () => void;
+}) {
+  const [streamErr, setStreamErr] = useState<string>();
+  const deleteEntry = async (id: string) => {
+    setStreamErr(undefined);
+    try {
+      await client.call({ op: "redisEdit", key: v.key, action: "streamDel", id });
+      refresh();
+    } catch (e) {
+      setStreamErr(asApiError(e).message);
+    }
+  };
   const canLive = !!ENGINES[client.engine].live;
   const isStream = v.type === "stream";
   const [on, setOn] = useState(false);
@@ -297,6 +356,7 @@ function ValueView({ v, client, active, refresh }: { v: KeyValue; client: Sessio
         <span className="muted small ttl">
           <Clock size={12} /> {fmtTtl(v.ttl)}
         </span>
+        {writable && <KeyActions client={client} keyName={v.key} ttl={v.ttl} onChanged={refresh} onRenamed={(to) => onRenamed?.(to)} onDeleted={() => onDeleted?.()} />}
       </header>
       {!isStream && on && watch.events.length > 0 && (
         <div className="watch-log muted small" aria-label="Recent changes">
@@ -308,7 +368,19 @@ function ValueView({ v, client, active, refresh }: { v: KeyValue; client: Sessio
         </div>
       )}
       <div className="value-body">
-        <Value type={v.type} value={value} fresh={tail.fresh} />
+        {writable && v.type === "string" ? (
+          <StringEdit client={client} keyName={v.key} value={String(v.value ?? "")} size={typeof v.size === "number" ? v.size : null} onChanged={refresh}>
+            <Value type={v.type} value={value} fresh={tail.fresh} />
+          </StringEdit>
+        ) : writable && ["hash", "zset", "list", "set"].includes(v.type) ? (
+          <CollectionEdit client={client} keyName={v.key} type={v.type} value={v.value} onChanged={refresh} />
+        ) : (
+          <>
+            {writable && isStream && <StreamAdd client={client} keyName={v.key} onChanged={refresh} />}
+            {streamErr && <div className="status error page-inset">{streamErr}</div>}
+            <Value type={v.type} value={value} fresh={tail.fresh} onDeleteEntry={writable && isStream ? deleteEntry : undefined} />
+          </>
+        )}
       </div>
     </div>
   );
@@ -316,7 +388,7 @@ function ValueView({ v, client, active, refresh }: { v: KeyValue; client: Sessio
 
 type StreamEntryRow = [string, string[]];
 
-function Value({ type, value, fresh }: { type: string; value: unknown; fresh?: Set<string> }) {
+function Value({ type, value, fresh, onDeleteEntry }: { type: string; value: unknown; fresh?: Set<string>; onDeleteEntry?: (id: string) => void }) {
   if (type === "string") {
     const s = String(value ?? "");
     let pretty = s;
@@ -411,7 +483,14 @@ function Value({ type, value, fresh }: { type: string; value: unknown; fresh?: S
           <tbody>
             {(v.entries ?? []).map(([id, fields], i) => (
               <tr key={id ?? i} className={fresh?.has(id) ? "live-new" : undefined}>
-                <td className="mono nowrap">{id}</td>
+                <td className="mono nowrap">
+                  {id}
+                  {onDeleteEntry && (
+                    <button className="icon-btn sm rx-del" aria-label={`Delete entry ${id}`} title="Delete entry" onClick={() => onDeleteEntry(id)}>
+                      <Trash2 size={11} />
+                    </button>
+                  )}
+                </td>
                 <td>
                   {streamFields(fields ?? []).map((f, j) => (
                     <div key={j} className="sf-row">

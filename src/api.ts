@@ -83,6 +83,7 @@ export type Op =
   | { op: "completions" }
   | { op: "applyEdits"; schema: string; table: string; edits: import("./grid/edits").Edit[] }
   | { op: "applyEdits"; db: string; collection: string; edits: import("./mongo/edits").MongoEdit[] }
+  | ({ op: "redisEdit"; key: string; action: string } & Record<string, unknown>)
   | { op: "searchPath" }
   | { op: "setSearchPath"; schemas: string[] };
 
