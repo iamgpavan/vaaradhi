@@ -1,4 +1,5 @@
-//! MongoDB. Only read operations are exposed (list + find).
+//! MongoDB. Reads (browse, find, write-free aggregation) plus structured document
+//! edits on writable sessions (see `mongo_edits`); no free-form commands.
 
 use std::time::Instant;
 
@@ -492,6 +493,12 @@ enum MongoOp {
     SchemaGraph {
         schema: String,
     },
+    /// Staged document edits, saved together (see `mongo_edits`).
+    ApplyEdits {
+        db: String,
+        collection: String,
+        edits: Vec<super::mongo_edits::MongoEdit>,
+    },
 }
 
 impl MongoDriver {
@@ -517,7 +524,7 @@ impl Driver for MongoDriver {
         self.profile.database.clone()
     }
 
-    /// No free-form statements: every op is a find or a write-free pipeline.
+    /// No free-form statements: reads, write-free pipelines and structured edits only.
     fn danger(&self, _: &str) -> Option<&'static str> {
         None
     }
@@ -546,6 +553,13 @@ impl Driver for MongoDriver {
                 pipeline,
                 limit,
             } => aggregate(c, &db, &collection, &pipeline, limit).await,
+            MongoOp::ApplyEdits {
+                db,
+                collection,
+                edits,
+            } => {
+                super::mongo_edits::apply(c, self.profile.read_only, &db, &collection, &edits).await
+            }
             MongoOp::SampleSchema { db, collection } => sample_schema(c, &db, &collection).await,
             MongoOp::Indexes { db, collection } => indexes(c, &db, &collection).await,
             MongoOp::Overview => {

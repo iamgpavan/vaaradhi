@@ -8,6 +8,7 @@ pub mod driver;
 pub mod edits;
 pub mod graph;
 pub mod mongo;
+pub mod mongo_edits;
 pub mod mongo_meta;
 pub mod mysql_db;
 pub mod mysql_meta;

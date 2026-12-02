@@ -436,6 +436,89 @@ mod live {
 
     #[tokio::test]
     #[ignore]
+    async fn mongo_document_edits() {
+        let coll = format!("edits_{}", uuid::Uuid::new_v4().simple());
+        let direct = mongodb::Client::with_uri_str("mongodb://127.0.0.1:27017")
+            .await
+            .unwrap();
+        let raw = direct
+            .database("vaaradhi_test")
+            .collection::<mongodb::bson::Document>(&coll);
+        raw.insert_many([
+            mongodb::bson::doc! { "_id": 1, "name": "a", "n": 1, "old": "x" },
+            mongodb::bson::doc! { "_id": 2, "name": "b", "n": 2 },
+        ])
+        .await
+        .unwrap();
+        let mut p = local(Engine::Mongo, 27017, None, None);
+        p.read_only = false;
+        let c2 = coll.clone();
+        with(p, |mut c, p| async move {
+            let apply = |edits: serde_json::Value| json!({ "op": "applyEdits", "db": "vaaradhi_test", "collection": c2, "edits": edits });
+            let r = handle(
+                &mut c,
+                &p,
+                apply(json!([
+                    { "kind": "update", "id": 1, "set": { "n": 10, "at": { "$date": "2024-01-02T00:00:00Z" } }, "unset": ["old"],
+                      "expect": { "n": 1, "old": "x" }, "missing": ["at"] },
+                    { "kind": "delete", "id": 2 },
+                    { "kind": "insert", "doc": { "_id": 3, "name": "c" } },
+                ])),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["updated"], 1);
+            assert_eq!(r["deleted"], 1);
+            assert_eq!(r["inserted"], 1);
+            let docs = handle(
+                &mut c,
+                &p,
+                json!({ "op": "find", "db": "vaaradhi_test", "collection": c2, "filter": "{}", "sort": "{\"_id\": 1}", "limit": 10 }),
+            )
+            .await
+            .unwrap();
+            assert_eq!(docs["documents"][0]["n"], 10);
+            assert!(docs["documents"][0].get("old").is_none());
+            assert_eq!(docs["documents"][1]["_id"], 3);
+            // Stale expectation (n is 10 now): nothing changes.
+            let err = handle(&mut c, &p, apply(json!([{ "kind": "update", "id": 1, "set": { "n": 5 }, "expect": { "n": 1 } }])))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("changed or deleted"), "{err}");
+            // Standalone: stops at the first problem and reports what was saved.
+            let r = handle(
+                &mut c,
+                &p,
+                apply(json!([
+                    { "kind": "update", "id": 3, "set": { "name": "C" }, "expect": { "name": "c" } },
+                    { "kind": "delete", "id": 99 },
+                    { "kind": "insert", "doc": { "_id": 4 } },
+                ])),
+            )
+            .await
+            .unwrap();
+            if r["atomic"] == false {
+                assert_eq!(r["saved"], 1);
+                assert!(r["error"].as_str().unwrap().contains("changed or deleted"));
+            }
+        })
+        .await;
+        // Read-only profiles are refused.
+        let mut ro = local(Engine::Mongo, 27017, None, None);
+        ro.read_only = true;
+        let c4 = coll.clone();
+        with(ro, |mut c, p| async move {
+            let err = handle(&mut c, &p, json!({ "op": "applyEdits", "db": "vaaradhi_test", "collection": c4, "edits": [{ "kind": "delete", "id": 1 }] }))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("read-only"), "{err}");
+        })
+        .await;
+        raw.drop().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn mongo_browse_and_find() {
         with(
             local(Engine::Mongo, 27017, None, None),
