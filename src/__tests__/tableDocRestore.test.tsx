@@ -8,7 +8,7 @@ afterEach(() => cleanup());
 
 describe("TableDoc restore", () => {
   it("keeps typed operators for restored filters when the reload fails", async () => {
-    const client = { call: () => Promise.reject({ kind: "Query", message: "boom" }) } as unknown as SessionClient;
+    const client = { call: () => Promise.reject({ kind: "Query", message: "boom" }), drafts: new Map() } as unknown as SessionClient;
     const state: TableState = {
       mode: "data",
       sort: [],

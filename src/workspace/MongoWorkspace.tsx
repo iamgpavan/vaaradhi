@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Eye, FilePlus2, Gauge, Loader2, Network, Pencil, Play, Plus, Search, SlidersHorizontal, Trash2, Undo2, X } from "lucide-react";
 import type { MenuItem } from "../ContextMenu";
 import { asApiError, type TreeNode } from "../api";
-import { DataGrid, type SortKey } from "../grid/DataGrid";
+import { DataGrid, type ColumnWidths, type SortKey } from "../grid/DataGrid";
 import { Inspector, useInspectorPref } from "../grid/Inspector";
 import { CopyButton } from "../CopyButton";
 import { DocCard } from "../mongo/JsonTree";
@@ -175,7 +175,7 @@ interface DocsEditing {
   label: (i: number) => string;
 }
 
-function DocsView({ docs, view, sort, onSort, editing }: { docs: Doc[]; view: DocsLayout; sort?: SortKey[]; onSort?: (s: SortKey[]) => void; editing?: DocsEditing }) {
+function DocsView({ docs, view, sort, onSort, editing, widths }: { docs: Doc[]; view: DocsLayout; sort?: SortKey[]; onSort?: (s: SortKey[]) => void; editing?: DocsEditing; widths?: [ColumnWidths, (w: ColumnWidths) => void] }) {
   const [selected, setSelected] = useState<number>();
   const [showRow, setShowRow] = useInspectorPref();
   const grid = useMemo(() => documentsToGrid(docs), [docs]);
@@ -208,6 +208,8 @@ function DocsView({ docs, view, sort, onSort, editing }: { docs: Doc[]; view: Do
             onSort={onSort}
             onRowNumberClick={() => setShowRow(true)}
             exportName="documents"
+            widths={widths?.[0]}
+            onWidths={widths?.[1]}
             canEdit={editing && ((r, c) => editing.canEditField(r, name(c)))}
             onEdit={editing && ((r, c, text) => (text === null ? editing.setField(r, name(c), null) : editing.editText(r, name(c), text)))}
             onDeleteRow={editing?.toggleDelete}
@@ -301,6 +303,7 @@ export function Documents({
   const [filter, setFilter] = useDraft(client, `mongo:filter:${at}`, "");
   const [sort, setSort] = useDraft(client, `mongo:sort:${at}`, "");
   const [limit, setLimit] = useDraft(client, `mongo:limit:${at}`, 50);
+  const widths = useDraft<ColumnWidths>(client, `grid:${at}`, {});
   const [builder, setBuilder] = useState(false);
   const [skip, setSkip] = useState(0);
   const [result, setResult] = useState<FindResult>();
@@ -540,6 +543,7 @@ export function Documents({
             void guard(() => (setSort(t), find({ sort: t })));
           }}
           editing={editing}
+          widths={widths}
         />
       ) : (
         <GridSkeleton label="Loading documents…" />

@@ -41,7 +41,12 @@ interface Props {
   rowLabel?: (row: number) => string | undefined;
   /** Click on a row's number (opens the row panel). */
   onRowNumberClick?: (row: number) => void;
+  /** Manual column widths by name. Pass both to keep them across remounts (e.g. in a draft). */
+  widths?: ColumnWidths;
+  onWidths?: (next: ColumnWidths) => void;
 }
+
+export type ColumnWidths = Record<string, number>;
 
 interface Editing {
   row: number;
@@ -54,7 +59,7 @@ interface Editing {
 const ROW_H = 28;
 
 /** Virtualised, sortable, resizable grid. Renders only visible rows. */
-export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selected, onSelect, exportName = "results", cellMenu, canEdit, onEdit, onDeleteRow, cellClass, rowClass, rowLabel, onRowNumberClick }: Props) {
+export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selected, onSelect, exportName = "results", cellMenu, canEdit, onEdit, onDeleteRow, cellClass, rowClass, rowLabel, onRowNumberClick, widths: shared, onWidths }: Props) {
   const [editing, setEditing] = useState<Editing>();
   const startEdit = (row: number, col: number, initial?: string) => {
     if (!canEdit?.(row, col)) return false;
@@ -72,6 +77,8 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
   const [cell, setCell] = useState<{ row: number; col: number }>();
   const [menu, setMenu] = useState<{ row: number; col: number; x: number; y: number }>();
   const closeMenu = useCallback(() => setMenu(undefined), []);
+  const [headMenu, setHeadMenu] = useState<{ col: number; x: number; y: number }>();
+  const closeHeadMenu = useCallback(() => setHeadMenu(undefined), []);
   // Short-lived note for copy/export outcomes.
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
   const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -126,10 +133,46 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
     if (cell && cell.row === selected) copy(rows[selected][cell.col] ?? "NULL", "cell");
     else copy(toTsv(names, [rows[selected]], false), "row");
   };
-  const [widths, setWidths] = useState<Record<string, number>>({});
-  // Sized from header and content; a manual resize overrides, double-click the edge to refit.
-  const autoWidths = useMemo(() => columns.map((c, i) => columnWidth(c.name, c.type, rows.slice(0, 50).map((r) => r[i]))), [columns, rows]);
+  // Manual widths: owned by the caller when it passes them, else kept here.
+  const [ownWidths, setOwnWidths] = useState<ColumnWidths>({});
+  const widths = shared && onWidths ? shared : ownWidths;
+  const widthsRef = useRef(widths);
+  widthsRef.current = widths;
+  const setWidths = (update: (w: ColumnWidths) => ColumnWidths) => {
+    const next = update(widthsRef.current);
+    widthsRef.current = next;
+    if (shared && onWidths) onWidths(next);
+    else setOwnWidths(next);
+  };
+  const fitWidth = (i: number) => columnWidth(columns[i].name, columns[i].type, rows.slice(0, 50).map((r) => r[i]));
+  // Sized from header and content. Auto widths only grow while the grid lives, so paging
+  // never makes columns jump narrower; a manual resize overrides, double-click the edge to fit.
+  const seen = useRef(new Map<string, number>());
+  const [epoch, setEpoch] = useState(0); // bumped by "Reset widths" to refit from the rows shown
+  const autoWidths = useMemo(
+    () =>
+      columns.map((c, i) => {
+        const id = `${c.name}\u0000${c.type ?? ""}`;
+        const w = Math.max(fitWidth(i), seen.current.get(id) ?? 0);
+        seen.current.set(id, w);
+        return w;
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [columns, rows, epoch],
+  );
   const colWidths = columns.map((c, i) => widths[c.name] ?? autoWidths[i]);
+  const headItems = (col: number): MenuItem[] => [
+    { label: "Fit column", onSelect: () => setWidths((w) => ({ ...w, [columns[col].name]: fitWidth(col) })) },
+    { label: "Fit all columns", onSelect: () => setWidths(() => Object.fromEntries(columns.map((c, i) => [c.name, fitWidth(i)]))) },
+    {
+      label: "Reset widths",
+      onSelect: () => {
+        seen.current.clear();
+        setEpoch((e) => e + 1);
+        setWidths(() => ({}));
+      },
+    },
+  ];
   const numWidth = Math.max(44, String(offset + rows.length).length * 8 + 20);
   const total = numWidth + colWidths.reduce((a, b) => a + b, 0);
 
@@ -187,6 +230,10 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
                 className={`dg-cell dg-th ${onSort ? "sortable" : ""}`}
                 style={{ width: colWidths[i] }}
                 onClick={(e) => clickHeader(e, c.name)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setHeadMenu({ col: i, x: e.clientX, y: e.clientY });
+                }}
                 title={c.type ? `${c.name} · ${c.type}` : c.name}
               >
                 <span className="dg-th-name">{c.name}</span>
@@ -201,7 +248,7 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
                   className="dg-resize"
                   onPointerDown={(e) => startResize(e, c.name, colWidths[i])}
                   onClick={(e) => e.stopPropagation()}
-                  onDoubleClick={() => setWidths(({ [c.name]: _, ...rest }) => rest)}
+                  onDoubleClick={() => setWidths((w) => ({ ...w, [c.name]: fitWidth(i) }))}
                   title="Drag to resize, double-click to fit"
                 />
               </div>
@@ -292,6 +339,7 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
           {notice.text}
         </div>
       )}
+      {headMenu && columns[headMenu.col] && <ContextMenu x={headMenu.x} y={headMenu.y} title={columns[headMenu.col].name} items={headItems(headMenu.col)} onClose={closeHeadMenu} />}
       {menu && rows[menu.row] && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.row, menu.col)} onClose={closeMenu} />}
     </div>
   );

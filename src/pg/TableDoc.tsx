@@ -9,7 +9,8 @@ import {
 } from "../grid/edits";
 import { useConfirm } from "../useConfirm";
 import { Kbd } from "../ui";
-import { DataGrid, type GridColumn, type SortKey } from "../grid/DataGrid";
+import { DataGrid, type ColumnWidths, type GridColumn, type SortKey } from "../grid/DataGrid";
+import { useDraft } from "../useDraft";
 import { Inspector, useInspectorPref } from "../grid/Inspector";
 import type { SessionClient } from "../session";
 import { FilterBar, type AppliedFilters } from "./FilterBar";
@@ -51,6 +52,8 @@ interface Props {
 export function TableDoc({ client, schema, table, state, onStateChange, active, onDirtyChange }: Props) {
   const { confirm, dialog } = useConfirm();
   const [mode, setMode] = useState<"data" | "structure">(state?.mode ?? "data");
+  // Column widths survive tab switches and remounts (memory only, like drafts).
+  const [widths, setWidths] = useDraft<ColumnWidths>(client, `grid:${schema}.${table}`, {});
   const [data, setData] = useState<Rows>();
   const [columns, setColumns] = useState<GridColumn[]>(state?.columns ?? []);
   const [error, setError] = useState<string>();
@@ -299,6 +302,8 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
                   selected={selected}
                   onSelect={setSelected}
                   exportName={`${schema}.${table}`}
+                  widths={widths}
+                  onWidths={setWidths}
                   canEdit={editable ? canEdit : undefined}
                   onEdit={onEdit}
                   onDeleteRow={editable ? deleteRow : undefined}
