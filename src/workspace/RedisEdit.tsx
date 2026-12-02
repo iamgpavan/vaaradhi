@@ -8,6 +8,7 @@ import { looksClipped } from "../grid/edits";
 import { parseQuery } from "../mongo/relaxed";
 import type { SessionClient } from "../session";
 import { useConfirm } from "../useConfirm";
+import { CopyButton } from "../CopyButton";
 
 export type RedisAction = { action: string } & Record<string, unknown>;
 
@@ -107,7 +108,7 @@ export function KeyActions({ client, keyName, ttl, onChanged, onRenamed, onDelet
         </InlineForm>
       ) : (
         <>
-          <button className="btn ghost sm" onClick={() => (setMode("ttl"), setText(ttl > 0 ? String(Math.round(ttl / 1000)) : ""))} title="Change or remove the expiry">
+          <button className="btn ghost sm" onClick={() => (setMode("ttl"), setText(ttl > 0 ? String(Math.round(ttl / 1000)) : ""))} title="Change or remove the expiry" aria-label="TTL">
             <Clock size={12} /> TTL
           </button>
           <button className="btn ghost sm" onClick={() => (setMode("rename"), setText(keyName))} title="Rename (never over an existing key)">
@@ -143,6 +144,8 @@ export function StringEdit({ client, keyName, value, size, onChanged, children }
           ) : (
             <span className="muted small">Only part of this value is shown (or it isn't text), so it can't be edited here.</span>
           )}
+          <span className="spacer" />
+          <CopyButton text={value} label="Copy" className="btn ghost sm" />
         </div>
         {children}
       </>
@@ -233,6 +236,7 @@ export function CollectionEdit({ client, keyName, type, value, onChanged }: { cl
         )}
         {error && <span className="rx-err">{error}</span>}
       </div>
+      <div className="kv-card">
       <table className="grid kv">
         <thead>
           <tr>
@@ -273,8 +277,16 @@ export function CollectionEdit({ client, keyName, type, value, onChanged }: { cl
               </tr>
             );
           })}
+          {rows.length === 0 && (
+            <tr>
+              <td colSpan={3} className="muted kv-empty">
+                Empty
+              </td>
+            </tr>
+          )}
         </tbody>
       </table>
+      </div>
     </>
   );
 }

@@ -20,6 +20,7 @@ import { clockTime } from "../live";
 import { LiveBadge, PubSub } from "./RedisLive";
 import { useKeyWatch, useSelectedKey, useStreamTail } from "./redisLiveHooks";
 import { CollectionEdit, KeyActions, NewKey, StreamAdd, StringEdit } from "./RedisEdit";
+import { CopyButton } from "../CopyButton";
 
 interface ScanPage {
   cursor: string;
@@ -327,36 +328,52 @@ function ValueView({
   return (
     <div className="value">
       <header className="value-head">
-        <span className={`type-tag t-${v.type}`}>{v.type}</span>
-        <h3 className="mono">{v.key}</h3>
-        <span className="spacer" />
-        {canLive && (
-          <>
-            <LiveBadge state={state} />
-            <button
-              className={`btn sm ${on ? "on" : ""}`}
-              aria-pressed={on}
-              onClick={() => setOn((x) => !x)}
-              title={
-                isStream
-                  ? "Show new entries as they are added (XREAD BLOCK on its own connection)"
-                  : "Refresh when this key changes: keyspace events if the server sends them, otherwise polling every 2 s. Polling compares type, size, TTL and the part of the value shown here (first 256 KB or first page of items), so an in-place change further in that keeps the size the same is not noticed."
-              }
-            >
-              {isStream ? <Radio size={12} /> : <Eye size={12} />} {isStream ? "Live tail" : "Watch"}
-            </button>
-          </>
-        )}
-        {v.size != null && <span className="muted small">{v.type === "string" ? `${v.size} bytes` : `${v.size} items`}</span>}
-        {v.memory != null && (
-          <span className="muted small ttl" title="MEMORY USAGE">
-            <HardDrive size={12} /> {fmtBytes(v.memory)}
+        <div className="vh-row">
+          <span className={`type-tag t-${v.type}`}>{v.type}</span>
+          <h3 className="mono" title={v.key}>
+            {v.key}
+          </h3>
+          <CopyButton text={v.key} title="Copy key name" size={12} />
+          <span className="spacer" />
+          {writable && (
+            <div className="vh-actions">
+              <KeyActions client={client} keyName={v.key} ttl={v.ttl} onChanged={refresh} onRenamed={(to) => onRenamed?.(to)} onDeleted={() => onDeleted?.()} />
+            </div>
+          )}
+        </div>
+        <div className="vh-meta">
+          {v.size != null && (
+            <span className="chip">
+              <Rows3 size={11} /> {v.type === "string" ? fmtBytes(Number(v.size)) : `${Number(v.size).toLocaleString()} ${v.type === "hash" ? "fields" : v.type === "stream" ? "entries" : "items"}`}
+            </span>
+          )}
+          {v.memory != null && (
+            <span className="chip" title="Memory used (MEMORY USAGE)">
+              <HardDrive size={11} /> {fmtBytes(v.memory)}
+            </span>
+          )}
+          <span className={`chip${v.ttl >= 0 ? " warn" : ""}`} title="Time to live">
+            <Clock size={11} /> {v.ttl >= 0 ? `expires in ${fmtTtl(v.ttl)}` : "no expiry"}
           </span>
-        )}
-        <span className="muted small ttl">
-          <Clock size={12} /> {fmtTtl(v.ttl)}
-        </span>
-        {writable && <KeyActions client={client} keyName={v.key} ttl={v.ttl} onChanged={refresh} onRenamed={(to) => onRenamed?.(to)} onDeleted={() => onDeleted?.()} />}
+          <span className="spacer" />
+          {canLive && (
+            <>
+              <LiveBadge state={state} />
+              <button
+                className={`btn ghost sm ${on ? "on" : ""}`}
+                aria-pressed={on}
+                onClick={() => setOn((x) => !x)}
+                title={
+                  isStream
+                    ? "Show new entries as they are added (XREAD BLOCK on its own connection)"
+                    : "Refresh when this key changes: keyspace events if the server sends them, otherwise polling every 2 s. Polling compares type, size, TTL and the part of the value shown here (first 256 KB or first page of items), so an in-place change further in that keeps the size the same is not noticed."
+                }
+              >
+                {isStream ? <Radio size={12} /> : <Eye size={12} />} {isStream ? "Live tail" : "Watch"}
+              </button>
+            </>
+          )}
+        </div>
       </header>
       {!isStream && on && watch.events.length > 0 && (
         <div className="watch-log muted small" aria-label="Recent changes">
@@ -367,7 +384,7 @@ function ValueView({
           ))}
         </div>
       )}
-      <div className="value-body">
+      <div className="value-body padded">
         {writable && v.type === "string" ? (
           <StringEdit client={client} keyName={v.key} value={String(v.value ?? "")} size={typeof v.size === "number" ? v.size : null} onChanged={refresh}>
             <Value type={v.type} value={value} fresh={tail.fresh} />
@@ -397,12 +414,12 @@ function Value({ type, value, fresh, onDeleteEntry }: { type: string; value: unk
     } catch {
       /* not JSON */
     }
-    return <pre className="code-block">{pretty}</pre>;
+    return <pre className="code-block card">{pretty}</pre>;
   }
   if (type === "hash" || type === "zset") {
     const pairs = (value as [string, string][]) ?? [];
     return (
-      <table className="grid kv">
+      <div className="kv-card"><table className="grid kv">
         <thead>
           <tr>
             <th>{type === "hash" ? "Field" : "Member"}</th>
@@ -417,13 +434,13 @@ function Value({ type, value, fresh, onDeleteEntry }: { type: string; value: unk
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
     );
   }
   if (type === "list" || type === "set") {
     const items = (value as string[]) ?? [];
     return (
-      <table className="grid kv">
+      <div className="kv-card"><table className="grid kv">
         <thead>
           <tr>
             <th className="rownum">{type === "list" ? "Index" : "#"}</th>
@@ -438,7 +455,7 @@ function Value({ type, value, fresh, onDeleteEntry }: { type: string; value: unk
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
     );
   }
   if (type === "stream") {
@@ -448,7 +465,7 @@ function Value({ type, value, fresh, onDeleteEntry }: { type: string; value: unk
         {v.groups.length > 0 && (
           <>
             <h4 className="section-label">Consumer groups</h4>
-            <table className="grid kv">
+            <div className="kv-card"><table className="grid kv">
               <thead>
                 <tr>
                   <th>Group</th>
@@ -469,11 +486,11 @@ function Value({ type, value, fresh, onDeleteEntry }: { type: string; value: unk
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           </>
         )}
         <h4 className="section-label">Latest entries</h4>
-        <table className="grid kv">
+        <div className="kv-card"><table className="grid kv">
           <thead>
             <tr>
               <th>ID</th>
@@ -502,7 +519,7 @@ function Value({ type, value, fresh, onDeleteEntry }: { type: string; value: unk
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       </div>
     );
   }
