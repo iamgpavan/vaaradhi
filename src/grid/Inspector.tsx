@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Check, Copy, X } from "lucide-react";
 import type { GridColumn } from "./DataGrid";
 
@@ -62,9 +62,35 @@ function FieldEditor({ value, onCommit, label }: { value: string | null; onCommi
   );
 }
 
+const PREF_KEY = "vaaradhi.inspector";
+
+/**
+ * Whether the row panel is shown. It is opened on purpose (button or ⌘I) and
+ * then stays put, so selecting rows never resizes the grid under the pointer.
+ */
+export function useInspectorPref(): [boolean, (open: boolean) => void] {
+  const [open, setOpen] = useState(() => {
+    try {
+      return localStorage.getItem(PREF_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const set = useCallback((v: boolean) => {
+    setOpen(v);
+    try {
+      localStorage.setItem(PREF_KEY, v ? "1" : "0");
+    } catch {
+      /* only a convenience */
+    }
+  }, []);
+  return [open, set];
+}
+
 interface Props {
   columns: GridColumn[];
-  row: (string | null)[];
+  /** Selected row; the panel stays open with a hint when none is selected. */
+  row?: (string | null)[];
   onClose: () => void;
   /** Editable fields; edits are staged by the caller. */
   canEdit?: (col: number) => boolean;
@@ -73,6 +99,19 @@ interface Props {
 
 /** Selected row as a vertical form. */
 export function Inspector({ columns, row, onClose, canEdit, onEdit }: Props) {
+  if (!row)
+    return (
+      <aside className="inspector">
+        <header className="inspector-head">
+          <span className="result-title">Row</span>
+          <span className="spacer" />
+          <button className="icon-btn sm" onClick={onClose} aria-label="Close inspector">
+            <X size={13} />
+          </button>
+        </header>
+        <div className="inspector-empty muted">Select a row to see its fields.</div>
+      </aside>
+    );
   const asJson = JSON.stringify(Object.fromEntries(columns.map((c, i) => [c.name, row[i]])), null, 2);
   return (
     <aside className="inspector">

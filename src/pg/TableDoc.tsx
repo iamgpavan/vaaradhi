@@ -1,6 +1,6 @@
 import { WriteLock, Loading } from "../ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Loader2, Plus, RefreshCw, Rows3, TableProperties } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, PanelRight, Plus, RefreshCw, Rows3, TableProperties } from "lucide-react";
 import { asApiError } from "../api";
 import type { MenuItem } from "../ContextMenu";
 import {
@@ -10,7 +10,7 @@ import {
 import { useConfirm } from "../useConfirm";
 import { Kbd } from "../ui";
 import { DataGrid, type GridColumn, type SortKey } from "../grid/DataGrid";
-import { Inspector } from "../grid/Inspector";
+import { Inspector, useInspectorPref } from "../grid/Inspector";
 import type { SessionClient } from "../session";
 import { FilterBar, type AppliedFilters } from "./FilterBar";
 import { EMPTY_FILTER_STATE, isActive, type FilterState } from "./filters";
@@ -66,6 +66,7 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
   const [staged, setStaged] = useState<Staged>(EMPTY_STAGED);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string>();
+  const [showRow, setShowRow] = useInspectorPref();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -198,9 +199,12 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
   };
 
   useEffect(() => {
-    if (!active || !count) return;
+    if (!active) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey && e.key === "s") {
+      if (e.metaKey && e.key === "i") {
+        e.preventDefault();
+        setShowRow(!showRow);
+      } else if (count && e.metaKey && e.key === "s") {
         e.preventDefault();
         void save();
       }
@@ -304,13 +308,13 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
                 <Loading label="Loading rows…" />
               )}
             </div>
-            {data && !error && selected != null && viewRows[selected] && (
+            {data && !error && showRow && (
               <Inspector
                 columns={data.columns}
-                row={viewRows[selected]}
-                onClose={() => setSelected(undefined)}
-                canEdit={editable ? (c) => canEdit(selected, c) : undefined}
-                onEdit={(c, v) => onEdit(selected, c, v)}
+                row={selected != null ? viewRows[selected] : undefined}
+                onClose={() => setShowRow(false)}
+                canEdit={editable && selected != null ? (c) => canEdit(selected, c) : undefined}
+                onEdit={(c, v) => selected != null && onEdit(selected, c, v)}
               />
             )}
           </div>
@@ -344,6 +348,9 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
             <WriteLock client={client} />
             {data && !error && !client.readOnly && pk && !pk.length && <span className="edit-lock" title="Rows are addressed by primary key">No primary key · read-only</span>}
             <span className="spacer" />
+            <button className={`icon-btn sm${showRow ? " on" : ""}`} onClick={() => setShowRow(!showRow)} aria-pressed={showRow} aria-label="Row details" title="Row details (⌘I)">
+              <PanelRight size={14} />
+            </button>
             <select value={limit} onChange={(e) => { const n = Number(e.target.value); guard(() => (setOffset(0), setLimit(n))); }} aria-label="Rows per page">
               {PAGE_SIZES.map((n) => (
                 <option key={n} value={n}>

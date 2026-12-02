@@ -139,4 +139,15 @@ describe("table grid editing", () => {
     });
     expect(calls("applyEdits")[0].edits).toEqual([{ kind: "insert", values: { name: "new" } }]);
   });
+
+  it("selecting a row does not resize the grid; the row panel opens only from its toggle", async () => {
+    localStorage.clear();
+    const v = await mount();
+    fireEvent.click(v.container.querySelectorAll(".dg-row")[0]);
+    expect(v.container.querySelector(".inspector")).toBeNull();
+    fireEvent.click(v.getByRole("button", { name: "Row details" }));
+    expect(v.container.querySelector(".inspector")?.textContent).toContain("name");
+    fireEvent.doubleClick(cellAt(v, 0, 1));
+    expect(cellAt(v, 0, 1).classList.contains("editing")).toBe(true);
+  });
 });

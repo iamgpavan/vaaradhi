@@ -219,8 +219,12 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
               {row.map((val, i) => (
                 <div
                   key={i}
-                  className={`dg-cell ${val == null ? "null" : ""} ${cell?.row === v.index && cell.col === i ? "focus" : ""} ${cellClass?.(v.index, i) ?? ""}`}
+                  className={`dg-cell ${val == null ? "null" : ""} ${cell?.row === v.index && cell.col === i ? "focus" : ""} ${cellClass?.(v.index, i) ?? ""} ${canEdit?.(v.index, i) ? "editable" : ""} ${editing?.row === v.index && editing.col === i ? "editing" : ""}`}
                   style={{ width: colWidths[i] }}
+                  onMouseDown={(e) => {
+                    // The second click of a double-click would select the cell's text before the editor opens.
+                    if (e.detail > 1 && canEdit?.(v.index, i)) e.preventDefault();
+                  }}
                   onClick={() => setCell({ row: v.index, col: i })}
                   onDoubleClick={() => startEdit(v.index, i)}
                   onContextMenu={(e) => {
@@ -234,6 +238,7 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
                     <input
                       className="dg-input"
                       autoFocus
+                      onFocus={(e) => e.currentTarget.select()}
                       aria-label={`Edit ${columns[i].name}`}
                       value={editing.value}
                       placeholder={val == null ? "NULL" : undefined}

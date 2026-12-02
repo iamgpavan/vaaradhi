@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bookmark, CheckCircle2, ChevronDown, ChevronUp, Clock, FileSearch, Loader2, Play, PlayCircle, Trash2, XCircle } from "lucide-react";
+import { Bookmark, CheckCircle2, ChevronDown, ChevronUp, Clock, FileSearch, Loader2, PanelRight, Play, PlayCircle, Trash2, XCircle } from "lucide-react";
 import { api, asApiError, type HistoryEntry, type ResultSet, type SavedQuery } from "../api";
 import { DataGrid } from "../grid/DataGrid";
-import { Inspector } from "../grid/Inspector";
+import { Inspector, useInspectorPref } from "../grid/Inspector";
 import type { SessionClient } from "../session";
 import { ENGINES } from "../types";
 import { queryWithConfirm, useConfirm } from "../useConfirm";
@@ -96,6 +96,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
   const cancelled = useRef(false);
   const editorHeight = usePaneWidth(PANES.queryEditor);
   const [collapsed, setCollapsed] = useState(false);
+  const [showRow, setShowRow] = useInspectorPref();
   const ranOn = target?.label ?? client.database ?? undefined;
 
   useEffect(() => {
@@ -188,6 +189,9 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
       if (active && e.metaKey && e.key === "." && running) {
         e.preventDefault();
         cancel();
+      } else if (active && e.metaKey && e.key === "i") {
+        e.preventDefault();
+        setShowRow(!showRow);
       } else if (active && e.metaKey && e.key === "j") {
         e.preventDefault();
         setCollapsed((c) => !c);
@@ -314,6 +318,9 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
             {current.result.rowCount.toLocaleString()} rows{current.result.truncated && ` · first ${current.result.rows.length.toLocaleString()}`} · {current.result.elapsedMs} ms{current.db && ` · ${current.db}`}
           </span>
         )}
+        <button className={`icon-btn sm${showRow ? " on" : ""}`} onClick={() => setShowRow(!showRow)} aria-pressed={showRow} aria-label="Row details" title="Row details (⌘I)">
+          <PanelRight size={13} />
+        </button>
         <button className="icon-btn sm" onClick={() => setCollapsed((c) => !c)} aria-label={collapsed ? "Show results" : "Hide results"} title={`${collapsed ? "Show" : "Hide"} results (⌘J)`}>
           {collapsed ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
         </button>
@@ -416,8 +423,8 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
             </div>
           )}
         </div>
-        {current?.result && !current.plan && selected != null && current.result.rows[selected] && (
-          <Inspector columns={currentCols} row={current.result.rows[selected]} onClose={() => setSelected(undefined)} />
+        {showRow && panel.kind === "result" && current?.result && !current.plan && (
+          <Inspector columns={currentCols} row={selected != null ? current.result.rows[selected] : undefined} onClose={() => setShowRow(false)} />
         )}
       </div>
     </div>
