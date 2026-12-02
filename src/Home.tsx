@@ -134,20 +134,23 @@ export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, 
                   </button>
                   <EngineIcon engine={p.engine} size="sm" />
                   <span className="conn-name" title={p.name}>{p.name}</span>
-                  {connected.has(p.id!) && <span className="live-dot ok" title="Connected" />}
-                  {connected.has(p.id!) && (
-                    <button
-                      className="row-disconnect"
-                      title={`Disconnect ${p.name}`}
-                      aria-label={`Disconnect ${p.name}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDisconnect(p);
-                      }}
-                    >
-                      <Power size={12} />
-                    </button>
-                  )}
+                  {/* Always present, so the host and badge columns line up whether or not a row is connected. */}
+                  <span className="home-status">
+                    {connected.has(p.id!) && <span className="live-dot ok" title="Connected" />}
+                    {connected.has(p.id!) && (
+                      <button
+                        className="row-disconnect"
+                        title={`Disconnect ${p.name}`}
+                        aria-label={`Disconnect ${p.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDisconnect(p);
+                        }}
+                      >
+                        <Power size={12} />
+                      </button>
+                    )}
+                  </span>
                   <span className="home-host muted mono" title={p.path ?? `${p.ssh ? `${p.ssh.host} → ` : ""}${p.host}`}>{p.path ?? `${p.ssh ? `${p.ssh.host} → ` : ""}${p.host}`}</span>
                   <EnvBadge env={p.environment} />
                 </div>
