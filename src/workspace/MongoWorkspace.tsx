@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Eye, FilePlus2, Gauge, Loader2, Network, Pencil, Play, Plus, Search, SlidersHorizontal, Trash2, Undo2, X } from "lucide-react";
 import type { MenuItem } from "../ContextMenu";
 import { asApiError, type TreeNode } from "../api";
@@ -21,6 +22,7 @@ import { PANES, usePaneWidth } from "../pane";
 import type { SessionClient } from "../session";
 import { uid } from "../id";
 import { useDraft } from "../useDraft";
+import { useTabbarSlot } from "../tabbarSlot";
 import { Tree } from "../Tree";
 import { GridSkeleton, Kbd, Loading, WriteLock } from "../ui";
 
@@ -117,35 +119,41 @@ function CollectionView({ client, target }: { client: SessionClient; target: Tar
 
   const types: FieldTypes = useMemo(() => Object.fromEntries((schema?.fields ?? []).map((f) => [f.path, f.types])), [schema]);
 
+  const slot = useTabbarSlot();
+  const header = (
+    <>
+      <span className="doc-title mono">
+        {target.db}.<b>{target.collection}</b>
+      </span>
+      <WriteLock client={client} />
+      <div className="seg small" role="tablist" aria-label="Collection view">
+        {(["documents", "aggregate", "schema", "indexes"] as const).map((m) => (
+          <button key={m} role="tab" aria-selected={mode === m} className={mode === m ? "on" : ""} onClick={() => setMode(m)}>
+            {m[0].toUpperCase() + m.slice(1)}
+          </button>
+        ))}
+      </div>
+    </>
+  );
+  // Layout and Copy all sit at the end of the find / pipeline result bar.
+  const tools = (
+    <>
+      {layout !== "table" && shown.length > 0 && (
+        <CopyButton text={() => JSON.stringify(shown, null, 2)} label="Copy all" title="Copy the documents shown as a JSON array" />
+      )}
+      <LayoutSwitch value={layout} onChange={setLayout} />
+    </>
+  );
+
   return (
     <div className="doc">
-      <div className="doc-toolbar">
-        <div className="seg">
-          {(["documents", "aggregate", "schema", "indexes"] as const).map((m) => (
-            <button key={m} className={mode === m ? "on" : ""} onClick={() => setMode(m)}>
-              {m[0].toUpperCase() + m.slice(1)}
-            </button>
-          ))}
-        </div>
-        <span className="doc-title mono">
-          {target.db}.<b>{target.collection}</b>
-        </span>
-        <WriteLock client={client} />
-        {(mode === "documents" || mode === "aggregate") && (
-          <>
-            <span className="spacer" />
-            {layout !== "table" && shown.length > 0 && (
-              <CopyButton text={() => JSON.stringify(shown, null, 2)} label="Copy all" title="Copy the documents shown as a JSON array" />
-            )}
-            <LayoutSwitch value={layout} onChange={setLayout} />
-          </>
-        )}
-      </div>
+      {/* One tab row: title and view switch sit in the connection's tab bar when there is one. */}
+      {slot ? createPortal(header, slot) : <div className="doc-toolbar">{header}</div>}
       {mode === "documents" && (
         // Keyed per collection so its drafts (filter, sort, limit) are read for that collection, not carried over.
-        <Documents key={`${target.db}.${target.collection}`} client={client} target={target} schema={schema} types={types} layout={layout} onDocs={setShown} />
+        <Documents key={`${target.db}.${target.collection}`} client={client} target={target} schema={schema} types={types} layout={layout} onDocs={setShown} tools={tools} />
       )}
-      {mode === "aggregate" && <Aggregate client={client} target={target} layout={layout} onDocs={setShown} />}
+      {mode === "aggregate" && <Aggregate client={client} target={target} layout={layout} onDocs={setShown} tools={tools} />}
       {mode === "schema" && <SchemaView schema={schema} />}
       {mode === "indexes" && <Indexes client={client} target={target} />}
     </div>
@@ -278,6 +286,7 @@ export function Documents({
   types,
   layout = "table",
   onDocs,
+  tools,
 }: {
   client: SessionClient;
   target: Target;
@@ -285,6 +294,8 @@ export function Documents({
   types: FieldTypes;
   layout?: DocsLayout;
   onDocs?: (docs: Doc[]) => void;
+  /** Layout switch etc., shown at the end of the query bar. */
+  tools?: ReactNode;
 }) {
   const at = `${target.db}.${target.collection}`;
   const [filter, setFilter] = useDraft(client, `mongo:filter:${at}`, "");
@@ -499,6 +510,7 @@ export function Documents({
             <Play size={12} /> Find <Kbd>↵</Kbd>
           </button>
         )}
+        {tools && <span className="qbar-tools">{tools}</span>}
       </div>
       {(!pf.ok || !ps.ok) && (
         <div className="qbar-err" role="alert">
@@ -603,7 +615,7 @@ interface Stage {
   enabled: boolean;
 }
 
-function Aggregate({ client, target, layout, onDocs }: { client: SessionClient; target: Target; layout: DocsLayout; onDocs: (docs: Doc[]) => void }) {
+function Aggregate({ client, target, layout, onDocs, tools }: { client: SessionClient; target: Target; layout: DocsLayout; onDocs: (docs: Doc[]) => void; tools?: ReactNode }) {
   const [stages, setStages] = useDraft<Stage[]>(client, `mongo:pipeline:${target.db}.${target.collection}`, () => [{ id: uid("st"), op: "$match", body: "{}", enabled: true }]);
   const [result, setResult] = useState<{ docs: Doc[]; upTo: number; elapsedMs: number }>();
   useEffect(() => onDocs(result?.docs ?? []), [result, onDocs]);
@@ -697,6 +709,8 @@ function Aggregate({ client, target, layout, onDocs }: { client: SessionClient; 
             <span className="result-meta">
               {result.docs.length} docs · {result.elapsedMs} ms
             </span>
+            <span className="spacer" />
+            {tools}
           </div>
           <DocsView docs={result.docs} view={layout} />
         </>

@@ -466,6 +466,7 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 
 /* Mongo */
 .qbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--bg-subtle); }
+.qbar-tools { display: flex; align-items: center; gap: 6px; padding-left: 4px; border-left: 1px solid var(--line); margin-left: 2px; }
 .qbar select { height: 28px; width: auto; padding: 0 24px 0 8px; font-size: var(--fs-sm); }
 .qfield { display: flex; align-items: center; height: 28px; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); }
 .qfield:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
@@ -601,7 +602,9 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .tab-close:hover { background: var(--bg-active); color: var(--text); }
 .tab-new { all: unset; display: grid; place-items: center; width: 30px; color: var(--muted); }
 .tab-new:hover { color: var(--text); }
-.tabbar-slot { margin-left: auto; display: flex; align-items: center; padding-left: 12px; flex-shrink: 0; }
+.tabbar-slot { margin-left: auto; display: flex; align-items: center; gap: 8px; padding-left: 12px; flex-shrink: 1; min-width: 0; }
+.tabbar-slot .doc-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
+.tabbar-slot .seg { flex-shrink: 0; }
 .tabbar-slot:empty { display: none; }
 .tabbar-slot .seg button { height: 22px; padding: 0 9px; }
 .tab-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
