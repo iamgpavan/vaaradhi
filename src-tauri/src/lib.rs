@@ -77,6 +77,7 @@ pub fn run() {
             commands::open_session,
             commands::session_call,
             commands::close_session,
+            commands::close_profile_sessions,
             commands::unlock_writes,
             commands::live_start,
             commands::live_stop,

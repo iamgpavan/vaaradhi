@@ -154,6 +154,8 @@ export const api = {
   openSession: (id: string, database?: string) => invoke<SessionInfo>("open_session", { id, database }),
   call: <T>(sessionId: string, op: Op) => invoke<T>("session_call", { sessionId, op }),
   closeSession: (sessionId: string) => invoke<void>("close_session", { sessionId }),
+  /** Close every session of a profile (Disconnect), including any the UI lost track of. */
+  closeProfileSessions: (profileId: string) => invoke<number>("close_profile_sessions", { profileId }),
   /** Touch ID, then a writable session replacing `sessionId` for 15 minutes. */
   unlockWrites: (sessionId: string, database?: string) => invoke<SessionInfo>("unlock_writes", { sessionId, database }),
   liveStart: (sessionId: string, database: string | undefined, spec: LiveSpec, onEvent: Channel<LiveEvent>) =>

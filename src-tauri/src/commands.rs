@@ -565,7 +565,10 @@ async fn open(
     replaces: bool,
 ) -> AppResult<SessionInfo> {
     if lock(&state.sessions)?.len() >= MAX_SESSIONS + usize::from(replaces) {
-        return Err(AppError::Invalid("too many open connections"));
+        return Err(AppError::Invalid(
+            "Too many open sessions (16). Each tab and expanded database uses one; \
+             disconnect a connection you are not using, or close some tabs.",
+        ));
     }
     let id = profile.id.ok_or(AppError::ProfileNotFound)?;
     // Reconnects restore the database the user had switched to.
@@ -658,6 +661,28 @@ pub fn close_session(state: State<AppState>, session_id: Uuid) -> AppResult<()> 
     // Dropping the sender ends the session thread, closing driver and tunnel.
     lock(&state.sessions)?.remove(&session_id);
     stop_lives(&state, session_id)
+}
+
+/// Disconnect: close every session of one profile, including any the UI lost
+/// track of (e.g. one that finished opening after its view went away).
+#[tauri::command]
+pub fn close_profile_sessions(state: State<AppState>, profile_id: Uuid) -> AppResult<usize> {
+    close_profile(&state, profile_id)
+}
+
+fn close_profile(state: &AppState, profile_id: Uuid) -> AppResult<usize> {
+    let mut closed = Vec::new();
+    lock(&state.sessions)?.retain(|id, e| {
+        let keep = e.profile_id != profile_id;
+        if !keep {
+            closed.push(*id);
+        }
+        keep
+    });
+    for id in &closed {
+        stop_lives(state, *id)?;
+    }
+    Ok(closed.len())
 }
 
 // ---------- Live data (Redis) ----------
@@ -904,6 +929,25 @@ mod idle_tests {
             },
         );
         id
+    }
+
+    #[test]
+    fn disconnect_closes_every_session_of_the_profile_only() {
+        let s = state();
+        let now = Instant::now();
+        let other = add(&s, false, now);
+        let mine = Uuid::new_v4();
+        let ids: Vec<Uuid> = (0..3).map(|_| add(&s, false, now)).collect();
+        for id in &ids {
+            lock(&s.sessions).unwrap().get_mut(id).unwrap().profile_id = mine;
+        }
+        let live = reserve_live(&mut lock(&s.lives).unwrap(), ids[0], true).unwrap();
+
+        assert_eq!(close_profile(&s, mine).unwrap(), 3);
+        let sessions = lock(&s.sessions).unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert!(sessions.contains_key(&other));
+        assert!(!lock(&s.lives).unwrap().contains_key(&live));
     }
 
     #[test]

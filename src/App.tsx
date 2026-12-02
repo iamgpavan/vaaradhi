@@ -45,11 +45,17 @@ export default function App() {
   const makers = useMemo(() => new Map<string, (info: SessionInfo) => SessionClient>(), []);
   // Every client made for a connection, so Disconnect can close them all.
   const clientsByConn = useMemo(() => new Map<string, Set<SessionClient>>(), []);
+  /** Disconnected connections: a session that finishes opening after that is closed at once. */
+  const closed = useRef(new Set<string>());
   const makerFor = (pid: string) => {
     let m = makers.get(pid);
     if (!m) {
       m = (info: SessionInfo) => {
         const c = new SessionClient(info, pid, rerender);
+        if (closed.current.has(pid)) {
+          void c.close();
+          return c;
+        }
         if (!clientsByConn.has(pid)) clientsByConn.set(pid, new Set());
         clientsByConn.get(pid)!.add(c);
         return c;
@@ -70,6 +76,7 @@ export default function App() {
 
   const onConnected = (p: Profile, info: SessionInfo) => {
     const pid = p.id!;
+    closed.current.delete(pid);
     parking.drop(pid); // fresh sessions: never restore tabs bound to closed ones
     setConns((cur) => ({ ...cur, [pid]: { initial: makerFor(pid)(info), summary: { count: 1, status: "ok" } } }));
     setOrder((o) => (o.includes(pid) ? o : [...o, pid]));
@@ -78,8 +85,11 @@ export default function App() {
 
   // Unmounting the ConnectionView closes all of its sessions.
   const disconnect = useCallback((pid: string) => {
+    closed.current.add(pid);
     clientsByConn.get(pid)?.forEach((c) => c.close());
     clientsByConn.delete(pid);
+    // Also close any session of this profile the UI lost track of.
+    void api.closeProfileSessions(pid).catch(() => {});
     parking.drop(pid);
     setConns(({ [pid]: _, ...rest }) => rest);
     setOrder((o) => o.filter((x) => x !== pid));
