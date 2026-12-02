@@ -670,6 +670,9 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .tree-conn.lost { background: var(--danger); }
 .kind-database .tree-icon { color: var(--accent); }
 .kind-database > .tree-name { font-weight: 500; }
+/* Database rows are the top level: a little taller and larger than tables, with air between them. */
+.tree-item.kind-database { height: 30px; font-size: var(--fs-base); margin-top: 2px; }
+.tree > .tree-item.kind-database:first-child { margin-top: 0; }
 .ws-filter-hint { all: unset; cursor: pointer; font-size: 10.5px; color: var(--muted); padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; }
 .ctx-menu { width: 200px; display: flex; flex-direction: column; gap: 1px; }
 .ctx-item { all: unset; display: block; height: 26px; line-height: 26px; padding: 0 8px; border-radius: var(--radius-s); cursor: default; }

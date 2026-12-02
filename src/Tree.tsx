@@ -178,7 +178,7 @@ function Item({ node, path, depth, ...rest }: Props & { node: TreeNode; path: st
         >
           <ChevronRight size={12} className={`chev ${open ? "open" : ""} ${node.leaf ? "hidden" : ""}`} />
         </span>
-        <Icon size={13} className="tree-icon" />
+        <Icon size={node.kind === "database" ? 14 : 13} className="tree-icon" />
         <span className="tree-name">{node.name}</span>
         {node.detail && <span className="tree-detail">{node.kind === "column" ? shortType(node.detail) : node.detail}</span>}
         {!node.detail && node.rows != null && (
