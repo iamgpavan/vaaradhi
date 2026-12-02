@@ -34,6 +34,8 @@ interface KeyValue {
   size: number | null;
   memory: number | null;
   value: unknown;
+  /** Cursor of the next page of a hash, list, set, sorted set or stream; null at the end. */
+  next?: string | null;
 }
 interface ConsoleLine {
   cmd: string;
@@ -325,16 +327,39 @@ function ValueView({
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [on]);
+  // Further pages, appended below the first. A refresh (edit, watch) shows the first page again.
+  const [more, setMore] = useState<{ items: unknown[]; next?: string | null; loading?: boolean; error?: string }>({ items: [], next: v.next });
+  useEffect(() => setMore({ items: [], next: v.next }), [v]);
+  const loadMore = async () => {
+    if (!more.next) return;
+    setMore((m) => ({ ...m, loading: true, error: undefined }));
+    try {
+      const r = await client.call<{ items: unknown[]; next: string | null }>({ op: "keyPage", key: v.key, kind: v.type, cursor: more.next });
+      setMore((m) => ({ items: [...m.items, ...r.items], next: r.next }));
+    } catch (e) {
+      setMore((m) => ({ ...m, loading: false, error: asApiError(e).message }));
+    }
+  };
+  const paged = useMemo(() => {
+    if (!more.items.length) return v.value;
+    if (isStream) {
+      const base = v.value as { entries: StreamEntryRow[]; groups: unknown[] };
+      return { ...base, entries: [...(base?.entries ?? []), ...(more.items as StreamEntryRow[])] };
+    }
+    return [...((v.value as unknown[]) ?? []), ...more.items];
+  }, [v.value, more.items, isStream]);
+  const shownCount = isStream ? ((paged as { entries?: unknown[] })?.entries?.length ?? 0) : Array.isArray(paged) ? paged.length : 0;
+
   const newestShown = isStream ? (v.value as { entries?: StreamEntryRow[] } | undefined)?.entries?.[0]?.[0] : undefined;
   const tail = useStreamTail(client, v.key, canLive && on && isStream, active, newestShown);
   const watch = useKeyWatch(client, v.key, canLive && on && !isStream, active, refresh);
   const state = isStream ? tail.state : watch.state;
   const value = useMemo(() => {
-    if (!isStream || !tail.entries.length) return v.value;
-    const base = (v.value as { entries: StreamEntryRow[]; groups: unknown[] }) ?? { entries: [], groups: [] };
+    if (!isStream || !tail.entries.length) return paged;
+    const base = (paged as { entries: StreamEntryRow[]; groups: unknown[] }) ?? { entries: [], groups: [] };
     const seen = new Set(tail.entries.map(([id]) => id));
     return { ...base, entries: [...tail.entries, ...(base.entries ?? []).filter(([id]) => !seen.has(id))] };
-  }, [isStream, tail.entries, v.value]);
+  }, [isStream, tail.entries, paged]);
   return (
     <div className="value">
       {dialog}
@@ -402,13 +427,27 @@ function ValueView({
             <Value type={v.type} value={value} fresh={tail.fresh} />
           </StringEdit>
         ) : writable && ["hash", "zset", "list", "set"].includes(v.type) ? (
-          <CollectionEdit client={client} keyName={v.key} type={v.type} value={v.value} onChanged={refresh} />
+          <CollectionEdit client={client} keyName={v.key} type={v.type} value={paged} onChanged={refresh} />
         ) : (
           <>
             {writable && isStream && <StreamAdd client={client} keyName={v.key} onChanged={refresh} />}
             {entryErr && <div className="status error page-inset">{entryErr}</div>}
             <Value type={v.type} value={value} fresh={tail.fresh} onDeleteEntry={writable && isStream ? deleteEntry : undefined} />
           </>
+        )}
+        {(more.next || more.items.length > 0) && (
+          <div className="load-more">
+            <span className="muted small">
+              Showing {shownCount.toLocaleString()}
+              {v.size != null && ` of ${Number(v.size).toLocaleString()}`}
+            </span>
+            {more.next && (
+              <button className="btn sm" onClick={loadMore} disabled={more.loading}>
+                {more.loading ? <Loader2 size={12} className="spin" /> : null} Load more
+              </button>
+            )}
+            {more.error && <span className="rx-err">{more.error}</span>}
+          </div>
         )}
       </div>
     </div>

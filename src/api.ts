@@ -62,6 +62,7 @@ export type Op =
   | { op: "sampleSchema"; db: string; collection: string }
   | { op: "indexes"; db: string; collection: string }
   | { op: "getKey"; key: string }
+  | { op: "keyPage"; key: string; kind: string; cursor: string }
   | { op: "find"; db: string; collection: string; filter: string; sort: string; limit: number; skip?: number }
   | { op: "databases" }
   | { op: "useDatabase"; name: string }

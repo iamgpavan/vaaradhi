@@ -1253,3 +1253,6 @@ td.mono.nowrap { white-space: nowrap; }
 .del-input { width: 100%; box-sizing: border-box; margin: 4px 0 8px; }
 .confirm .muted.small { margin-bottom: 0; }
 .rx-del:hover { color: var(--danger); }
+
+/* Redis collection paging */
+.load-more { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 12px 0 4px; }
