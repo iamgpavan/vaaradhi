@@ -13,10 +13,8 @@ use tokio_postgres::tls::{MakeTlsConnect, TlsConnect};
 use tokio_postgres::{CancelToken, Client, Config, NoTls, SimpleQueryMessage};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
-use super::driver::{Canceller, Driver, SqlOp, parse_op, to_json};
-use super::{
-    BoxIo, MAX_ROWS, Node, Secrets, TIMEOUT, client_tls, clip, conn_err, pg_table, raw, scrub,
-};
+use super::driver::{Canceller, Driver, Sink, SqlExport, SqlOp, parse_op, to_json};
+use super::{BoxIo, Node, Secrets, TIMEOUT, client_tls, clip, conn_err, pg_table, raw, scrub};
 use crate::error::{AppError, AppResult};
 use crate::profiles::{Profile, TlsMode};
 use crate::tunnel::Tunnel;
@@ -257,7 +255,7 @@ pub fn quote_ident(s: &str) -> String {
 
 /// Run user SQL. In read-only mode the text must be a single statement and is
 /// wrapped in `BEGIN READ ONLY … ROLLBACK`, so it cannot escape the transaction.
-pub async fn query(c: &Client, sql: &str, read_only: bool) -> AppResult<ResultSet> {
+pub async fn query(c: &Client, sql: &str, read_only: bool, limit: usize) -> AppResult<ResultSet> {
     let n = statement_count(sql);
     if n == 0 {
         return Err(AppError::Invalid("nothing to run"));
@@ -274,7 +272,7 @@ pub async fn query(c: &Client, sql: &str, read_only: bool) -> AppResult<ResultSe
     };
 
     let started = Instant::now();
-    let res = collect(c, &text, read_only).await;
+    let res = collect(c, &text, read_only, limit).await;
     if res.is_err() && read_only {
         // An error skips the trailing ROLLBACK and leaves the transaction aborted;
         // end it so the session stays usable.
@@ -285,7 +283,7 @@ pub async fn query(c: &Client, sql: &str, read_only: bool) -> AppResult<ResultSe
     Ok(out)
 }
 
-async fn collect(c: &Client, text: &str, read_only: bool) -> AppResult<ResultSet> {
+async fn collect(c: &Client, text: &str, read_only: bool, limit: usize) -> AppResult<ResultSet> {
     let mut stream = Box::pin(c.simple_query_raw(text).await.map_err(pg_err)?);
     let mut out = ResultSet::default();
     let mut completes = Vec::new();
@@ -301,7 +299,7 @@ async fn collect(c: &Client, text: &str, read_only: bool) -> AppResult<ResultSet
             }
             SimpleQueryMessage::Row(row) => {
                 out.row_count += 1;
-                if out.rows.len() < MAX_ROWS {
+                if out.rows.len() < limit {
                     out.rows.push(
                         (0..row.len())
                             .map(|i| row.get(i).map(|v| clip(v.to_owned())))
@@ -323,6 +321,47 @@ async fn collect(c: &Client, text: &str, read_only: bool) -> AppResult<ResultSet
         out.affected = completes.last().copied();
     }
     Ok(out)
+}
+
+/// Stream every row of one statement into `sink`, always inside
+/// `BEGIN READ ONLY … ROLLBACK`, whatever the profile allows.
+pub async fn export_query(c: &Client, sql: &str, sink: &Sink) -> AppResult<()> {
+    if statement_count(sql) != 1 {
+        return Err(AppError::Invalid("export runs exactly one statement"));
+    }
+    let text = format!("BEGIN READ ONLY;\n{sql}\n;ROLLBACK;");
+    let res = async {
+        let mut stream = Box::pin(c.simple_query_raw(&text).await.map_err(pg_err)?);
+        let mut has_set = false;
+        while let Some(msg) = stream.next().await {
+            match msg.map_err(pg_err)? {
+                SimpleQueryMessage::RowDescription(cols) => {
+                    let names: Vec<String> = cols.iter().map(|c| c.name().to_owned()).collect();
+                    crate::row_writer::lock(sink).columns(&names)?;
+                    has_set = true;
+                }
+                SimpleQueryMessage::Row(row)
+                    if !crate::row_writer::lock(sink)
+                        .row((0..row.len()).map(|i| row.get(i)))? =>
+                {
+                    break;
+                }
+                _ => {}
+            }
+        }
+        if has_set {
+            Ok(())
+        } else {
+            Err(AppError::Invalid(
+                "that statement returns no rows to export",
+            ))
+        }
+    }
+    .await;
+    // An error or an early stop can skip the trailing ROLLBACK; end the transaction
+    // either way so the session stays usable.
+    let _ = c.batch_execute("ROLLBACK").await;
+    res
 }
 
 /// Count non-empty SQL statements, honouring quotes, dollar quotes and comments.
@@ -463,7 +502,15 @@ impl Driver for PgDriver {
         let c = &self.client;
         match parse_op(op)? {
             SqlOp::Browse { path } => to_json(browse(c, &path).await?),
-            SqlOp::Query { text } => to_json(query(c, &text, self.profile.read_only).await?),
+            SqlOp::Query { text, max_rows } => to_json(
+                query(
+                    c,
+                    &text,
+                    self.profile.read_only,
+                    super::query_limit(max_rows),
+                )
+                .await?,
+            ),
             SqlOp::TableRows { query } => pg_table::rows(c, &query).await,
             SqlOp::TableStructure { schema, table } => {
                 pg_table::structure(c, &schema, &table).await
@@ -482,6 +529,14 @@ impl Driver for PgDriver {
                 set_search_path(c, &schemas).await?;
                 search_path(c).await
             }
+        }
+    }
+
+    async fn export(&mut self, op: Json, sink: &Sink) -> AppResult<()> {
+        let c = &self.client;
+        match parse_op(op)? {
+            SqlExport::ExportQuery { text } => export_query(c, &text, sink).await,
+            SqlExport::ExportTable { query } => pg_table::export(c, &query, sink).await,
         }
     }
 

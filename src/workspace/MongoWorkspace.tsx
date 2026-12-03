@@ -25,6 +25,7 @@ import { useDraft } from "../useDraft";
 import { useTabbarSlot } from "../tabbarSlot";
 import { Tree } from "../Tree";
 import { GridSkeleton, Kbd, Loading, WriteLock } from "../ui";
+import { ExportAllButton, ExportStatus, useExport } from "../useExport";
 
 // Loaded on first use, as in SQL connections.
 const DiagramDoc = lazy(() => import("../pg/diagram/DiagramDoc"));
@@ -433,6 +434,13 @@ export function Documents({
     return () => window.removeEventListener("keydown", onKey);
   });
   const ps = parseQuery(sort);
+  const exporter = useExport(client);
+  /** Every document matching the filter and sort as typed (not only this page). */
+  const exportAll = () => {
+    const f = parseQuery(filter);
+    if (!f.ok || !ps.ok) return;
+    void exporter.start({ op: "exportFind", ...target, filter: f.json, sort: sort.trim() ? ps.json : "" }, "json", `${target.collection}${filtered ? "-matches" : ""}`);
+  };
 
   const find = async (o: { filter?: string; sort?: string; skip?: number; limit?: number } = {}) => {
     if (running) return;
@@ -577,6 +585,7 @@ export function Documents({
           </button>
         </div>
       )}
+      <ExportStatus x={exporter} />
       <footer className="statusbar">
         {result && !error && (
           <span>
@@ -587,6 +596,7 @@ export function Documents({
         )}
         <span className="spacer" />
         {schema && <span className="muted">{schema.fields.length} fields sampled</span>}
+        {result && !error && <ExportAllButton x={exporter} formats={["json"]} label={filtered ? "Export all matches" : "Export all"} onExport={exportAll} />}
         <button className="icon-btn sm" disabled={skip === 0 || running} onClick={() => guard(() => find({ skip: Math.max(0, skip - limit) }))} aria-label="Previous page">
           <ChevronLeft size={14} />
         </button>

@@ -10,7 +10,7 @@ use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Opts, OptsBuilder, Row, SslOpts, Value};
 use serde_json::{Value as Json, json};
 
-use super::driver::{Canceller, Driver, SqlOp, parse_op, to_json, unsupported};
+use super::driver::{Canceller, Driver, Sink, SqlExport, SqlOp, parse_op, to_json, unsupported};
 use super::edits::{self, Applied, Edit};
 use super::sqlgen::{self, Column, Dialect, Flavor, Param, RowsQuery};
 use super::{MAX_ROWS, Node, Secrets, clip, conn_err};
@@ -148,9 +148,17 @@ pub async fn connect(
 }
 
 fn text(v: &Value) -> Option<String> {
+    match v {
+        Value::Bytes(b) => Some(clip(String::from_utf8_lossy(b).into_owned())),
+        v => full_text(v),
+    }
+}
+
+/// A value exactly as sent (exports: nothing is clipped).
+fn full_text(v: &Value) -> Option<String> {
     Some(match v {
         Value::NULL => return None,
-        Value::Bytes(b) => clip(String::from_utf8_lossy(b).into_owned()),
+        Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
         Value::Int(i) => i.to_string(),
         Value::UInt(u) => u.to_string(),
         Value::Float(f) => f.to_string(),
@@ -341,7 +349,7 @@ async fn in_read_only<T>(
     res
 }
 
-pub async fn query(c: &mut Conn, sql: &str, read_only: bool) -> AppResult<Json> {
+pub async fn query(c: &mut Conn, sql: &str, read_only: bool, limit: usize) -> AppResult<Json> {
     match sqlgen::statement_count(sql, Flavor::MySql) {
         0 => return Err(AppError::Invalid("nothing to run")),
         1 => {}
@@ -358,7 +366,7 @@ pub async fn query(c: &mut Conn, sql: &str, read_only: bool) -> AppResult<Json> 
         let (mut rows, mut count) = (Vec::new(), 0u64);
         while let Some(r) = result.next().await.map_err(my_err)? {
             count += 1;
-            if rows.len() < MAX_ROWS {
+            if rows.len() < limit {
                 rows.push(row_text(&r, columns.len()));
             }
         }
@@ -380,6 +388,74 @@ pub async fn query(c: &mut Conn, sql: &str, read_only: bool) -> AppResult<Json> 
     } else {
         run(c).await
     }
+}
+
+/// Write the rows of a running result into `sink`, stopping early when it is full.
+async fn drain<P: mysql_async::prelude::Protocol>(
+    mut result: mysql_async::QueryResult<'_, '_, P>,
+    sink: &Sink,
+) -> AppResult<()> {
+    let names: Vec<String> = result
+        .columns_ref()
+        .iter()
+        .map(|col| col.name_str().into_owned())
+        .collect();
+    if names.is_empty() {
+        return Err(AppError::Invalid(
+            "that statement returns no rows to export",
+        ));
+    }
+    crate::row_writer::lock(sink).columns(&names)?;
+    while let Some(r) = result.next().await.map_err(my_err)? {
+        let values: Vec<Option<String>> = (0..names.len())
+            .map(|i| r.as_ref(i).and_then(full_text))
+            .collect();
+        if !crate::row_writer::lock(sink).row(values.iter().map(Option::as_deref))? {
+            break;
+        }
+    }
+    // Read the rest of the reply (if stopped early) so the connection stays in step.
+    result.drop_result().await.map_err(my_err)
+}
+
+/// Export one statement's rows. Exports always run as on a read-only connection:
+/// the same statement checks, inside `START TRANSACTION READ ONLY … ROLLBACK`.
+pub async fn export_query(c: &mut Conn, sql: &str, sink: &Sink) -> AppResult<()> {
+    if sqlgen::statement_count(sql, Flavor::MySql) != 1 {
+        return Err(AppError::Invalid("export runs exactly one statement"));
+    }
+    read_only_allowed(sql)?;
+    in_read_only(c, async |c: &mut Conn| {
+        let result = c.query_iter(sql).await.map_err(my_err)?;
+        drain(result, sink).await
+    })
+    .await
+}
+
+/// Export every matching row of a table (filters and sort as in the grid).
+pub async fn export_table(c: &mut Conn, q: &RowsQuery, sink: &Sink) -> AppResult<()> {
+    in_read_only(c, async |c: &mut Conn| {
+        let cols = columns(c, &q.schema, &q.table).await?;
+        let (where_sql, order_sql, params) = sqlgen::build_clauses(q, &cols, &MySqlDialect)?;
+        let values: Vec<Value> = params
+            .into_iter()
+            .map(|p| match p {
+                Param::One(v) => Value::from(v),
+                Param::Many(_) => unreachable!("MySQL binds lists element-wise"),
+            })
+            .collect();
+        let table = format!("{}.{}", quote(&q.schema), quote(&q.table));
+        let select = cols
+            .iter()
+            .map(|c| quote(&c.name))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let cap = crate::row_writer::MAX_ROWS + 1;
+        let sql = format!("SELECT {select} FROM {table}{where_sql}{order_sql} LIMIT {cap}");
+        let result = c.exec_iter(sql, values).await.map_err(my_err)?;
+        drain(result, sink).await
+    })
+    .await
 }
 
 pub fn quote(ident: &str) -> String {
@@ -601,11 +677,21 @@ impl Driver for MysqlDriver {
         }
     }
 
+    async fn export(&mut self, op: Json, sink: &Sink) -> AppResult<()> {
+        let c = &mut self.conn;
+        match parse_op(op)? {
+            SqlExport::ExportQuery { text } => export_query(c, &text, sink).await,
+            SqlExport::ExportTable { query } => export_table(c, &query, sink).await,
+        }
+    }
+
     async fn call(&mut self, op: Json) -> AppResult<Json> {
         let c = &mut self.conn;
         match parse_op(op)? {
             SqlOp::Browse { path } => to_json(browse(c, &path).await?),
-            SqlOp::Query { text } => query(c, &text, self.read_only).await,
+            SqlOp::Query { text, max_rows } => {
+                query(c, &text, self.read_only, super::query_limit(max_rows)).await
+            }
             SqlOp::TableRows { query } => table_rows(c, &query).await,
             SqlOp::TableStructure { schema, table } => structure(c, &schema, &table).await,
             SqlOp::Completions => completions(c).await,

@@ -61,6 +61,8 @@ pub struct RowsQuery {
     pub raw: Option<String>,
     #[serde(default)]
     pub sort: Vec<Sort>,
+    /// Ignored by exports, which take every row.
+    #[serde(default)]
     pub limit: u32,
     #[serde(default)]
     pub offset: u64,

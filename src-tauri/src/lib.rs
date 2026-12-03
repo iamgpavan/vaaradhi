@@ -9,6 +9,7 @@ mod history;
 mod peer;
 mod probe;
 mod profiles;
+mod row_writer;
 mod secrets;
 mod session;
 #[cfg(test)]
@@ -88,6 +89,7 @@ pub fn run() {
             commands::saved_upsert,
             commands::saved_delete,
             commands::export_file,
+            commands::export_rows,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Vaaradhi");

@@ -8,6 +8,7 @@
 
 use std::time::Instant;
 
+use futures_util::StreamExt;
 use serde_json::{Value as Json, json};
 use tokio_postgres::Client;
 use tokio_postgres::types::ToSql;
@@ -194,6 +195,40 @@ pub async fn rows(c: &Client, q: &RowsQuery) -> AppResult<Json> {
             "estimated": estimated,
             "elapsedMs": elapsed,
         }))
+    })
+    .await
+}
+
+/// Stream every matching row (filters and sort as in the grid) into `sink`.
+pub async fn export(c: &Client, q: &RowsQuery, sink: &crate::row_writer::Sink) -> AppResult<()> {
+    in_read_only(c, async {
+        let cols = columns(c, &q.schema, &q.table).await?;
+        let (where_sql, order_sql, params) = build_clauses(q, &cols)?;
+        let refs: Vec<&(dyn ToSql + Sync)> = params.iter().map(Param::as_sql).collect();
+        let select = cols
+            .iter()
+            .map(|c| format!("{}::text", quote_ident(&c.name)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let table = qualified(&q.schema, &q.table);
+        // One past the cap, so a capped export is reported as truncated.
+        let cap = crate::row_writer::MAX_ROWS + 1;
+        let sql = format!("SELECT {select} FROM {table}{where_sql}{order_sql} LIMIT {cap}");
+        let names: Vec<String> = cols.iter().map(|c| c.name.clone()).collect();
+        crate::row_writer::lock(sink).columns(&names)?;
+        let stream = c
+            .query_raw(&sql, refs.iter().copied())
+            .await
+            .map_err(pg_err)?;
+        let mut stream = std::pin::pin!(stream);
+        while let Some(row) = stream.next().await {
+            let row = row.map_err(pg_err)?;
+            let values = (0..cols.len()).map(|i| row.get::<_, Option<&str>>(i));
+            if !crate::row_writer::lock(sink).row(values)? {
+                break;
+            }
+        }
+        Ok(())
     })
     .await
 }

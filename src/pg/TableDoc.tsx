@@ -16,6 +16,7 @@ import type { SessionClient } from "../session";
 import { FilterBar, type AppliedFilters } from "./FilterBar";
 import { EMPTY_FILTER_STATE, isActive, type FilterState } from "./filters";
 import { StructureView } from "./StructureView";
+import { ExportAllButton, ExportStatus, exportFormats, useExport } from "../useExport";
 
 interface Rows {
   columns: GridColumn[];
@@ -59,6 +60,7 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);
   const [sort, setSort] = useState<SortKey[]>(state?.sort ?? []);
+  const exporter = useExport(client);
   const [filterState, setFilterState] = useState<FilterState>(state?.filter ?? EMPTY_FILTER_STATE);
   const [filters, setFilters] = useState<AppliedFilters>(state?.filter.applied ?? EMPTY_FILTER_STATE.applied);
   const [limit, setLimit] = useState(state?.limit ?? 200);
@@ -266,6 +268,12 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
                     <Plus size={14} />
                   </button>
                 )}
+                <ExportAllButton
+                  x={exporter}
+                  formats={exportFormats(client)}
+                  label="Export table"
+                  onExport={(f) => exporter.start({ op: "exportTable", schema, table, ...filters, sort }, f, `${table}${isActive(filters) ? "-filtered" : ""}`)}
+                />
                 <button className="icon-btn" onClick={() => guard(load)} title="Refresh (⌘R)" aria-label="Refresh" disabled={loading}>
                   {loading ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
                 </button>
@@ -278,6 +286,7 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
               })
             }
           />
+          <ExportStatus x={exporter} />
           <div className="doc-body">
             <div className="doc-main">
               {error ? (

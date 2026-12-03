@@ -12,6 +12,7 @@ use serde_json::Value as Json;
 
 use super::Secrets;
 use crate::error::{AppError, AppResult};
+pub use crate::row_writer::Sink;
 
 /// A live, connected database. Runs inside the session's single-threaded
 /// `LocalSet`, so implementations need not be `Send`.
@@ -42,6 +43,28 @@ pub trait Driver {
     async fn use_database(&mut self, _name: &str, _secrets: Option<Secrets>) -> AppResult<Json> {
         Err(AppError::Invalid("pick a database in the sidebar"))
     }
+
+    /// Stream every row of an export request (`exportQuery`, `exportTable`,
+    /// `exportFind`) into `sink`, stopping when it says it is full.
+    ///
+    /// Exports never write, whatever the profile allows: each engine runs them
+    /// read-only (a read-only transaction, a read-only statement, or a find).
+    async fn export(&mut self, _op: Json, _sink: &Sink) -> AppResult<()> {
+        Err(unsupported())
+    }
+}
+
+/// Export requests shared by the relational engines. No row limit applies.
+#[derive(serde::Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub enum SqlExport {
+    ExportQuery {
+        text: String,
+    },
+    ExportTable {
+        #[serde(flatten)]
+        query: super::sqlgen::RowsQuery,
+    },
 }
 
 /// Cancellation strategy for one in-flight operation.
@@ -83,6 +106,9 @@ pub enum SqlOp {
     },
     Query {
         text: String,
+        /// Rows to return, up to [`super::MAX_QUERY_ROWS`]; default [`super::MAX_ROWS`].
+        #[serde(default, rename = "maxRows")]
+        max_rows: Option<u32>,
     },
     TableRows {
         #[serde(flatten)]

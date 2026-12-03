@@ -15,6 +15,10 @@ import { SqlEditor, type SchemaTable, type SqlEditorHandle } from "./SqlEditor";
 import { invalidateSchema, schemaFor } from "./schemaCache";
 import { SchemaPicker } from "./SchemaPicker";
 import { splitStatements, tokenize } from "./sql";
+import { ExportAllButton, ExportStatus, exportFormats, useExport } from "../useExport";
+
+/** Most rows a query result may keep ("Load up to 50,000"); the backend caps it too. */
+const MAX_QUERY_ROWS = 50_000;
 
 interface Props {
   client: SessionClient;
@@ -122,7 +126,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
     if (panel.kind === "saved") loadSaved();
   }, [panel.kind, loadHistory, loadSaved]);
 
-  const execute = async (statements: string[], plan = false) => {
+  const execute = async (statements: string[], plan = false, maxRows?: number) => {
     if (running || !statements.length) return;
     setRunning(true);
     setCollapsed(false);
@@ -138,7 +142,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
       const started = performance.now();
       let run: Run;
       try {
-        const result = await queryWithConfirm<ResultSet>(client, text, confirm);
+        const result = await queryWithConfirm<ResultSet>(client, text, confirm, maxRows);
         run = { sql: stmt, db: ranOn, ok: true, result, plan };
       } catch (e) {
         run = { sql: stmt, db: ranOn, ok: false, error: asApiError(e).message, plan };
@@ -167,6 +171,10 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
     setPanel(out.some((r) => !r.ok) || firstGrid < 0 ? { kind: "messages" } : { kind: "result", index: firstGrid });
     setRunning(false);
   };
+
+  const exporter = useExport(client);
+  const formats = exportFormats(client);
+  const exportName = (sql: string) => `query-${firstWord(sql).toLowerCase() || "result"}-${new Date().toISOString().slice(0, 10)}`;
 
   const runCurrent = () => {
     const text = editor.current?.currentText() ?? "";
@@ -331,6 +339,19 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
             {current.result.rowCount.toLocaleString()} rows{current.result.truncated && ` · first ${current.result.rows.length.toLocaleString()}`} · {current.result.elapsedMs} ms{current.db && ` · ${current.db}`}
           </span>
         )}
+        {current?.result && !collapsed && !current.plan && current.result.truncated && current.result.rows.length < MAX_QUERY_ROWS && (
+          <button className="more-btn" disabled={running} onClick={() => execute([current.sql], false, MAX_QUERY_ROWS)} title="Run this statement again, keeping up to 50,000 rows">
+            Load up to 50,000
+          </button>
+        )}
+        {current?.result && !collapsed && !current.plan && current.result.columns.length > 0 && (
+          <ExportAllButton
+            x={exporter}
+            formats={formats}
+            label="Export all"
+            onExport={(f) => exporter.start({ op: "exportQuery", text: current.sql }, f, exportName(current.sql))}
+          />
+        )}
         <button className={`icon-btn sm${showRow ? " on" : ""}`} onClick={() => setShowRow(!showRow)} aria-pressed={showRow} aria-label="Row details" title="Row details (⌘I)">
           <PanelRight size={13} />
         </button>
@@ -339,6 +360,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
         </button>
       </div>
 
+      <ExportStatus x={exporter} />
       <div className="doc-body" hidden={collapsed}>
         <div className="doc-main">
           {panel.kind === "result" &&

@@ -50,9 +50,27 @@ export interface ResultSet {
   elapsedMs: number;
 }
 
+export type ExportFormat = "csv" | "json";
+
+/** Read-only export requests: every row, no 1000-row cap. */
+export type ExportOp =
+  | { op: "exportQuery"; text: string }
+  | { op: "exportTable"; schema: string; table: string; filters?: unknown[]; any?: boolean; raw?: string | null; sort?: unknown[] }
+  | { op: "exportFind"; db: string; collection: string; filter: string; sort: string };
+
+export interface ExportProgress {
+  rows: number;
+  bytes: number;
+  truncated: boolean;
+}
+
+export interface Exported extends ExportProgress {
+  path: string;
+}
+
 export type Op =
   | { op: "browse"; path: string[] }
-  | { op: "query"; text: string; confirmed?: boolean }
+  | { op: "query"; text: string; confirmed?: boolean; maxRows?: number }
   | { op: "preview"; schema: string; table: string }
   | { op: "scan"; pattern: string; cursor: string; kind?: string }
   | { op: "redisInfo"; all?: boolean }
@@ -144,6 +162,9 @@ export function asApiError(e: unknown): ApiError {
 export const api = {
   /** Save bytes to ~/Downloads (svg, png, csv, json, md); returns the saved path. */
   exportFile: (name: string, bytes: Uint8Array) => invoke<string>("export_file", bytes, { headers: { "x-file-name": name } }),
+  /** Stream a whole result into a new file in Downloads; Touch ID first for production. */
+  exportRows: (sessionId: string, op: ExportOp, format: ExportFormat, name: string, onProgress: Channel<ExportProgress>) =>
+    invoke<Exported>("export_rows", { sessionId, op, format, name, onProgress }),
   listProfiles: () => invoke<Profile[]>("list_profiles"),
   saveProfile: (profile: Profile, secrets?: SecretsInput) =>
     invoke<Profile>("save_profile", { profile, secrets }),

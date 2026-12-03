@@ -11,7 +11,7 @@ use mongodb::options::{ClientOptions, Credential, ServerAddress, Tls, TlsOptions
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
-use super::driver::{Canceller, Driver, parse_op, to_json};
+use super::driver::{Canceller, Driver, Sink, parse_op, to_json};
 use super::{MAX_ROWS, Node, Secrets, TIMEOUT, conn_err};
 use crate::error::{AppError, AppResult};
 use crate::profiles::{Profile, TlsMode};
@@ -290,6 +290,38 @@ pub async fn find(
     Ok(json!({ "documents": docs, "total": total, "elapsedMs": elapsed }))
 }
 
+/// Export every document matching `filter` (in `sort` order) as relaxed extended JSON.
+pub async fn export_find(
+    c: &Client,
+    db: &str,
+    collection: &str,
+    filter: &str,
+    sort: &str,
+    sink: &Sink,
+) -> AppResult<()> {
+    use crate::row_writer::{self, Format};
+    if row_writer::lock(sink).format() != Format::Json {
+        return Err(AppError::Invalid("documents export as JSON only"));
+    }
+    let filter = parse_doc(filter, "filter must be a JSON object")?.unwrap_or_default();
+    let sort = parse_doc(sort, "sort must be a JSON object")?;
+    let coll = c.database(db).collection::<Document>(collection);
+    let mut find = coll
+        .find(filter)
+        .limit(row_writer::MAX_ROWS as i64 + 1)
+        .batch_size(1000);
+    if let Some(sort) = sort {
+        find = find.sort(sort);
+    }
+    let mut cursor = find.await.map_err(mongo_err)?;
+    while let Some(d) = cursor.try_next().await.map_err(mongo_err)? {
+        if !row_writer::lock(sink).doc(&Bson::Document(d).into_relaxed_extjson())? {
+            break;
+        }
+    }
+    Ok(())
+}
+
 /// Stages that write. Rejected anywhere in a pipeline, so aggregation stays read-only.
 const WRITE_STAGES: &[&str] = &["$out", "$merge"];
 
@@ -542,6 +574,28 @@ impl Driver for MongoDriver {
         Canceller::Abort {
             breaks_session: false,
         }
+    }
+
+    async fn export(&mut self, op: Json, sink: &Sink) -> AppResult<()> {
+        #[derive(Deserialize)]
+        #[serde(tag = "op", rename_all = "camelCase")]
+        enum Export {
+            ExportFind {
+                db: String,
+                collection: String,
+                #[serde(default)]
+                filter: String,
+                #[serde(default)]
+                sort: String,
+            },
+        }
+        let Export::ExportFind {
+            db,
+            collection,
+            filter,
+            sort,
+        } = parse_op(op)?;
+        export_find(&self.client, &db, &collection, &filter, &sort, sink).await
     }
 
     async fn call(&mut self, op: Json) -> AppResult<Json> {

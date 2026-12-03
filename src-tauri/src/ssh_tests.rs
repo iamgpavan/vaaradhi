@@ -147,6 +147,7 @@ async fn ping(tx: &session::SessionTx) -> serde_json::Value {
     tx.send(Request {
         op: serde_json::json!({ "op": "query", "text": "PING" }).into(),
         secrets: None,
+        sink: None,
         reply,
     })
     .unwrap();

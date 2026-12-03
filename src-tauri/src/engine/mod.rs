@@ -59,6 +59,13 @@ pub async fn connect(
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 /// Hard cap on rows/documents/items returned to the UI per call.
 pub const MAX_ROWS: usize = 1000;
+/// Most rows a query may ask for ("Load up to 50,000").
+pub const MAX_QUERY_ROWS: usize = 50_000;
+
+/// Row limit for a `query` request.
+pub fn query_limit(max_rows: Option<u32>) -> usize {
+    max_rows.map_or(MAX_ROWS, |n| (n as usize).clamp(1, MAX_QUERY_ROWS))
+}
 /// Cells longer than this are truncated before crossing IPC.
 pub const MAX_CELL: usize = 10_000;
 

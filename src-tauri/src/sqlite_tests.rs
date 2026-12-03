@@ -64,6 +64,7 @@ async fn call(
     tx.send(Request {
         op: op.into(),
         secrets: None,
+        sink: None,
         reply,
     })
     .unwrap();
@@ -203,6 +204,7 @@ async fn sqlite_read_only_browse_filters_structure_and_cancel() {
         tx.send(Request {
             op: q("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c", false).into(),
             secrets: None,
+            sink: None,
             reply,
         })
         .unwrap();
@@ -409,4 +411,130 @@ async fn sqlite_grid_edits_are_atomic_and_keyed_by_primary_key() {
     .await
     .unwrap_err();
     assert!(err.to_string().to_lowercase().contains("readonly"), "{err}");
+}
+
+/// Run an export op into an in-memory writer; returns the file text.
+async fn export(
+    tx: &session::SessionTx,
+    op: serde_json::Value,
+    format: crate::row_writer::Format,
+) -> crate::error::AppResult<(String, crate::row_writer::Progress)> {
+    #[derive(Clone, Default)]
+    struct Buf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Buf {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let buf = Buf::default();
+    let sink = crate::row_writer::RowWriter::new(Box::new(buf.clone()), format).into_sink();
+    let (reply, rx) = oneshot::channel();
+    tx.send(Request {
+        op: op.into(),
+        secrets: None,
+        sink: Some(sink.clone()),
+        reply,
+    })
+    .unwrap();
+    rx.await.unwrap()?;
+    let p = crate::row_writer::lock(&sink).finish()?;
+    let text = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+    Ok((text, p))
+}
+
+#[tokio::test]
+async fn sqlite_exports_every_row_read_only() {
+    use crate::row_writer::Format;
+    let path = fixture();
+    {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE big (n INTEGER, s TEXT, b BLOB);
+             WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 5000)
+             INSERT INTO big SELECT n, 'row, \"' || n || '\"', NULL FROM c;
+             UPDATE big SET s = printf('%.20000c', 'x'), b = x'00ff' WHERE n = 5000;",
+        )
+        .unwrap();
+    }
+    // A writable connection: exports must still never write.
+    let (tx, ready) = session::spawn(profile(&path, false), secrets(), None).unwrap();
+    ready.await.unwrap().unwrap();
+
+    // The whole query result, past the grid's 1000-row cap, with nothing clipped.
+    let (csv, p) = export(
+        &tx,
+        json!({ "op": "exportQuery", "text": "select n, s, b from big order by n" }),
+        Format::Csv,
+    )
+    .await
+    .unwrap();
+    assert_eq!((p.rows, p.truncated), (5000, false));
+    let lines: Vec<&str> = csv.split("\r\n").collect();
+    assert_eq!(lines[0], "n,s,b");
+    assert_eq!(lines[1], "1,\"row, \"\"1\"\"\",");
+    assert!(lines[5000].starts_with(&format!("5000,{},", "x".repeat(20000))));
+    assert!(lines[5000].ends_with(",\\x00ff"));
+
+    // A table with the grid's filters and sort, as JSON.
+    let (json_text, p) = export(
+        &tx,
+        json!({ "op": "exportTable", "schema": "main", "table": "users",
+                "filters": [{ "column": "score", "op": "gt", "value": "6" }],
+                "sort": [{ "column": "score", "desc": true }] }),
+        Format::Json,
+    )
+    .await
+    .unwrap();
+    assert_eq!(p.rows, 3);
+    let v: serde_json::Value = serde_json::from_str(&json_text).unwrap();
+    assert_eq!(v[0]["name"], "Asha");
+    assert_eq!(v[2]["handle"], serde_json::Value::Null);
+
+    // Anything that is not a plain read is refused, and nothing changes.
+    for text in [
+        "DELETE FROM big",
+        "INSERT INTO big VALUES (1, 'x', NULL) RETURNING n",
+        "WITH x AS (SELECT 1) DELETE FROM big",
+        "select 1; select 2",
+        "PRAGMA user_version = 7",
+    ] {
+        let err = export(
+            &tx,
+            json!({ "op": "exportQuery", "text": text }),
+            Format::Csv,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(err, crate::error::AppError::Invalid(_)),
+            "{text}: {err}"
+        );
+    }
+    let left = call(&tx, q("select count(*) from big", false))
+        .await
+        .unwrap();
+    assert_eq!(left["rows"][0][0], "5000");
+
+    // Export ops need a sink; a plain call cannot run one.
+    let err = call(&tx, json!({ "op": "exportQuery", "text": "select 1" }))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("needs a file"), "{err}");
+
+    // The grid can ask for more than 1000 rows, up to 50,000.
+    let r = call(
+        &tx,
+        json!({ "op": "query", "text": "select n from big", "maxRows": 3000 }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["rows"].as_array().unwrap().len(), 3000);
+    assert_eq!(r["truncated"], true);
+    let r = call(&tx, q("select n from big", false)).await.unwrap();
+    assert_eq!(r["rows"].as_array().unwrap().len(), 1000);
+    std::fs::remove_file(path).unwrap();
 }

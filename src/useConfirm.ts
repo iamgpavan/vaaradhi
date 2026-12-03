@@ -39,14 +39,16 @@ export async function queryWithConfirm<T>(
   client: SessionClient,
   text: string,
   confirm: (r: ConfirmRequest) => Promise<boolean>,
+  maxRows?: number,
 ): Promise<T> {
+  const extra = maxRows ? { maxRows } : {};
   try {
-    return await client.call<T>({ op: "query", text });
+    return await client.call<T>({ op: "query", text, ...extra });
   } catch (e) {
     const err = asApiError(e);
     if (err.code !== "needs_confirmation") throw e;
     const ok = await confirm({ title: "Destructive statement", message: err.message, detail: text, action: "Run anyway" });
     if (!ok) throw { code: "cancelled", message: "Not run." };
-    return client.call<T>({ op: "query", text, confirmed: true });
+    return client.call<T>({ op: "query", text, confirmed: true, ...extra });
   }
 }

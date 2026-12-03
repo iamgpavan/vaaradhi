@@ -13,13 +13,15 @@ use serde::Deserialize;
 use serde_json::{Value as Json, json};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::engine::driver::{Canceller, Driver, parse_op};
+use crate::engine::driver::{Canceller, Driver, Sink, parse_op};
 use crate::engine::{self, Secrets, scrub};
 use crate::error::{AppError, AppResult};
 use crate::profiles::Profile;
 use crate::tunnel::Tunnel;
 
 const OP_TIMEOUT: Duration = Duration::from_secs(150);
+/// Exports stream whole tables, so they get far longer (and stay cancellable).
+const EXPORT_TIMEOUT: Duration = Duration::from_secs(4 * 60 * 60);
 const OPEN_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// A request from the UI, `{"op": "...", ...}`. The session handles `cancel`
@@ -41,6 +43,11 @@ impl Op {
     pub fn reconnects(&self) -> bool {
         self.name() == "useDatabase"
     }
+
+    /// Ops that stream rows into an export sink.
+    pub fn is_export(&self) -> bool {
+        matches!(self.name(), "exportQuery" | "exportTable" | "exportFind")
+    }
 }
 
 impl From<Json> for Op {
@@ -53,6 +60,8 @@ pub struct Request {
     pub op: Op,
     /// Fresh Keychain secrets, attached only for ops that must reconnect.
     pub secrets: Option<Secrets>,
+    /// Where an export op writes its rows; `None` for every other op.
+    pub sink: Option<Sink>,
     pub reply: oneshot::Sender<AppResult<Json>>,
 }
 
@@ -157,13 +166,24 @@ async fn run(sh: Rc<Shared>, req: Request) {
     let reply: Reply = Rc::new(RefCell::new(Some(req.reply)));
     let mut driver = sh.driver.lock().await;
     let canceller = driver.canceller();
-    let (work, abort) = abortable(dispatch(&mut **driver, sh.read_only, req.op, req.secrets));
+    let limit = if req.op.is_export() {
+        EXPORT_TIMEOUT
+    } else {
+        OP_TIMEOUT
+    };
+    let (work, abort) = abortable(dispatch(
+        &mut **driver,
+        sh.read_only,
+        req.op,
+        req.secrets,
+        req.sink,
+    ));
     *sh.inflight.borrow_mut() = Some(InFlight {
         reply: reply.clone(),
         abort,
         canceller: Some(canceller),
     });
-    let res = match tokio::time::timeout(OP_TIMEOUT, work).await {
+    let res = match tokio::time::timeout(limit, work).await {
         Err(_) => Err(AppError::Timeout),
         Ok(Err(Aborted)) => Err(AppError::Cancelled),
         Ok(Ok(r)) => r,
@@ -182,7 +202,13 @@ async fn dispatch(
     read_only: bool,
     op: Op,
     secrets: Option<Secrets>,
+    sink: Option<Sink>,
 ) -> AppResult<Json> {
+    if op.is_export() {
+        let sink = sink.ok_or(AppError::Invalid("export needs a file"))?;
+        d.export(op.0, &sink).await?;
+        return Ok(Json::Null);
+    }
     match op.name() {
         "useDatabase" => {
             #[derive(Deserialize)]
@@ -274,7 +300,7 @@ mod live {
     }
 
     async fn handle(c: &mut Conn, p: &Profile, op: Json) -> AppResult<Json> {
-        dispatch(&mut **c, p.read_only, op.into(), None).await
+        dispatch(&mut **c, p.read_only, op.into(), None, None).await
     }
 
     fn q(text: &str) -> Json {
@@ -288,6 +314,101 @@ mod live {
             std::env::var("USER").ok(),
             Some("postgres"),
         )
+    }
+
+    /// Export into memory through the session dispatcher; returns (text, progress).
+    async fn export_to_string(
+        c: &mut Conn,
+        p: &Profile,
+        op: Json,
+        format: crate::row_writer::Format,
+    ) -> AppResult<(String, crate::row_writer::Progress)> {
+        #[derive(Clone, Default)]
+        struct Buf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Buf {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let buf = Buf::default();
+        let sink = crate::row_writer::RowWriter::new(Box::new(buf.clone()), format).into_sink();
+        dispatch(&mut **c, p.read_only, op.into(), None, Some(sink.clone())).await?;
+        let progress = crate::row_writer::lock(&sink).finish()?;
+        let text = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        Ok((text, progress))
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn postgres_export_streams_everything_read_only() {
+        use crate::row_writer::Format;
+        let mut p = pg();
+        p.read_only = false;
+        with(p, |mut c, p| async move {
+            let (csv, prog) = export_to_string(
+                &mut c,
+                &p,
+                json!({ "op": "exportQuery",
+                        "text": "select g as n, 'v,' || g as s, null::text as z from generate_series(1, 20000) g" }),
+                Format::Csv,
+            )
+            .await
+            .unwrap();
+            assert_eq!((prog.rows, prog.truncated), (20000, false));
+            let lines: Vec<&str> = csv.trim_end().split("\r\n").collect();
+            assert_eq!(lines[0], "n,s,z");
+            assert_eq!(lines[1], "1,\"v,1\",");
+            assert_eq!(lines.len(), 20001);
+
+            // Writes fail inside the forced read-only transaction, even on a writable
+            // profile, and the session stays usable afterwards.
+            for text in [
+                "create table vaaradhi_export_probe (x int)",
+                "select lo_create(0)",
+                "select 1; select 2",
+            ] {
+                let err = export_to_string(&mut c, &p, json!({ "op": "exportQuery", "text": text }), Format::Json)
+                    .await
+                    .unwrap_err();
+                assert!(
+                    err.to_string().contains("read-only") || err.to_string().contains("exactly one"),
+                    "{text}: {err}"
+                );
+            }
+            let r = handle(&mut c, &p, q("select to_regclass('vaaradhi_export_probe') is null"))
+                .await
+                .unwrap();
+            assert_eq!(r["rows"][0][0], "t");
+
+            // A catalog table with grid filters, as JSON.
+            let (text, prog) = export_to_string(
+                &mut c,
+                &p,
+                json!({ "op": "exportTable", "schema": "pg_catalog", "table": "pg_type",
+                        "filters": [{ "column": "typname", "op": "eq", "value": "int4" }] }),
+                Format::Json,
+            )
+            .await
+            .unwrap();
+            assert_eq!(prog.rows, 1);
+            let v: Json = serde_json::from_str(&text).unwrap();
+            assert_eq!(v[0]["typname"], "int4");
+
+            // The grid may ask for more than 1000 rows.
+            let r = handle(
+                &mut c,
+                &p,
+                json!({ "op": "query", "text": "select generate_series(1, 5000)", "maxRows": 50000 }),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["rows"].as_array().unwrap().len(), 5000);
+        })
+        .await;
     }
 
     #[tokio::test]
@@ -688,6 +809,42 @@ mod live {
 
     #[tokio::test]
     #[ignore]
+    async fn mongo_export_all_matches() {
+        use crate::row_writer::Format;
+        let coll = format!("export_{}", uuid::Uuid::new_v4().simple());
+        let direct = mongodb::Client::with_uri_str("mongodb://127.0.0.1:27017")
+            .await
+            .unwrap();
+        let raw = direct
+            .database("vaaradhi_test")
+            .collection::<mongodb::bson::Document>(&coll);
+        raw.insert_many((0..2500).map(|i| mongodb::bson::doc! { "_id": i, "even": i % 2 == 0 }))
+            .await
+            .unwrap();
+        let c2 = coll.clone();
+        with(
+            local(Engine::Mongo, 27017, None, None),
+            |mut c, p| async move {
+                let op = json!({ "op": "exportFind", "db": "vaaradhi_test", "collection": c2,
+                             "filter": "{\"even\": true}", "sort": "{\"_id\": -1}" });
+                let (text, prog) = export_to_string(&mut c, &p, op.clone(), Format::Json)
+                    .await
+                    .unwrap();
+                assert_eq!(prog.rows, 1250);
+                let v: Json = serde_json::from_str(&text).unwrap();
+                assert_eq!(v[0]["_id"], 2498);
+                let err = export_to_string(&mut c, &p, op, Format::Csv)
+                    .await
+                    .unwrap_err();
+                assert!(err.to_string().contains("JSON only"), "{err}");
+            },
+        )
+        .await;
+        raw.drop().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn mongo_document_edits() {
         let coll = format!("edits_{}", uuid::Uuid::new_v4().simple());
         let direct = mongodb::Client::with_uri_str("mongodb://127.0.0.1:27017")
@@ -861,6 +1018,7 @@ mod live {
             tx.send(Request {
                 op: op.into(),
                 secrets: None,
+                sink: None,
                 reply,
             })
             .unwrap();

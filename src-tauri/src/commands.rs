@@ -16,6 +16,7 @@ use crate::error::{AppError, AppResult};
 use crate::history::{self, Entry, NewEntry, Saved};
 use crate::probe::{self, ProbeResult};
 use crate::profiles::{Engine, Environment, Profile, ProfileStore};
+use crate::row_writer::{self, Format, Progress, RowWriter, Sink};
 use crate::secrets::{self, SecretKind, SecretsInput};
 use crate::session::{self, Op, Request, SessionTx};
 use crate::tunnel::{self, SshSecrets, Tunnel};
@@ -621,6 +622,16 @@ async fn open(
 
 #[tauri::command]
 pub async fn session_call(state: State<'_, AppState>, session_id: Uuid, op: Op) -> AppResult<Json> {
+    call_session(&state, session_id, op, None).await
+}
+
+/// Send one op to a session and wait for its reply. `sink` receives an export's rows.
+async fn call_session(
+    state: &AppState,
+    session_id: Uuid,
+    op: Op,
+    sink: Option<Sink>,
+) -> AppResult<Json> {
     let (tx, profile_id) = {
         let mut sessions = lock(&state.sessions)?;
         // Unknown id = session already gone; "expired" makes the client reopen it
@@ -637,29 +648,98 @@ pub async fn session_call(state: State<'_, AppState>, session_id: Uuid, op: Op) 
         (e.tx.clone(), e.profile_id)
     };
     let _in_flight = InFlight {
-        state: &state,
+        state,
         id: session_id,
     };
     // Reconnecting ops get secrets straight from the Keychain; the session never keeps them.
     let secrets = if op.reconnects() {
-        let profile = find_profile(&state, profile_id)?;
-        require_owner(&state, profile.environment == Environment::Prod).await?;
+        let profile = find_profile(state, profile_id)?;
+        require_owner(state, profile.environment == Environment::Prod).await?;
         Some(resolve_all(&profile, &SecretsInput::default())?)
     } else {
         None
     };
     let (reply, rx) = oneshot::channel();
     let lost = || AppError::Disconnected("session ended".into());
-    let res = match tx.send(Request { op, secrets, reply }) {
+    let res = match tx.send(Request {
+        op,
+        secrets,
+        sink,
+        reply,
+    }) {
         Err(_) => Err(lost()),
         // A dropped reply means the session thread or task died (e.g. a panic).
         Ok(()) => rx.await.unwrap_or_else(|_| Err(lost())),
     };
     if matches!(res, Err(AppError::Disconnected(_))) {
         lock(&state.sessions)?.remove(&session_id);
-        stop_lives(&state, session_id)?;
+        stop_lives(state, session_id)?;
     }
     res
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Exported {
+    path: String,
+    rows: u64,
+    bytes: u64,
+    /// Stopped at the row or size limit.
+    truncated: bool,
+}
+
+/// Stream a whole query result, table or collection into a new file in Downloads.
+/// `op` is `exportQuery`, `exportTable` or `exportFind`; the engine runs it read-only.
+/// Progress arrives on `on_progress` about every 250 ms. Cancel with the session's
+/// usual `cancel` op; a failed or cancelled export leaves no file behind.
+#[tauri::command]
+pub async fn export_rows(
+    state: State<'_, AppState>,
+    session_id: Uuid,
+    op: Op,
+    format: Format,
+    name: String,
+    on_progress: tauri::ipc::Channel<Progress>,
+) -> AppResult<Exported> {
+    if !op.is_export() {
+        return Err(AppError::Invalid("not an export"));
+    }
+    let prod = lock(&state.sessions)?
+        .get(&session_id)
+        .map(|e| e.prod)
+        .ok_or(AppError::Expired)?;
+    if prod {
+        // Bulk copies of production data to disk always need the owner, now.
+        let _flight = state.auth_flight.lock().await;
+        crate::auth::authenticate("export production data").await?;
+        lock(&state.auth)?.passed(std::time::Instant::now());
+    }
+    let stem = name.rsplit_once('.').map_or(name.as_str(), |(s, _)| s);
+    let (file, path) = crate::export::create(
+        &crate::export::downloads_dir()?,
+        &format!("{stem}.{}", format.extension()),
+    )?;
+    let sink = RowWriter::new(Box::new(file), format)
+        .on_progress(move |p| {
+            let _ = on_progress.send(p);
+        })
+        .into_sink();
+    let res = call_session(&state, session_id, op, Some(sink.clone()))
+        .await
+        .and_then(|_| row_writer::lock(&sink).finish());
+    match res {
+        Ok(p) => Ok(Exported {
+            path: path.display().to_string(),
+            rows: p.rows,
+            bytes: p.bytes,
+            truncated: p.truncated,
+        }),
+        Err(e) => {
+            drop(sink);
+            let _ = std::fs::remove_file(&path);
+            Err(e)
+        }
+    }
 }
 
 #[tauri::command]
