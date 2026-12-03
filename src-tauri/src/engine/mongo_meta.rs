@@ -503,18 +503,36 @@ async fn activity(c: &Client) -> AppResult<Json> {
         .collect();
     rows.sort_by(|a, b| b.0.total_cmp(&a.0));
     rows.truncate(20);
-    Ok(table(
-        &[
-            "Op ID",
-            "Namespace",
-            "Op",
-            "Running for",
-            "Client",
-            "Command",
-        ],
-        rows.into_iter().map(|r| r.1).collect(),
-        Some("Other users' operations are hidden unless you have the inprog privilege."),
+    Ok(super::overview::killable(
+        table(
+            &[
+                "Op ID",
+                "Namespace",
+                "Op",
+                "Running for",
+                "Client",
+                "Command",
+            ],
+            rows.into_iter().map(|r| r.1).collect(),
+            Some("Other users' operations are hidden unless you have the inprog privilege."),
+        ),
+        0,
+        false,
     ))
+}
+
+/// Stop one operation listed by `currentOp` (`killOp`). Writable sessions only.
+pub async fn kill(c: &Client, id: &str) -> AppResult<Json> {
+    let op = super::driver::op_id(id)?;
+    let op = match op {
+        super::driver::OpId::Number(n) => Bson::Int64(n as i64),
+        super::driver::OpId::Sharded(s) => Bson::String(s),
+    };
+    c.database("admin")
+        .run_command(doc! { "killOp": 1, "op": op })
+        .await
+        .map_err(mongo_err)?;
+    Ok(json!({ "killed": true }))
 }
 
 // ---------- Inferred relationships ----------

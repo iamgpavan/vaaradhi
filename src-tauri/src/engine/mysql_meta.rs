@@ -371,10 +371,14 @@ async fn activity(c: &mut Conn) -> AppResult<Json> {
             r
         })
         .collect();
-    Ok(table(
-        &["ID", "User", "Command", "Running for", "State", "Query"],
-        rows,
-        Some("Other users' queries are hidden unless you have the PROCESS privilege."),
+    Ok(super::overview::killable(
+        table(
+            &["ID", "User", "Command", "Running for", "State", "Query"],
+            rows,
+            Some("Other users' queries are hidden unless you have the PROCESS privilege."),
+        ),
+        0,
+        true,
     ))
 }
 

@@ -54,6 +54,46 @@ pub trait Driver {
     }
 }
 
+/// An operation id from the Overview's active list, validated before it reaches
+/// the server: a plain number, or a sharded MongoDB id like `"shard01:1234"`.
+#[derive(Debug, PartialEq)]
+pub enum OpId {
+    Number(u64),
+    Sharded(String),
+}
+
+pub fn op_id(id: &str) -> AppResult<OpId> {
+    let id = id.trim().trim_matches('"');
+    if let Ok(n) = id.parse::<u64>() {
+        return Ok(OpId::Number(n));
+    }
+    let valid = id.split_once(':').is_some_and(|(shard, n)| {
+        !shard.is_empty()
+            && shard.len() <= 128
+            && shard
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+            && !n.is_empty()
+            && n.chars().all(|c| c.is_ascii_digit())
+    });
+    if valid {
+        Ok(OpId::Sharded(id.to_owned()))
+    } else {
+        Err(AppError::Invalid("not an operation id"))
+    }
+}
+
+/// Stopping other sessions' work changes the server, so read-only sessions refuse it.
+pub fn kill_allowed(read_only: bool) -> AppResult<()> {
+    if read_only {
+        Err(AppError::Invalid(
+            "read-only connection: unlock writes to stop queries",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 /// Export requests shared by the relational engines. No row limit applies.
 #[derive(serde::Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
@@ -138,12 +178,42 @@ pub enum SqlOp {
     SetSearchPath {
         schemas: Vec<String>,
     },
+    /// Stop a query listed in the Overview (`terminate`: close its connection too).
+    KillOperation {
+        id: String,
+        #[serde(default)]
+        terminate: bool,
+    },
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn operation_ids_are_numbers_or_sharded_ids_only() {
+        assert_eq!(op_id("123").unwrap(), OpId::Number(123));
+        assert_eq!(op_id("\"7\"").unwrap(), OpId::Number(7));
+        assert_eq!(
+            op_id("\"shard-01:42\"").unwrap(),
+            OpId::Sharded("shard-01:42".into())
+        );
+        for bad in [
+            "",
+            "1; drop table t",
+            "-1",
+            "1 or 1=1",
+            "a:b",
+            ":1",
+            "x:1;",
+            "1.5",
+        ] {
+            assert!(op_id(bad).is_err(), "{bad}");
+        }
+        assert!(kill_allowed(true).is_err());
+        assert!(kill_allowed(false).is_ok());
+    }
 
     #[test]
     fn unknown_ops_are_unsupported_and_bad_fields_are_malformed() {

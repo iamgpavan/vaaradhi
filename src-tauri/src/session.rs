@@ -413,6 +413,70 @@ mod live {
 
     #[tokio::test]
     #[ignore]
+    async fn postgres_kill_operation() {
+        let mut p = pg();
+        p.read_only = false;
+        with(p, |mut c, p| async move {
+            // Another connection runs a long query.
+            let mut sleeper = engine::connect(&p, &no_secrets(), None).await.unwrap();
+            let sleeping = tokio::task::spawn_local(async move {
+                sleeper
+                    .call(q("select pg_sleep(30), 'vaaradhi-kill-probe'"))
+                    .await
+            });
+            let mut pid = None;
+            for _ in 0..50 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                let r = handle(
+                    &mut c,
+                    &p,
+                    q("select pid::text from pg_stat_activity where query like 'select pg_sleep(30), %' and state = 'active' and pid <> pg_backend_pid()"),
+                )
+                .await
+                .unwrap();
+                if let Some(id) = r["rows"][0][0].as_str() {
+                    pid = Some(id.to_owned());
+                    break;
+                }
+            }
+            let pid = pid.expect("sleeper is running");
+            let r = handle(&mut c, &p, json!({ "op": "killOperation", "id": pid }))
+                .await
+                .unwrap();
+            assert_eq!(r["killed"], true);
+            let err = sleeping.await.unwrap().unwrap_err();
+            assert!(err.to_string().contains("canceling statement"), "{err}");
+
+            // Only validated numeric ids reach the server.
+            let err = handle(&mut c, &p, json!({ "op": "killOperation", "id": "1; select 1" }))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("not an operation id"), "{err}");
+
+            // The Overview marks its active list as killable.
+            let o = handle(&mut c, &p, json!({ "op": "overview" })).await.unwrap();
+            let active = o["sections"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["title"] == "Active queries")
+                .unwrap();
+            assert_eq!(active["kill"], json!({ "idColumn": 0, "terminate": true }));
+        })
+        .await;
+
+        // Read-only sessions refuse it.
+        with(pg(), |mut c, p| async move {
+            let err = handle(&mut c, &p, json!({ "op": "killOperation", "id": "1" }))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("unlock writes"), "{err}");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn postgres_browse_query_and_read_only() {
         with(pg(), |mut c, p| async move {
             let schemas = handle(&mut c, &p, json!({ "op": "browse", "path": [] }))

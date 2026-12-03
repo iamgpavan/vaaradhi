@@ -702,6 +702,23 @@ impl Driver for MysqlDriver {
                 table,
                 edits,
             } => apply_edits(c, self.read_only, &schema, &table, &edits).await,
+            SqlOp::KillOperation { id, terminate } => {
+                super::driver::kill_allowed(self.read_only)?;
+                let n = match super::driver::op_id(&id)? {
+                    super::driver::OpId::Number(n) => n,
+                    super::driver::OpId::Sharded(_) => {
+                        return Err(AppError::Invalid("not a connection id"));
+                    }
+                };
+                // KILL takes no placeholders; the id is formatted from a parsed number.
+                let sql = if terminate {
+                    format!("KILL {n}")
+                } else {
+                    format!("KILL QUERY {n}")
+                };
+                c.query_drop(sql).await.map_err(my_err)?;
+                Ok(json!({ "killed": true }))
+            }
             SqlOp::Databases | SqlOp::SearchPath | SqlOp::SetSearchPath { .. } => {
                 Err(unsupported())
             }

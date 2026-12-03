@@ -17,6 +17,13 @@ pub fn section(title: &str, body: AppResult<Json>) -> Json {
     }
 }
 
+/// Mark a table section's rows as stoppable with `killOperation`, using the id in
+/// `id_column`. `terminate` when the engine can also close the whole connection.
+pub fn killable(mut t: Json, id_column: usize, terminate: bool) -> Json {
+    t["kill"] = json!({ "idColumn": id_column, "terminate": terminate });
+    t
+}
+
 pub fn table(columns: &[&str], rows: Vec<Vec<Option<String>>>, note: Option<&str>) -> Json {
     json!({ "columns": columns, "rows": rows, "note": note })
 }

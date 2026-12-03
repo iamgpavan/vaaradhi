@@ -8,7 +8,7 @@ use serde_json::{Value as Json, json};
 use tokio_postgres::Client;
 
 use super::clip;
-use super::overview::{meter, section, split_numbers, table};
+use super::overview::{killable, meter, section, split_numbers, table};
 use super::pg::pg_err;
 use crate::error::AppResult;
 
@@ -178,9 +178,13 @@ async fn activity(c: &Client) -> AppResult<Json> {
          LIMIT 20",
     )
     .await?;
-    Ok(table(
-        &["PID", "User", "State", "Running for", "Waiting on", "Query"],
-        rows,
-        Some("Other users' queries are hidden unless you have pg_read_all_stats."),
+    Ok(killable(
+        table(
+            &["PID", "User", "State", "Running for", "Waiting on", "Query"],
+            rows,
+            Some("Other users' queries are hidden unless you have pg_read_all_stats."),
+        ),
+        0,
+        true,
     ))
 }

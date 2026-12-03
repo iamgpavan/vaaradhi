@@ -602,9 +602,10 @@ impl Driver for SqliteDriver {
                 table,
                 edits,
             } => apply_edits(c, schema, table, edits).await,
-            SqlOp::Databases | SqlOp::SearchPath | SqlOp::SetSearchPath { .. } => {
-                Err(unsupported())
-            }
+            SqlOp::Databases
+            | SqlOp::SearchPath
+            | SqlOp::SetSearchPath { .. }
+            | SqlOp::KillOperation { .. } => Err(unsupported()),
         }
     }
 }

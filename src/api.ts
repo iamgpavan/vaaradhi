@@ -85,6 +85,7 @@ export type Op =
   | { op: "databases" }
   | { op: "useDatabase"; name: string }
   | { op: "cancel" }
+  | { op: "killOperation"; id: string; terminate?: boolean }
   | {
       op: "tableRows";
       schema: string;

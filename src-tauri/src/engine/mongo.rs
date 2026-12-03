@@ -534,6 +534,10 @@ enum MongoOp {
     SchemaGraph {
         schema: String,
     },
+    /// Stop an operation listed in the Overview (`killOp`).
+    KillOperation {
+        id: String,
+    },
     /// Staged document edits, saved together (see `mongo_edits`).
     ApplyEdits {
         db: String,
@@ -629,6 +633,10 @@ impl Driver for MongoDriver {
                 super::mongo_meta::overview(c, self.profile.database.as_deref()).await
             }
             MongoOp::SchemaGraph { schema } => super::mongo_meta::schema_graph(c, &schema).await,
+            MongoOp::KillOperation { id } => {
+                super::driver::kill_allowed(self.profile.read_only)?;
+                super::mongo_meta::kill(c, &id).await
+            }
         }
     }
 }

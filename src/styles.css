@@ -1268,3 +1268,5 @@ td.mono.nowrap { white-space: nowrap; }
 .more-btn { all: unset; cursor: pointer; color: var(--accent); font-size: var(--fs-sm); white-space: nowrap; }
 .more-btn:hover:not(:disabled) { text-decoration: underline; }
 .more-btn:disabled { opacity: 0.5; cursor: default; }
+.row-actions { white-space: nowrap; text-align: right; }
+.row-actions .btn + .btn { margin-left: 4px; }

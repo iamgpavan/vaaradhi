@@ -323,6 +323,23 @@ async fn collect(c: &Client, text: &str, read_only: bool, limit: usize) -> AppRe
     Ok(out)
 }
 
+/// Cancel another backend's running query, or terminate its connection.
+pub async fn kill(c: &Client, id: &str, terminate: bool) -> AppResult<Json> {
+    let pid = match super::driver::op_id(id)? {
+        super::driver::OpId::Number(n) => {
+            i32::try_from(n).map_err(|_| AppError::Invalid("not a process id"))?
+        }
+        super::driver::OpId::Sharded(_) => return Err(AppError::Invalid("not a process id")),
+    };
+    let sql = if terminate {
+        "SELECT pg_terminate_backend($1)"
+    } else {
+        "SELECT pg_cancel_backend($1)"
+    };
+    let killed: bool = c.query_one(sql, &[&pid]).await.map_err(pg_err)?.get(0);
+    Ok(json!({ "killed": killed }))
+}
+
 /// Stream every row of one statement into `sink`, always inside
 /// `BEGIN READ ONLY … ROLLBACK`, whatever the profile allows.
 pub async fn export_query(c: &Client, sql: &str, sink: &Sink) -> AppResult<()> {
@@ -524,6 +541,10 @@ impl Driver for PgDriver {
                 table,
                 edits,
             } => pg_table::apply_edits(c, self.profile.read_only, &schema, &table, &edits).await,
+            SqlOp::KillOperation { id, terminate } => {
+                super::driver::kill_allowed(self.profile.read_only)?;
+                kill(c, &id, terminate).await
+            }
             SqlOp::SearchPath => search_path(c).await,
             SqlOp::SetSearchPath { schemas } => {
                 set_search_path(c, &schemas).await?;
