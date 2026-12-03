@@ -26,12 +26,14 @@ const size = (b: number) => (b < 1024 ? `${b} B` : b < 1 << 20 ? `${(b / 1024).t
 export function useExport(client: SessionClient) {
   const [state, setState] = useState<ExportState>({ kind: "idle" });
   const live = useRef(true);
-  useEffect(
-    () => () => {
+  // Set on every mount: StrictMode (dev) unmounts and remounts once, and the
+  // cleanup alone would leave this false, hiding all progress and results.
+  useEffect(() => {
+    live.current = true;
+    return () => {
       live.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
   const set = (s: ExportState) => live.current && setState(s);
 
   const start = async (op: ExportOp, format: ExportFormat, name: string) => {
