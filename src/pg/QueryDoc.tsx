@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlignLeft, Bookmark, CheckCircle2, ChevronDown, ChevronUp, Clock, FileSearch, Loader2, PanelRight, Play, PlayCircle, Trash2, XCircle } from "lucide-react";
+import { AlignLeft, Bookmark, Pin, CheckCircle2, ChevronDown, ChevronUp, Clock, FileSearch, Loader2, PanelRight, Play, PlayCircle, Trash2, XCircle } from "lucide-react";
 import { api, asApiError, type HistoryEntry, type ResultSet, type SavedQuery } from "../api";
 import { DataGrid } from "../grid/DataGrid";
 import { Inspector, useInspectorPref } from "../grid/Inspector";
@@ -16,6 +16,7 @@ import { invalidateSchema, schemaFor } from "./schemaCache";
 import { SchemaPicker } from "./SchemaPicker";
 import { SavedPanel } from "./SavedPanel";
 import { ParamBar } from "./ParamBar";
+import { ComparePanel } from "./ComparePanel";
 import { placeholders, type QueryParam } from "./params";
 import { splitStatements, tokenize } from "./sql";
 import { ExportAllButton, ExportStatus, exportFormats, useExport } from "../useExport";
@@ -68,7 +69,7 @@ interface Run {
   params?: QueryParam[];
 }
 
-type Panel = { kind: "result"; index: number } | { kind: "messages" } | { kind: "history" } | { kind: "saved" };
+type Panel = { kind: "result"; index: number } | { kind: "messages" } | { kind: "history" } | { kind: "saved" } | { kind: "compare" };
 
 
 /** Latest run of each distinct statement, newest first. */
@@ -92,6 +93,8 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
   // Placeholder values, kept for the tab in memory only (like the query text).
   const [paramValues, setParamValues] = useState<Record<string, string | null>>({});
   /** A run waiting for placeholder values from the parameter bar. */
+  /** A result kept for comparing with later runs (memory only). */
+  const [pinned, setPinned] = useState<{ run: Run; at: Date } | null>(null);
   const [pending, setPending] = useState<{ statements: string[]; plan: boolean; names: string[] } | null>(null);
   const [runs, setRuns] = useState<Run[]>([]);
   const [panel, setPanel] = useState<Panel>({ kind: "result", index: 0 });
@@ -250,6 +253,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
 
   const gridRuns = runs.map((r, i) => ({ r, i })).filter(({ r }) => r.ok && r.result && r.result.columns.length);
   const current = panel.kind === "result" ? runs[panel.index] : undefined;
+  const latest = [...gridRuns].reverse().find(({ r }) => !r.plan)?.r;
   const currentCols = current?.result?.columns.map((name) => ({ name })) ?? [];
 
   const swatchStyle = target?.color ? ({ "--tc": `var(--tc-${target.color})` } as React.CSSProperties) : undefined;
@@ -389,6 +393,11 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
         <button className={panel.kind === "saved" ? "on" : ""} onClick={() => (setPanel({ kind: "saved" }), setCollapsed(false))}>
           Saved
         </button>
+        {pinned && (
+          <button className={panel.kind === "compare" ? "on" : ""} onClick={() => (setPanel({ kind: "compare" }), setCollapsed(false))}>
+            <Pin size={11} /> Compare
+          </button>
+        )}
         <span className="spacer" />
         {current?.result && !collapsed && (
           <span className="result-meta">
@@ -398,6 +407,16 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
         {current?.result && !collapsed && !current.plan && current.result.truncated && current.result.rows.length < MAX_QUERY_ROWS && (
           <button className="more-btn" disabled={running} onClick={() => execute([current.sql], false, MAX_QUERY_ROWS, fromParams(current.params))} title="Run this statement again, keeping up to 50,000 rows">
             Load up to 50,000
+          </button>
+        )}
+        {current?.result && !collapsed && !current.plan && current.result.columns.length > 0 && (
+          <button
+            className={`btn ghost sm${pinned?.run === current ? " on" : ""}`}
+            onClick={() => setPinned(pinned?.run === current ? null : { run: current, at: new Date() })}
+            aria-pressed={pinned?.run === current}
+            title="Keep this result to compare with later runs"
+          >
+            <Pin size={12} /> {pinned?.run === current ? "Pinned" : "Pin"}
           </button>
         )}
         {current?.result && !collapsed && !current.plan && current.result.columns.length > 0 && (
@@ -522,6 +541,17 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
             </div>
           )}
 
+          {panel.kind === "compare" &&
+            pinned &&
+            (latest?.result && latest !== pinned.run ? (
+              <ComparePanel
+                pinned={{ ...pinned.run.result!, label: `${pinned.run.sql.slice(0, 80)} · ${pinned.at.toLocaleTimeString()}` }}
+                current={{ ...latest.result, label: latest.sql.slice(0, 80) }}
+                onUnpin={() => (setPinned(null), setPanel({ kind: "result", index: 0 }))}
+              />
+            ) : (
+              <div className="result-empty muted">Pinned {pinned.run.result!.rowCount.toLocaleString()} rows. Run a query to compare it with the pinned result.</div>
+            ))}
           {panel.kind === "saved" && (
             <SavedPanel saved={saved} engine={client.engine} onOpen={onSqlChange} onInsert={(text) => editor.current?.insert(text)} onChanged={loadSaved} />
           )}

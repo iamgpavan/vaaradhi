@@ -1289,3 +1289,25 @@ td.mono.nowrap { white-space: nowrap; }
 .param.null input { opacity: 0.6; }
 .param-null { all: unset; cursor: pointer; font-size: 10px; padding: 1px 5px; border: 1px solid var(--line-strong); border-radius: 4px; color: var(--muted); }
 .param-null.on { background: var(--accent); border-color: var(--accent); color: var(--on-color, #fff); }
+
+/* Pin & compare. */
+.compare { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.compare-head { display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+.compare-sides { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-sm); }
+.compare-sides span { display: flex; gap: 8px; min-width: 0; }
+.compare-sides b { width: 48px; flex-shrink: 0; color: var(--muted); font-weight: 600; }
+.compare-sides code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compare-keys, .compare-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 14px; font-size: var(--fs-sm); }
+.compare-keys { border-bottom: 1px solid var(--line); }
+.compare .chip { all: unset; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 999px; cursor: pointer; font-size: var(--fs-sm); }
+.compare .chip input { margin: 0; }
+.compare .chip.on { background: var(--accent-soft); border-color: var(--accent); }
+.compare-table { flex: 1; min-height: 0; overflow: auto; }
+.compare-table td { white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+.diff-mark { width: 18px; text-align: center; font-weight: 700; color: var(--muted); }
+tr.diff-added { background: var(--ok-soft); }
+tr.diff-added .diff-mark { color: var(--ok); }
+tr.diff-removed { background: var(--danger-soft); }
+tr.diff-removed .diff-mark { color: var(--danger); }
+td.diff-cell { background: var(--accent-soft); }
+.diff-old { color: var(--danger); margin-right: 6px; opacity: 0.8; }
