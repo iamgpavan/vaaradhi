@@ -1279,3 +1279,13 @@ td.mono.nowrap { white-space: nowrap; }
 .saved-folder .muted { margin-left: auto; font-weight: 400; font-variant-numeric: tabular-nums; }
 .saved-edit { height: 22px; font-size: var(--fs-md); }
 .history-item.snippet code { opacity: 0.8; }
+
+/* Query parameter bar. */
+.param-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; flex-shrink: 0; padding: 6px 14px; border-top: 1px solid var(--line); background: var(--bg-subtle); font-size: var(--fs-sm); }
+.param-title { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.param { display: inline-flex; align-items: center; gap: 6px; }
+.param > span { color: var(--accent); }
+.param input { height: 24px; width: 150px; font-size: var(--fs-sm); }
+.param.null input { opacity: 0.6; }
+.param-null { all: unset; cursor: pointer; font-size: 10px; padding: 1px 5px; border: 1px solid var(--line-strong); border-radius: 4px; color: var(--muted); }
+.param-null.on { background: var(--accent); border-color: var(--accent); color: var(--on-color, #fff); }

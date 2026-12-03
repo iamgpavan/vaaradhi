@@ -13,6 +13,7 @@ pub mod mongo_meta;
 pub mod mysql_db;
 pub mod mysql_meta;
 pub mod overview;
+pub mod params;
 pub mod pg;
 pub mod pg_overview;
 pub mod pg_table;

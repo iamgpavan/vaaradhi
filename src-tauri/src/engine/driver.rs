@@ -100,6 +100,8 @@ pub fn kill_allowed(read_only: bool) -> AppResult<()> {
 pub enum SqlExport {
     ExportQuery {
         text: String,
+        #[serde(default)]
+        params: Option<Vec<super::params::Param>>,
     },
     ExportTable {
         #[serde(flatten)]
@@ -149,6 +151,9 @@ pub enum SqlOp {
         /// Rows to return, up to [`super::MAX_QUERY_ROWS`]; default [`super::MAX_ROWS`].
         #[serde(default, rename = "maxRows")]
         max_rows: Option<u32>,
+        /// Values for `:name` / `$1` / `?` placeholders; one statement only when set.
+        #[serde(default)]
+        params: Option<Vec<super::params::Param>>,
     },
     TableRows {
         #[serde(flatten)]

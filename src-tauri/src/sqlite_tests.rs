@@ -538,3 +538,47 @@ async fn sqlite_exports_every_row_read_only() {
     assert_eq!(r["rows"].as_array().unwrap().len(), 1000);
     std::fs::remove_file(path).unwrap();
 }
+
+#[tokio::test]
+async fn sqlite_query_parameters_are_bound() {
+    let path = fixture();
+    let (tx, ready) = session::spawn(profile(&path, true), secrets(), None).unwrap();
+    ready.await.unwrap().unwrap();
+    let run = |text: &str, params: serde_json::Value| json!({ "op": "query", "text": text, "params": params });
+    let r = call(
+        &tx,
+        run(
+            "select name from users where handle = :h or id = ?",
+            json!([{ "name": "h", "value": "asha_k" }, { "name": "1", "value": "3" }]),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["rows"], json!([["Asha"], ["Meera"]]));
+
+    // Values are data, never SQL.
+    let r = call(
+        &tx,
+        run(
+            "select count(*) from users where name = :n",
+            json!([{ "name": "n", "value": "x' or '1'='1" }]),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["rows"][0][0], "0");
+    let r = call(
+        &tx,
+        run(
+            "select :v is null, ':v'",
+            json!([{ "name": "v", "value": null }]),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["rows"][0], json!(["1", ":v"]));
+
+    let err = call(&tx, run("select :a", json!([]))).await.unwrap_err();
+    assert!(err.to_string().contains("no value"), "{err}");
+    std::fs::remove_file(path).unwrap();
+}

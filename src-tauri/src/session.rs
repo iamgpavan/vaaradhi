@@ -413,6 +413,59 @@ mod live {
 
     #[tokio::test]
     #[ignore]
+    async fn postgres_query_parameters() {
+        with(pg(), |mut c, p| async move {
+            let run = |text: &str, params: Json| json!({ "op": "query", "text": text, "params": params });
+            let r = handle(
+                &mut c,
+                &p,
+                run(
+                    "select :a::int + $2, :b, pg_typeof(:a)::text, :n is null, '$2 :a'",
+                    json!([{ "name": "a", "value": "40" }, { "name": "2", "value": "2" },
+                           { "name": "b", "value": "it's \\ fine" }, { "name": "n", "value": null }]),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["rows"][0], json!(["42", "it's \\ fine", "unknown", "t", "$2 :a"]));
+
+            // Injection attempts come back as plain data.
+            let r = handle(
+                &mut c,
+                &p,
+                run(
+                    "select count(*) from pg_class where relname = :n",
+                    json!([{ "name": "n", "value": "x' or '1'='1" }]),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["rows"][0][0], "0");
+            let r = handle(&mut c, &p, run("select :v", json!([{ "name": "v", "value": "\\'; select 1; --" }])))
+                .await
+                .unwrap();
+            assert_eq!(r["rows"][0][0], "\\'; select 1; --");
+
+            // Typed by context like a real parameter.
+            let r = handle(
+                &mut c,
+                &p,
+                run("select oid::text from pg_class where oid = :o", json!([{ "name": "o", "value": "1259" }])),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["rows"][0][0], "1259");
+
+            let err = handle(&mut c, &p, run("select :a; select 2", json!([{ "name": "a", "value": "1" }])))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("one statement"), "{err}");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn postgres_kill_operation() {
         let mut p = pg();
         p.read_only = false;

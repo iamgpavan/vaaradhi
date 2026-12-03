@@ -54,7 +54,7 @@ export type ExportFormat = "csv" | "json";
 
 /** Read-only export requests: every row, no 1000-row cap. */
 export type ExportOp =
-  | { op: "exportQuery"; text: string }
+  | { op: "exportQuery"; text: string; params?: { name: string; value: string | null }[] }
   | { op: "exportTable"; schema: string; table: string; filters?: unknown[]; any?: boolean; raw?: string | null; sort?: unknown[] }
   | { op: "exportFind"; db: string; collection: string; filter: string; sort: string };
 
@@ -70,7 +70,7 @@ export interface Exported extends ExportProgress {
 
 export type Op =
   | { op: "browse"; path: string[] }
-  | { op: "query"; text: string; confirmed?: boolean; maxRows?: number }
+  | { op: "query"; text: string; confirmed?: boolean; maxRows?: number; params?: { name: string; value: string | null }[] }
   | { op: "preview"; schema: string; table: string }
   | { op: "scan"; pattern: string; cursor: string; kind?: string }
   | { op: "redisInfo"; all?: boolean }

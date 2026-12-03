@@ -323,6 +323,35 @@ async fn collect(c: &Client, text: &str, read_only: bool, limit: usize) -> AppRe
     Ok(out)
 }
 
+/// Put parameter values into `sql` as string literals (see `params`). Only for a
+/// single statement, and only while `standard_conforming_strings` is on, so a
+/// backslash in a value can never end the literal early.
+pub async fn with_params(
+    c: &Client,
+    sql: &str,
+    params: Option<Vec<super::params::Param>>,
+) -> AppResult<String> {
+    let Some(params) = params else {
+        return Ok(sql.to_owned());
+    };
+    if statement_count(sql) > 1 {
+        return Err(AppError::Invalid(
+            "a query with parameters runs one statement at a time",
+        ));
+    }
+    let scs: String = c
+        .query_one("SHOW standard_conforming_strings", &[])
+        .await
+        .map_err(pg_err)?
+        .get(0);
+    if scs != "on" {
+        return Err(AppError::Invalid(
+            "parameters need standard_conforming_strings = on",
+        ));
+    }
+    Ok(super::params::bind(sql, super::params::Kind::Postgres, &params)?.sql)
+}
+
 /// Cancel another backend's running query, or terminate its connection.
 pub async fn kill(c: &Client, id: &str, terminate: bool) -> AppResult<Json> {
     let pid = match super::driver::op_id(id)? {
@@ -519,15 +548,22 @@ impl Driver for PgDriver {
         let c = &self.client;
         match parse_op(op)? {
             SqlOp::Browse { path } => to_json(browse(c, &path).await?),
-            SqlOp::Query { text, max_rows } => to_json(
-                query(
-                    c,
-                    &text,
-                    self.profile.read_only,
-                    super::query_limit(max_rows),
+            SqlOp::Query {
+                text,
+                max_rows,
+                params,
+            } => {
+                let text = with_params(c, &text, params).await?;
+                to_json(
+                    query(
+                        c,
+                        &text,
+                        self.profile.read_only,
+                        super::query_limit(max_rows),
+                    )
+                    .await?,
                 )
-                .await?,
-            ),
+            }
             SqlOp::TableRows { query } => pg_table::rows(c, &query).await,
             SqlOp::TableStructure { schema, table } => {
                 pg_table::structure(c, &schema, &table).await
@@ -556,7 +592,10 @@ impl Driver for PgDriver {
     async fn export(&mut self, op: Json, sink: &Sink) -> AppResult<()> {
         let c = &self.client;
         match parse_op(op)? {
-            SqlExport::ExportQuery { text } => export_query(c, &text, sink).await,
+            SqlExport::ExportQuery { text, params } => {
+                let text = with_params(c, &text, params).await?;
+                export_query(c, &text, sink).await
+            }
             SqlExport::ExportTable { query } => pg_table::export(c, &query, sink).await,
         }
     }

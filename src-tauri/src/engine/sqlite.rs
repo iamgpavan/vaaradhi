@@ -315,7 +315,12 @@ pub async fn schema_graph(c: &Conn, schema: String) -> AppResult<Json> {
 }
 
 /// Run one statement; at most MAX_ROWS rows are returned.
-pub async fn query(c: &Conn, sql: &str, limit: usize) -> AppResult<Json> {
+pub async fn query(
+    c: &Conn,
+    sql: &str,
+    limit: usize,
+    values: Vec<Option<String>>,
+) -> AppResult<Json> {
     match sqlgen::statement_count(sql, Flavor::Sqlite) {
         0 => return Err(AppError::Invalid("nothing to run")),
         1 => {}
@@ -327,10 +332,10 @@ pub async fn query(c: &Conn, sql: &str, limit: usize) -> AppResult<Json> {
         let mut st = db.prepare(&sql).map_err(err)?;
         let columns: Vec<String> = st.column_names().map(str::to_owned).collect();
         if columns.is_empty() {
-            let n = st.execute([]).map_err(err)?;
+            let n = st.execute(params_from_iter(values.iter())).map_err(err)?;
             return Ok(json!({ "columns": [], "rows": [], "rowCount": 0, "truncated": false, "affected": n, "elapsedMs": started.elapsed().as_millis() as u64 }));
         }
-        let mut rows = st.query([]).map_err(err)?;
+        let mut rows = st.query(params_from_iter(values.iter())).map_err(err)?;
         let (mut out, mut count) = (Vec::new(), 0u64);
         while let Some(r) = rows.next().map_err(err)? {
             count += 1;
@@ -363,7 +368,12 @@ fn drain(mut rows: rusqlite::Rows<'_>, n: usize, sink: &Sink) -> AppResult<()> {
 
 /// Export one statement's rows. Only a read-only SELECT/WITH/VALUES statement is
 /// accepted, so an export never writes even on a writable connection.
-pub async fn export_query(c: &Conn, sql: &str, sink: &Sink) -> AppResult<()> {
+pub async fn export_query(
+    c: &Conn,
+    sql: &str,
+    values: Vec<Option<String>>,
+    sink: &Sink,
+) -> AppResult<()> {
     if sqlgen::statement_count(sql, Flavor::Sqlite) != 1 {
         return Err(AppError::Invalid("export runs exactly one statement"));
     }
@@ -385,7 +395,11 @@ pub async fn export_query(c: &Conn, sql: &str, sink: &Sink) -> AppResult<()> {
         }
         let names: Vec<String> = st.column_names().map(str::to_owned).collect();
         row_writer::lock(&sink).columns(&names)?;
-        drain(st.query([]).map_err(err)?, names.len(), &sink)
+        drain(
+            st.query(params_from_iter(values.iter())).map_err(err)?,
+            names.len(),
+            &sink,
+        )
     })
     .await
 }
@@ -426,6 +440,20 @@ pub async fn export_table(c: &Conn, q: RowsQuery, sink: &Sink) -> AppResult<()> 
         )
     })
     .await
+}
+
+/// Placeholders rewritten to `?` with their values in order (none without params).
+fn bound(
+    sql: &str,
+    params: Option<Vec<super::params::Param>>,
+) -> AppResult<(String, Vec<Option<String>>)> {
+    match params {
+        None => Ok((sql.to_owned(), Vec::new())),
+        Some(p) => {
+            let b = super::params::bind(sql, super::params::Kind::Sqlite, &p)?;
+            Ok((b.sql, b.values))
+        }
+    }
 }
 
 struct SqliteDialect;
@@ -581,7 +609,10 @@ impl Driver for SqliteDriver {
 
     async fn export(&mut self, op: Json, sink: &Sink) -> AppResult<()> {
         match parse_op(op)? {
-            SqlExport::ExportQuery { text } => export_query(&self.conn, &text, sink).await,
+            SqlExport::ExportQuery { text, params } => {
+                let (text, values) = bound(&text, params)?;
+                export_query(&self.conn, &text, values, sink).await
+            }
             SqlExport::ExportTable { query } => export_table(&self.conn, query, sink).await,
         }
     }
@@ -591,7 +622,14 @@ impl Driver for SqliteDriver {
         let c = &self.conn;
         match parse_op(op)? {
             SqlOp::Browse { path } => to_json(browse(c, &path).await?),
-            SqlOp::Query { text, max_rows } => query(c, &text, super::query_limit(max_rows)).await,
+            SqlOp::Query {
+                text,
+                max_rows,
+                params,
+            } => {
+                let (text, values) = bound(&text, params)?;
+                query(c, &text, super::query_limit(max_rows), values).await
+            }
             SqlOp::TableRows { query } => table_rows(c, query).await,
             SqlOp::TableStructure { schema, table } => structure(c, schema, table).await,
             SqlOp::Completions => completions(c).await,

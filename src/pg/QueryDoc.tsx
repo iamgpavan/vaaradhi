@@ -15,6 +15,8 @@ import { SqlEditor, type SchemaTable, type SqlEditorHandle } from "./SqlEditor";
 import { invalidateSchema, schemaFor } from "./schemaCache";
 import { SchemaPicker } from "./SchemaPicker";
 import { SavedPanel } from "./SavedPanel";
+import { ParamBar } from "./ParamBar";
+import { placeholders, type QueryParam } from "./params";
 import { splitStatements, tokenize } from "./sql";
 import { ExportAllButton, ExportStatus, exportFormats, useExport } from "../useExport";
 
@@ -62,6 +64,8 @@ interface Run {
   result?: ResultSet;
   error?: string;
   plan?: boolean;
+  /** Placeholder values it ran with. */
+  params?: QueryParam[];
 }
 
 type Panel = { kind: "result"; index: number } | { kind: "messages" } | { kind: "history" } | { kind: "saved" };
@@ -85,6 +89,10 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
   const { confirm, dialog } = useConfirm();
   const editor = useRef<SqlEditorHandle>(null);
   const [hasSelection, setHasSelection] = useState(false);
+  // Placeholder values, kept for the tab in memory only (like the query text).
+  const [paramValues, setParamValues] = useState<Record<string, string | null>>({});
+  /** A run waiting for placeholder values from the parameter bar. */
+  const [pending, setPending] = useState<{ statements: string[]; plan: boolean; names: string[] } | null>(null);
   const [runs, setRuns] = useState<Run[]>([]);
   const [panel, setPanel] = useState<Panel>({ kind: "result", index: 0 });
   const [running, setRunning] = useState(false);
@@ -128,7 +136,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
     if (panel.kind === "saved") loadSaved();
   }, [panel.kind, loadHistory, loadSaved]);
 
-  const execute = async (statements: string[], plan = false, maxRows?: number) => {
+  const execute = async (statements: string[], plan = false, maxRows?: number, values: Record<string, string | null> = paramValues) => {
     if (running || !statements.length) return;
     setRunning(true);
     setCollapsed(false);
@@ -143,11 +151,13 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
       const text = plan ? `${prefix}${stmt}` : stmt;
       const started = performance.now();
       let run: Run;
+      const names = placeholders(stmt, client.engine);
+      const params = names.length ? names.map((name) => ({ name, value: name in values ? values[name] : "" })) : undefined;
       try {
-        const result = await queryWithConfirm<ResultSet>(client, text, confirm, maxRows);
-        run = { sql: stmt, db: ranOn, ok: true, result, plan };
+        const result = await queryWithConfirm<ResultSet>(client, text, confirm, { maxRows, params });
+        run = { sql: stmt, db: ranOn, ok: true, result, plan, params };
       } catch (e) {
-        run = { sql: stmt, db: ranOn, ok: false, error: asApiError(e).message, plan };
+        run = { sql: stmt, db: ranOn, ok: false, error: asApiError(e).message, plan, params };
       }
       out.push(run);
       setRuns([...out]);
@@ -178,15 +188,33 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
   const formats = exportFormats(client);
   const exportName = (sql: string) => `query-${firstWord(sql).toLowerCase() || "result"}-${new Date().toISOString().slice(0, 10)}`;
 
+  /**
+   * Run, asking for placeholder values first: the parameter bar opens for new
+   * names, and running again with the bar open uses its values.
+   */
+  const start = (statements: string[], plan = false) => {
+    if (!statements.length) return;
+    const names = [...new Set(statements.flatMap((s) => placeholders(s, client.engine)))];
+    if (!names.length) {
+      setPending(null);
+      return execute(statements, plan);
+    }
+    if (pending && pending.names.join("\u0000") === names.join("\u0000")) {
+      setPending({ statements, plan, names });
+      return execute(statements, plan);
+    }
+    setPending({ statements, plan, names });
+  };
   const runCurrent = () => {
     const text = editor.current?.currentText() ?? "";
-    if (text) execute([text]);
+    if (text) start([text]);
   };
-  const runAll = () => execute(splitStatements(sql).map((s) => s.text));
+  const runAll = () => start(splitStatements(sql).map((s) => s.text));
   const explain = () => {
     const text = editor.current?.currentText() ?? "";
-    if (text) execute([text], true);
+    if (text) start([text], true);
   };
+  const fromParams = (ps?: QueryParam[]) => Object.fromEntries((ps ?? []).map((p) => [p.name, p.value]));
   const cancel = () => {
     cancelled.current = true;
     client.cancel();
@@ -332,6 +360,17 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
           placeholder="Write SQL…  ⌘↵ run · ⌘⇧↵ run all · ⌘E explain · ⌃Space complete"
         />
       </div>
+      {pending && (
+        <ParamBar
+          names={pending.names}
+          engine={client.engine}
+          values={paramValues}
+          running={running}
+          onChange={setParamValues}
+          onRun={() => execute(pending.statements, pending.plan)}
+          onClose={() => setPending(null)}
+        />
+      )}
       {!collapsed && <Splitter state={editorHeight} label="Resize editor" axis="y" />}
 
       <div className="panel-tabs">
@@ -357,7 +396,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
           </span>
         )}
         {current?.result && !collapsed && !current.plan && current.result.truncated && current.result.rows.length < MAX_QUERY_ROWS && (
-          <button className="more-btn" disabled={running} onClick={() => execute([current.sql], false, MAX_QUERY_ROWS)} title="Run this statement again, keeping up to 50,000 rows">
+          <button className="more-btn" disabled={running} onClick={() => execute([current.sql], false, MAX_QUERY_ROWS, fromParams(current.params))} title="Run this statement again, keeping up to 50,000 rows">
             Load up to 50,000
           </button>
         )}
@@ -366,7 +405,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
             x={exporter}
             formats={formats}
             label="Export all"
-            onExport={(f) => exporter.start({ op: "exportQuery", text: current.sql }, f, exportName(current.sql))}
+            onExport={(f) => exporter.start({ op: "exportQuery", text: current.sql, params: current.params }, f, exportName(current.sql))}
           />
         )}
         <button className={`icon-btn sm${showRow ? " on" : ""}`} onClick={() => setShowRow(!showRow)} aria-pressed={showRow} aria-label="Row details" title="Row details (⌘I)">
