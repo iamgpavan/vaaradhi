@@ -168,6 +168,11 @@ export const api = {
   /** Stream a whole result into a new file in Downloads; Touch ID first for production. */
   exportRows: (sessionId: string, op: ExportOp, format: ExportFormat, name: string, onProgress: Channel<ExportProgress>) =>
     invoke<Exported>("export_rows", { sessionId, op, format, name, onProgress }),
+  /** Hand an import file's bytes to the backend; returns an id for `importRows`. */
+  importStage: (bytes: Uint8Array) => invoke<string>("import_stage", bytes),
+  /** Write a staged file into a table or collection (writable sessions only). */
+  importRows: (sessionId: string, staged: string, op: Record<string, unknown>, spec: Record<string, unknown>, onProgress: Channel<{ rows: number }>) =>
+    invoke<{ inserted: number; error?: string }>("import_rows", { sessionId, staged, op, spec, onProgress }),
   listProfiles: () => invoke<Profile[]>("list_profiles"),
   saveProfile: (profile: Profile, secrets?: SecretsInput) =>
     invoke<Profile>("save_profile", { profile, secrets }),

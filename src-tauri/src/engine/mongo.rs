@@ -322,6 +322,76 @@ pub async fn export_find(
     Ok(())
 }
 
+/// Insert documents in ordered batches of 1,000. Not one transaction (large imports
+/// would exceed MongoDB's transaction time and size limits): on failure, the
+/// documents before it stay, and the reply says how many.
+pub async fn import(
+    c: &Client,
+    db: &str,
+    collection: &str,
+    data: &crate::row_reader::Import,
+) -> AppResult<Json> {
+    let coll = c.database(db).collection::<Document>(collection);
+    let mut batch = Vec::with_capacity(1000);
+    let mut done = 0u64;
+    let flush = async |batch: &mut Vec<Document>, done: &mut u64| -> Result<(), String> {
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let size = batch.len() as u64;
+        match coll.insert_many(std::mem::take(batch)).ordered(true).await {
+            Ok(_) => {
+                *done += size;
+                Ok(())
+            }
+            Err(e) => {
+                // Ordered inserts stop at the first failure; count what went in.
+                if let mongodb::error::ErrorKind::InsertMany(f) = e.kind.as_ref()
+                    && let Some(first) = f
+                        .write_errors
+                        .as_ref()
+                        .and_then(|w| w.iter().map(|x| x.index).min())
+                {
+                    *done += first as u64;
+                }
+                Err(mongo_err(e).to_string())
+            }
+        }
+    };
+    let mut failure = None;
+    for (i, d) in data.documents()?.enumerate() {
+        let doc = d.and_then(|j| match Bson::try_from(j) {
+            Ok(Bson::Document(d)) => Ok(d),
+            _ => Err(AppError::Invalid("every record must be a JSON object")),
+        });
+        match doc {
+            Ok(d) => batch.push(d),
+            Err(e) => {
+                failure = Some(format!("record {}: {e}", i + 1));
+                break;
+            }
+        }
+        if batch.len() == 1000 {
+            if let Err(e) = flush(&mut batch, &mut done).await {
+                failure = Some(e);
+                break;
+            }
+            data.progress(done, false);
+        }
+    }
+    if failure.is_none()
+        && let Err(e) = flush(&mut batch, &mut done).await
+    {
+        failure = Some(e);
+    }
+    data.progress(done, true);
+    match failure {
+        None => Ok(json!({ "inserted": done })),
+        Some(e) if done == 0 => Err(AppError::Connection(e)),
+        Some(e) => Ok(json!({ "inserted": done, "error": e, "atomic": false })),
+    }
+}
+
 /// Stages that write. Rejected anywhere in a pipeline, so aggregation stays read-only.
 const WRITE_STAGES: &[&str] = &["$out", "$merge"];
 
@@ -578,6 +648,17 @@ impl Driver for MongoDriver {
         Canceller::Abort {
             breaks_session: false,
         }
+    }
+
+    async fn import(&mut self, op: Json, data: &super::driver::ImportData) -> AppResult<Json> {
+        super::driver::import_allowed(self.profile.read_only)?;
+        #[derive(Deserialize)]
+        struct Target {
+            db: String,
+            collection: String,
+        }
+        let t: Target = parse_op(op)?;
+        import(&self.client, &t.db, &t.collection, data).await
     }
 
     async fn export(&mut self, op: Json, sink: &Sink) -> AppResult<()> {

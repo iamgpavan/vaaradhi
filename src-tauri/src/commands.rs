@@ -11,6 +11,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::engine::Secrets;
+use crate::engine::driver::ImportData;
 use crate::engine::redis_live::{self, LiveEvent, LiveSpec};
 use crate::error::{AppError, AppResult};
 use crate::history::{self, Entry, NewEntry, Saved};
@@ -50,6 +51,8 @@ pub struct AppState {
     pub auth_flight: tokio::sync::Mutex<()>,
     /// Throttles `unlock_writes` prompts.
     pub unlocks: Mutex<RateLimit>,
+    /// Import files handed over by the UI, waiting for `import_rows` (memory only).
+    pub staged: Mutex<HashMap<Uuid, (std::time::Instant, Vec<u8>)>>,
 }
 
 /// Production secrets are read only after the device owner authenticates;
@@ -622,7 +625,7 @@ async fn open(
 
 #[tauri::command]
 pub async fn session_call(state: State<'_, AppState>, session_id: Uuid, op: Op) -> AppResult<Json> {
-    call_session(&state, session_id, op, None).await
+    call_session(&state, session_id, op, None, None).await
 }
 
 /// Send one op to a session and wait for its reply. `sink` receives an export's rows.
@@ -631,6 +634,7 @@ async fn call_session(
     session_id: Uuid,
     op: Op,
     sink: Option<Sink>,
+    source: Option<ImportData>,
 ) -> AppResult<Json> {
     let (tx, profile_id) = {
         let mut sessions = lock(&state.sessions)?;
@@ -665,6 +669,7 @@ async fn call_session(
         op,
         secrets,
         sink,
+        source,
         reply,
     }) {
         Err(_) => Err(lost()),
@@ -724,7 +729,7 @@ pub async fn export_rows(
             let _ = on_progress.send(p);
         })
         .into_sink();
-    let res = call_session(&state, session_id, op, Some(sink.clone()))
+    let res = call_session(&state, session_id, op, Some(sink.clone()), None)
         .await
         .and_then(|_| row_writer::lock(&sink).finish());
     match res {
@@ -885,6 +890,65 @@ pub fn saved_delete(state: State<AppState>, id: Uuid) -> AppResult<()> {
 
 /// Save an exported image (raw body) to ~/Downloads. The `x-file-name` header
 /// is only a suggestion: `export::save` sanitises it and never overwrites.
+/// Staged import files expire after this long, and may total at most this much.
+const STAGE_TTL: Duration = Duration::from_secs(10 * 60);
+const STAGE_MAX_TOTAL: usize = 512 << 20;
+
+/// Hand over an import file (raw body). Returns an id for `import_rows`. The
+/// backend never opens a path the UI names; the bytes come from the file picker.
+#[tauri::command]
+pub fn import_stage(state: State<AppState>, request: tauri::ipc::Request<'_>) -> AppResult<Uuid> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(AppError::Invalid("expected file bytes"));
+    };
+    if bytes.len() > crate::row_reader::MAX_BYTES {
+        return Err(AppError::Invalid("import files are limited to 256 MB"));
+    }
+    let now = std::time::Instant::now();
+    let mut staged = lock(&state.staged)?;
+    staged.retain(|_, (at, _)| now.duration_since(*at) < STAGE_TTL);
+    if staged.values().map(|(_, b)| b.len()).sum::<usize>() + bytes.len() > STAGE_MAX_TOTAL {
+        return Err(AppError::Invalid(
+            "too many imports waiting; finish or cancel one first",
+        ));
+    }
+    let id = Uuid::new_v4();
+    staged.insert(id, (now, bytes.clone()));
+    Ok(id)
+}
+
+/// Write a staged file into a table or collection (`op` is `importRows` with its
+/// target). Writable sessions only; SQL engines do it all in one transaction.
+/// Progress arrives on `on_progress`; cancel with the session's `cancel` op.
+#[tauri::command]
+pub async fn import_rows(
+    state: State<'_, AppState>,
+    session_id: Uuid,
+    staged: Uuid,
+    op: Op,
+    spec: crate::row_reader::Spec,
+    on_progress: tauri::ipc::Channel<crate::row_reader::Progress>,
+) -> AppResult<Json> {
+    if !op.is_import() {
+        return Err(AppError::Invalid("not an import"));
+    }
+    let bytes = lock(&state.staged)?
+        .remove(&staged)
+        .map(|(_, b)| b)
+        .ok_or(AppError::Invalid("the import file is gone; pick it again"))?;
+    let data = crate::row_reader::Import::new(bytes, spec)?.on_progress(move |p| {
+        let _ = on_progress.send(p);
+    });
+    call_session(
+        &state,
+        session_id,
+        op,
+        None,
+        Some(std::sync::Arc::new(data)),
+    )
+    .await
+}
+
 #[tauri::command]
 pub fn export_file(request: tauri::ipc::Request<'_>) -> AppResult<String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
@@ -997,6 +1061,7 @@ mod idle_tests {
             auth: Mutex::new(crate::auth::Gate::default()),
             auth_flight: tokio::sync::Mutex::new(()),
             unlocks: Mutex::new(RateLimit::for_unlocks()),
+            staged: Mutex::new(HashMap::new()),
         }
     }
 

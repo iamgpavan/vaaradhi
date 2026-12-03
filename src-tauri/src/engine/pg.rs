@@ -589,6 +589,12 @@ impl Driver for PgDriver {
         }
     }
 
+    async fn import(&mut self, op: Json, data: &super::driver::ImportData) -> AppResult<Json> {
+        super::driver::import_allowed(self.profile.read_only)?;
+        let t: super::driver::ImportTable = parse_op(op)?;
+        pg_table::import(&self.client, &t.schema, &t.table, data).await
+    }
+
     async fn export(&mut self, op: Json, sink: &Sink) -> AppResult<()> {
         let c = &self.client;
         match parse_op(op)? {

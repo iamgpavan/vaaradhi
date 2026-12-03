@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Eye, FilePlus2, Gauge, Loader2, Network, Pencil, Play, Plus, Search, SlidersHorizontal, Trash2, Undo2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Eye, FilePlus2, FileUp, Gauge, Loader2, Network, Pencil, Play, Plus, Search, SlidersHorizontal, Trash2, Undo2, X } from "lucide-react";
 import type { MenuItem } from "../ContextMenu";
 import { asApiError, type TreeNode } from "../api";
 import { DataGrid, type ColumnWidths, type SortKey } from "../grid/DataGrid";
@@ -15,6 +15,7 @@ import {
   type MongoStaged,
 } from "../mongo/edits";
 import { useConfirm } from "../useConfirm";
+import { ImportDialog } from "../ImportDialog";
 import { FilterBar } from "../pg/FilterBar";
 import { OverviewDoc } from "../pg/OverviewDoc";
 import { Splitter } from "../Splitter";
@@ -321,6 +322,7 @@ export function Documents({
   const [saveMsg, setSaveMsg] = useState<{ text: string; error?: boolean }>();
   const loaded = result?.documents ?? [];
   const writable = !client.readOnly;
+  const [importing, setImporting] = useState(false);
   const count = changeCount(staged);
   const nIns = staged.inserts.length;
   const viewDocs = useMemo(() => [...staged.inserts, ...loaded.map((d, i) => applied(d, staged.updates[i]))], [staged, loaded]);
@@ -509,6 +511,11 @@ export function Documents({
             <FilePlus2 size={14} />
           </button>
         )}
+        {writable && (
+          <button className="icon-btn" onClick={() => setImporting(true)} aria-label="Import documents" title="Import documents from a CSV or JSON file">
+            <FileUp size={14} />
+          </button>
+        )}
         <button className={`icon-btn${builder ? " on" : ""}`} onClick={() => setBuilder(!builder)} aria-pressed={builder} aria-label="Filter builder" title="Build a filter from fields">
           <SlidersHorizontal size={14} />
         </button>
@@ -557,6 +564,9 @@ export function Documents({
         <GridSkeleton label="Loading documents…" />
       )}
       {dialog}
+      {importing && (
+        <ImportDialog client={client} target={{ kind: "collection", db: target.db, collection: target.collection }} onClose={() => setImporting(false)} onImported={() => void find({ skip })} />
+      )}
       {editor && <DocEditor title={editor.title} doc={editor.doc} lockedId={editor.lockedId} onApply={editor.apply} onClose={() => setEditor(undefined)} />}
       {saveMsg && !count && (
         <div className={`edit-bar${saveMsg.error ? "" : " saved"}`} role="status">

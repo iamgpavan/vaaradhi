@@ -233,6 +233,73 @@ pub async fn export(c: &Client, q: &RowsQuery, sink: &crate::row_writer::Sink) -
     .await
 }
 
+/// Import rows with `COPY … FROM STDIN` (text format) inside one transaction:
+/// all rows or none. Columns are checked against the catalog and quoted.
+pub async fn import(
+    c: &Client,
+    schema: &str,
+    table: &str,
+    data: &crate::row_reader::Import,
+) -> AppResult<Json> {
+    use futures_util::SinkExt;
+    let mapped = data.columns();
+    let cols = columns(c, schema, table).await?;
+    super::driver::check_import_columns(&mapped, &cols)?;
+    let list = mapped
+        .iter()
+        .map(|c| quote_ident(c))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!("COPY {} ({list}) FROM STDIN", qualified(schema, table));
+    c.batch_execute("BEGIN").await.map_err(pg_err)?;
+    let res = async {
+        let sink = c
+            .copy_in::<_, std::io::Cursor<Vec<u8>>>(&sql)
+            .await
+            .map_err(pg_err)?;
+        let mut sink = std::pin::pin!(sink);
+        let mut buf = String::with_capacity(1 << 20);
+        let mut n = 0u64;
+        for row in data.rows()? {
+            let row = row?;
+            for (i, v) in row.iter().enumerate() {
+                if i > 0 {
+                    buf.push('\t');
+                }
+                crate::row_reader::copy_field(&mut buf, v.as_deref());
+            }
+            buf.push('\n');
+            n += 1;
+            if buf.len() >= 1 << 20 {
+                let chunk = std::mem::replace(&mut buf, String::with_capacity(1 << 20));
+                sink.send(std::io::Cursor::new(chunk.into_bytes()))
+                    .await
+                    .map_err(pg_err)?;
+                data.progress(n, false);
+            }
+        }
+        if !buf.is_empty() {
+            sink.send(std::io::Cursor::new(buf.into_bytes()))
+                .await
+                .map_err(pg_err)?;
+        }
+        let written = sink.as_mut().finish().await.map_err(pg_err)?;
+        data.progress(n, true);
+        Ok::<_, AppError>(written)
+    }
+    .await;
+    match res {
+        Ok(n) => {
+            c.batch_execute("COMMIT").await.map_err(pg_err)?;
+            Ok(json!({ "inserted": n }))
+        }
+        Err(e) => {
+            let _ = c.batch_execute("ROLLBACK").await;
+            Err(e)
+        }
+    }
+}
+
 /// Row count: planner estimate when unfiltered, otherwise an exact count capped at 3s.
 async fn count(
     c: &Client,

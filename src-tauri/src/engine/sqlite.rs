@@ -442,6 +442,54 @@ pub async fn export_table(c: &Conn, q: RowsQuery, sink: &Sink) -> AppResult<()> 
     .await
 }
 
+/// Import rows with one prepared INSERT inside a transaction: all or none.
+/// Errors name the record that failed.
+pub async fn import(
+    c: &Conn,
+    schema: String,
+    table: String,
+    data: super::driver::ImportData,
+) -> AppResult<Json> {
+    c.run(move |db| {
+        let mapped = data.columns();
+        let cols = columns(db, &schema, &table)?;
+        super::driver::check_import_columns(&mapped, &cols)?;
+        let sql = format!(
+            "INSERT INTO {}.{} ({}) VALUES ({})",
+            quote(&schema),
+            quote(&table),
+            mapped
+                .iter()
+                .map(|c| quote(c))
+                .collect::<Vec<_>>()
+                .join(", "),
+            (1..=mapped.len())
+                .map(|i| format!("?{i}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let tx = db.unchecked_transaction().map_err(err)?;
+        let mut n = 0u64;
+        {
+            let mut st = tx.prepare(&sql).map_err(err)?;
+            for row in data.rows()? {
+                let row = row?;
+                n += 1;
+                st.execute(params_from_iter(row.iter()))
+                    .map_err(|e| match err(e) {
+                        AppError::Connection(m) => AppError::Connection(format!("row {n}: {m}")),
+                        other => other,
+                    })?;
+                data.progress(n, false);
+            }
+        }
+        tx.commit().map_err(err)?;
+        data.progress(n, true);
+        Ok(json!({ "inserted": n }))
+    })
+    .await
+}
+
 /// Placeholders rewritten to `?` with their values in order (none without params).
 fn bound(
     sql: &str,
@@ -605,6 +653,12 @@ impl Driver for SqliteDriver {
     fn canceller(&self) -> Canceller {
         let handle = self.conn.interrupt_handle();
         Canceller::Interrupt(Box::new(move || handle.interrupt()))
+    }
+
+    /// Read-only profiles open the file read-only, so SQLite refuses there too.
+    async fn import(&mut self, op: Json, data: &super::driver::ImportData) -> AppResult<Json> {
+        let t: super::driver::ImportTable = parse_op(op)?;
+        import(&self.conn, t.schema, t.table, data.clone()).await
     }
 
     async fn export(&mut self, op: Json, sink: &Sink) -> AppResult<()> {

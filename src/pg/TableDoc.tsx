@@ -1,6 +1,6 @@
 import { WriteLock, GridSkeleton } from "../ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Loader2, PanelRight, Plus, RefreshCw, Rows3, TableProperties } from "lucide-react";
+import { ChevronLeft, ChevronRight, FileUp, Loader2, PanelRight, Plus, RefreshCw, Rows3, TableProperties } from "lucide-react";
 import { asApiError } from "../api";
 import type { MenuItem } from "../ContextMenu";
 import {
@@ -16,6 +16,7 @@ import type { SessionClient } from "../session";
 import { FilterBar, type AppliedFilters } from "./FilterBar";
 import { EMPTY_FILTER_STATE, isActive, type FilterState } from "./filters";
 import { StructureView } from "./StructureView";
+import { ImportDialog } from "../ImportDialog";
 import { ExportAllButton, ExportStatus, exportFormats, useExport } from "../useExport";
 
 interface Rows {
@@ -136,6 +137,7 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
 
   // Editing needs a writable session and a primary key to address rows.
   const editable = !client.readOnly && !!pk?.length && !!data && !error;
+  const [importing, setImporting] = useState(false);
   const names = useMemo(() => data?.columns.map((c) => c.name) ?? [], [data]);
   const nIns = staged.inserts.length;
   const viewRows = useMemo<Cell[][]>(() => {
@@ -246,6 +248,14 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
   return (
     <div className="doc">
       {dialog}
+      {importing && data && (
+        <ImportDialog
+          client={client}
+          target={{ kind: "table", schema, table, columns: data.columns }}
+          onClose={() => setImporting(false)}
+          onImported={() => void load()}
+        />
+      )}
       {mode === "structure" ? (
         <>
           <div className="doc-toolbar compact">
@@ -266,6 +276,11 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
                 {editable && (
                   <button className="icon-btn" onClick={() => (setStaged((s) => addInsert(s)), setSelected(0))} title="Add row" aria-label="Add row">
                     <Plus size={14} />
+                  </button>
+                )}
+                {!client.readOnly && data && !error && (
+                  <button className="icon-btn" onClick={() => setImporting(true)} title="Import rows from a CSV or JSON file" aria-label="Import rows">
+                    <FileUp size={14} />
                   </button>
                 )}
                 <ExportAllButton

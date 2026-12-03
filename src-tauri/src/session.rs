@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value as Json, json};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::engine::driver::{Canceller, Driver, Sink, parse_op};
+use crate::engine::driver::{Canceller, Driver, ImportData, Sink, parse_op};
 use crate::engine::{self, Secrets, scrub};
 use crate::error::{AppError, AppResult};
 use crate::profiles::Profile;
@@ -44,6 +44,11 @@ impl Op {
         self.name() == "useDatabase"
     }
 
+    /// Ops that read an import file.
+    pub fn is_import(&self) -> bool {
+        self.name() == "importRows"
+    }
+
     /// Ops that stream rows into an export sink.
     pub fn is_export(&self) -> bool {
         matches!(self.name(), "exportQuery" | "exportTable" | "exportFind")
@@ -62,6 +67,8 @@ pub struct Request {
     pub secrets: Option<Secrets>,
     /// Where an export op writes its rows; `None` for every other op.
     pub sink: Option<Sink>,
+    /// The file an import op reads; `None` for every other op.
+    pub source: Option<ImportData>,
     pub reply: oneshot::Sender<AppResult<Json>>,
 }
 
@@ -166,7 +173,7 @@ async fn run(sh: Rc<Shared>, req: Request) {
     let reply: Reply = Rc::new(RefCell::new(Some(req.reply)));
     let mut driver = sh.driver.lock().await;
     let canceller = driver.canceller();
-    let limit = if req.op.is_export() {
+    let limit = if req.op.is_export() || req.op.is_import() {
         EXPORT_TIMEOUT
     } else {
         OP_TIMEOUT
@@ -177,6 +184,7 @@ async fn run(sh: Rc<Shared>, req: Request) {
         req.op,
         req.secrets,
         req.sink,
+        req.source,
     ));
     *sh.inflight.borrow_mut() = Some(InFlight {
         reply: reply.clone(),
@@ -203,7 +211,12 @@ async fn dispatch(
     op: Op,
     secrets: Option<Secrets>,
     sink: Option<Sink>,
+    source: Option<ImportData>,
 ) -> AppResult<Json> {
+    if op.is_import() {
+        let data = source.ok_or(AppError::Invalid("import needs a file"))?;
+        return d.import(op.0, &data).await;
+    }
     if op.is_export() {
         let sink = sink.ok_or(AppError::Invalid("export needs a file"))?;
         d.export(op.0, &sink).await?;
@@ -300,7 +313,7 @@ mod live {
     }
 
     async fn handle(c: &mut Conn, p: &Profile, op: Json) -> AppResult<Json> {
-        dispatch(&mut **c, p.read_only, op.into(), None, None).await
+        dispatch(&mut **c, p.read_only, op.into(), None, None, None).await
     }
 
     fn q(text: &str) -> Json {
@@ -336,7 +349,15 @@ mod live {
         }
         let buf = Buf::default();
         let sink = crate::row_writer::RowWriter::new(Box::new(buf.clone()), format).into_sink();
-        dispatch(&mut **c, p.read_only, op.into(), None, Some(sink.clone())).await?;
+        dispatch(
+            &mut **c,
+            p.read_only,
+            op.into(),
+            None,
+            Some(sink.clone()),
+            None,
+        )
+        .await?;
         let progress = crate::row_writer::lock(&sink).finish()?;
         let text = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
         Ok((text, progress))
@@ -462,6 +483,156 @@ mod live {
             assert!(err.to_string().contains("one statement"), "{err}");
         })
         .await;
+    }
+
+    async fn import_file(
+        c: &mut Conn,
+        p: &Profile,
+        op: Json,
+        file: &str,
+        spec: Json,
+    ) -> AppResult<Json> {
+        let data = crate::row_reader::Import::new(
+            file.as_bytes().to_vec(),
+            serde_json::from_value(spec).unwrap(),
+        )?;
+        dispatch(
+            &mut **c,
+            p.read_only,
+            op.into(),
+            None,
+            None,
+            Some(std::sync::Arc::new(data)),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn postgres_import_copy() {
+        let mut p = pg();
+        p.read_only = false;
+        with(p, |mut c, p| async move {
+            let t = format!("import_{}", uuid::Uuid::new_v4().simple());
+            handle(&mut c, &p, json!({ "op": "query", "text": format!("create table public.{t} (id int primary key, label text not null, note text, at date)") }))
+                .await
+                .unwrap();
+            let op = json!({ "op": "importRows", "schema": "public", "table": t });
+            let spec = json!({ "format": "csv", "emptyIsNull": true, "mapping": [
+                { "column": "id", "source": "id" }, { "column": "label", "source": "label" },
+                { "column": "note", "source": "note" }, { "column": "at", "source": "at" }] });
+            let mut csv = String::from("id,label,note,at\n");
+            for i in 1..=20_000 {
+                csv.push_str(&format!("{i},\"tab\there \\ back, {i}\",,2024-01-02\n"));
+            }
+            let r = import_file(&mut c, &p, op.clone(), &csv, spec.clone()).await.unwrap();
+            assert_eq!(r["inserted"], 20_000);
+            let r = handle(&mut c, &p, q(&format!("select count(*), count(note), max(at)::text, min(label) from public.{t}"))).await.unwrap();
+            assert_eq!(r["rows"][0], json!(["20000", "0", "2024-01-02", "tab\there \\ back, 1"]));
+
+            // A bad value rolls the whole COPY back.
+            let err = import_file(&mut c, &p, op.clone(), "id,label,note,at\n90001,x,,2024-01-02\n90002,y,,not a date\n", spec.clone())
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("date"), "{err}");
+            let r = handle(&mut c, &p, q(&format!("select count(*) from public.{t}"))).await.unwrap();
+            assert_eq!(r["rows"][0][0], "20000");
+            // The session is still usable (the failed transaction was ended).
+            handle(&mut c, &p, q("select 1")).await.unwrap();
+
+            handle(&mut c, &p, json!({ "op": "query", "text": format!("drop table public.{t}"), "confirmed": true }))
+                .await
+                .unwrap();
+        })
+        .await;
+
+        // Read-only sessions refuse imports.
+        with(pg(), |mut c, p| async move {
+            let err = import_file(
+                &mut c,
+                &p,
+                json!({ "op": "importRows", "schema": "public", "table": "x" }),
+                "a\n",
+                json!({ "format": "csv", "mapping": [{ "column": "a", "source": 0 }] }),
+            )
+            .await
+            .unwrap_err();
+            assert!(err.to_string().contains("unlock writes"), "{err}");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn mongo_import_documents() {
+        let coll = format!("import_{}", uuid::Uuid::new_v4().simple());
+        let mut p = local(Engine::Mongo, 27017, None, None);
+        p.read_only = false;
+        let c2 = coll.clone();
+        with(p, |mut c, p| async move {
+            let op = json!({ "op": "importRows", "db": "vaaradhi_test", "collection": c2 });
+            let mut nd = String::new();
+            for i in 0..2500 {
+                nd.push_str(&format!(
+                    "{{\"_id\": {i}, \"at\": {{\"$date\": \"2024-01-02T00:00:00Z\"}}}}\n"
+                ));
+            }
+            let r = import_file(&mut c, &p, op.clone(), &nd, json!({ "format": "json" }))
+                .await
+                .unwrap();
+            assert_eq!(r["inserted"], 2500);
+            // A duplicate _id stops the ordered insert; earlier documents stay and are counted.
+            let r = import_file(
+                &mut c,
+                &p,
+                op.clone(),
+                r#"[{"_id": 9000}, {"_id": 9001}, {"_id": 1}, {"_id": 9002}]"#,
+                json!({ "format": "json" }),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["inserted"], 2);
+            assert!(
+                r["error"]
+                    .as_str()
+                    .unwrap()
+                    .to_lowercase()
+                    .contains("duplicate"),
+                "{r}"
+            );
+            // CSV becomes string fields named by the mapping.
+            let r = import_file(
+                &mut c,
+                &p,
+                op,
+                "n,name\n7,seven\n",
+                json!({ "format": "csv", "mapping": [{ "column": "name", "source": "name" }] }),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["inserted"], 1);
+        })
+        .await;
+        let direct = mongodb::Client::with_uri_str("mongodb://127.0.0.1:27017")
+            .await
+            .unwrap();
+        let raw = direct
+            .database("vaaradhi_test")
+            .collection::<mongodb::bson::Document>(&coll);
+        assert_eq!(
+            raw.count_documents(mongodb::bson::doc! {}).await.unwrap(),
+            2503
+        );
+        let d = raw
+            .find_one(mongodb::bson::doc! { "_id": 0 })
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            d.get("at"),
+            Some(mongodb::bson::Bson::DateTime(_))
+        ));
+        raw.drop().await.unwrap();
     }
 
     #[tokio::test]
@@ -1136,6 +1307,7 @@ mod live {
                 op: op.into(),
                 secrets: None,
                 sink: None,
+                source: None,
                 reply,
             })
             .unwrap();

@@ -104,6 +104,7 @@ fn state(dir: &std::path::Path) -> AppState {
         auth: Mutex::new(crate::auth::Gate::default()),
         auth_flight: tokio::sync::Mutex::new(()),
         unlocks: Mutex::new(crate::commands::RateLimit::for_unlocks()),
+        staged: Mutex::new(HashMap::new()),
     }
 }
 
@@ -148,6 +149,7 @@ async fn ping(tx: &session::SessionTx) -> serde_json::Value {
         op: serde_json::json!({ "op": "query", "text": "PING" }).into(),
         secrets: None,
         sink: None,
+        source: None,
         reply,
     })
     .unwrap();

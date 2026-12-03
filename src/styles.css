@@ -1311,3 +1311,12 @@ tr.diff-removed { background: var(--danger-soft); }
 tr.diff-removed .diff-mark { color: var(--danger); }
 td.diff-cell { background: var(--accent-soft); }
 .diff-old { color: var(--danger); margin-right: 6px; opacity: 0.8; }
+
+/* Import dialog. */
+.import-sheet { width: min(720px, 100%); }
+.import-file { display: flex; align-items: center; gap: 10px; }
+.import-options { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: var(--fs-sm); }
+.import-options label { display: inline-flex; align-items: center; gap: 6px; }
+.import-map td, .import-map th { font-size: var(--fs-sm); }
+.import-map select { max-width: 220px; }
+.status.ok { color: var(--ok); }

@@ -12,6 +12,7 @@ use serde_json::Value as Json;
 
 use super::Secrets;
 use crate::error::{AppError, AppResult};
+pub use crate::row_reader::Data as ImportData;
 pub use crate::row_writer::Sink;
 
 /// A live, connected database. Runs inside the session's single-threaded
@@ -50,6 +51,12 @@ pub trait Driver {
     /// Exports never write, whatever the profile allows: each engine runs them
     /// read-only (a read-only transaction, a read-only statement, or a find).
     async fn export(&mut self, _op: Json, _sink: &Sink) -> AppResult<()> {
+        Err(unsupported())
+    }
+
+    /// Write every record of `data` into a table or collection (`importRows`).
+    /// Writable sessions only. SQL engines do it in one transaction.
+    async fn import(&mut self, _op: Json, _data: &ImportData) -> AppResult<Json> {
         Err(unsupported())
     }
 }
@@ -92,6 +99,41 @@ pub fn kill_allowed(read_only: bool) -> AppResult<()> {
     } else {
         Ok(())
     }
+}
+
+/// Imports change data, so read-only sessions refuse them.
+pub fn import_allowed(read_only: bool) -> AppResult<()> {
+    if read_only {
+        Err(AppError::Invalid(
+            "read-only connection: unlock writes to import",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// Target of an import into a relational table.
+#[derive(serde::Deserialize)]
+pub struct ImportTable {
+    pub schema: String,
+    pub table: String,
+}
+
+/// Check the mapped columns exist in the table (from the catalog) and are distinct.
+pub fn check_import_columns(mapped: &[String], table: &[super::sqlgen::Column]) -> AppResult<()> {
+    if mapped.is_empty() {
+        return Err(AppError::Invalid("map at least one column"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for m in mapped {
+        if !table.iter().any(|c| &c.name == m) {
+            return Err(AppError::Invalid("a mapped column is not in the table"));
+        }
+        if !seen.insert(m) {
+            return Err(AppError::Invalid("a column is mapped twice"));
+        }
+    }
+    Ok(())
 }
 
 /// Export requests shared by the relational engines. No row limit applies.

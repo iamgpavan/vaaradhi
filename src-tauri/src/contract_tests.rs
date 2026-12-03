@@ -35,6 +35,7 @@ async fn call(tx: &SessionTx, op: &Json) -> Result<Json, AppError> {
         op: op.clone().into(),
         secrets: None,
         sink: None,
+        source: None,
         reply,
     })
     .unwrap();

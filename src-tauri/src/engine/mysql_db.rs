@@ -497,6 +497,80 @@ pub async fn export_table(c: &mut Conn, q: &RowsQuery, sink: &Sink) -> AppResult
     .await
 }
 
+/// Import rows with batched multi-row INSERTs inside one transaction: all or none.
+pub async fn import(
+    c: &mut Conn,
+    schema: &str,
+    table: &str,
+    data: &crate::row_reader::Import,
+) -> AppResult<Json> {
+    let mapped = data.columns();
+    let cols = columns(c, schema, table).await?;
+    super::driver::check_import_columns(&mapped, &cols)?;
+    // MySQL allows 65,535 placeholders per statement.
+    let per = (60_000 / mapped.len()).clamp(1, 500);
+    let head = format!(
+        "INSERT INTO {}.{} ({}) VALUES ",
+        quote(schema),
+        quote(table),
+        mapped
+            .iter()
+            .map(|c| quote(c))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let tuple = format!("({})", vec!["?"; mapped.len()].join(", "));
+    c.query_drop("START TRANSACTION").await.map_err(my_err)?;
+    let res = async {
+        let (mut values, mut in_batch, mut n) = (Vec::new(), 0usize, 0u64);
+        let flush = async |c: &mut Conn,
+                           values: &mut Vec<Value>,
+                           rows: usize,
+                           first: u64|
+               -> AppResult<()> {
+            if rows == 0 {
+                return Ok(());
+            }
+            let sql = format!("{head}{}", vec![tuple.as_str(); rows].join(", "));
+            c.exec_drop(sql, std::mem::take(values))
+                .await
+                .map_err(|e| match my_err(e) {
+                    AppError::Connection(m) => AppError::Connection(format!(
+                        "rows {first}–{}: {m}",
+                        first + rows as u64 - 1
+                    )),
+                    other => other,
+                })
+        };
+        for row in data.rows()? {
+            for v in row? {
+                values.push(v.map_or(Value::NULL, Value::from));
+            }
+            in_batch += 1;
+            n += 1;
+            if in_batch == per {
+                flush(c, &mut values, in_batch, n - in_batch as u64 + 1).await?;
+                in_batch = 0;
+                data.progress(n, false);
+            }
+        }
+        flush(c, &mut values, in_batch, n - in_batch as u64 + 1).await?;
+        data.progress(n, true);
+        Ok::<_, AppError>(n)
+    }
+    .await;
+    match res {
+        Ok(n) => {
+            c.query_drop("COMMIT").await.map_err(my_err)?;
+            Ok(json!({ "inserted": n }))
+        }
+        Err(e) => {
+            let _ = c.query_drop("ROLLBACK").await;
+            Err(e)
+        }
+    }
+}
+
 /// Placeholders rewritten to `?` with their values in order; `None` without params.
 fn bound(
     sql: &str,
@@ -728,6 +802,12 @@ impl Driver for MysqlDriver {
         Canceller::Abort {
             breaks_session: true,
         }
+    }
+
+    async fn import(&mut self, op: Json, data: &super::driver::ImportData) -> AppResult<Json> {
+        super::driver::import_allowed(self.read_only)?;
+        let t: super::driver::ImportTable = parse_op(op)?;
+        import(&mut self.conn, &t.schema, &t.table, data).await
     }
 
     async fn export(&mut self, op: Json, sink: &Sink) -> AppResult<()> {

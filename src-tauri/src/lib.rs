@@ -9,6 +9,7 @@ mod history;
 mod peer;
 mod probe;
 mod profiles;
+mod row_reader;
 mod row_writer;
 mod secrets;
 mod session;
@@ -48,6 +49,7 @@ pub fn run() {
                 auth: Mutex::new(auth::Gate::default()),
                 auth_flight: tokio::sync::Mutex::new(()),
                 unlocks: Mutex::new(commands::RateLimit::for_unlocks()),
+                staged: Mutex::new(HashMap::new()),
             });
 
             // Backend-enforced idle close for production (the UI has its own timer too).
@@ -90,6 +92,8 @@ pub fn run() {
             commands::saved_delete,
             commands::export_file,
             commands::export_rows,
+            commands::import_stage,
+            commands::import_rows,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Vaaradhi");
