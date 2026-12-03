@@ -39,4 +39,4 @@ See [SECURITY.md](SECURITY.md).
 
 ## License
 
-MIT
+Apache License 2.0. Copyright 2026 Pavan Gattupalli. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

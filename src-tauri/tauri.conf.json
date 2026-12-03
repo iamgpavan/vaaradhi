@@ -54,7 +54,7 @@
     "active": true,
     "targets": ["app", "dmg"],
     "category": "DeveloperTool",
-    "copyright": "© 2026 Vaaradhi contributors. MIT License.",
+    "copyright": "© 2026 Pavan Gattupalli. Apache License 2.0.",
     "shortDescription": "Security-first client for PostgreSQL, MySQL, SQLite, Redis and MongoDB",
     "longDescription": "Vaaradhi (Telugu for bridge) connects to databases over SSH tunnels with credentials kept in the macOS Keychain, read-only production connections and no telemetry.",
     "icon": [
