@@ -9,6 +9,8 @@ mod history;
 mod peer;
 mod probe;
 mod profiles;
+#[cfg(test)]
+mod release_guard;
 mod row_reader;
 mod row_writer;
 mod secrets;

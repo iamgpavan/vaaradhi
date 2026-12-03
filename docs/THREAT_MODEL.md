@@ -39,6 +39,7 @@
 | Query text leaking to disk | Open tabs are remembered (database, table) but query text never is |
 | Accidental write / DROP on production | Prod forced read-only. "Unlock writes" is per session: a fresh Touch ID / password check (never reused) opens a separate writable session that the backend closes after 15 minutes, after which the UI reconnects read-only. Unlock prompts are limited to 5 per minute; the destructive-statement guard still applies while unlocked |
 | Malicious dependency | Lockfiles, cargo/npm audit in CI and as a gate before release signing, Dependabot, minimal dependency set |
+| Shipped protections loosened by a later change (Web Inspector in release, weaker CSP, new webview permissions) | `release_guard.rs` pins them: no `devtools` feature (release builds have no Web Inspector), the exact release CSP with no `unsafe-*`, wildcards, `blob:` or remote origins, `freezePrototype` on, no global `__TAURI__`, no asset protocol or remote IPC, hardened runtime on, one capability file with exactly two window permissions. CI and the release workflow run these tests before building, so a change fails until the guard is updated in the same review |
 | Another local user reads profiles | 0700 dir / 0600 file permissions |
 | Stolen laptop / someone at an unlocked Mac | FileVault + Keychain lock; production secrets are read only after Touch ID (or the login password), reused for 5 minutes; production sessions close after 15 idle minutes in the backend |
 
