@@ -146,7 +146,10 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
     cancelled.current = false;
     setSelected(undefined);
     const out: Run[] = [];
-    setRuns([]);
+    // Explain adds a Plan tab beside the results it explains (replacing an older
+    // plan); a normal run starts fresh.
+    const kept = plan ? runs.filter((r) => !r.plan) : [];
+    setRuns(kept);
     for (const stmt of statements) {
       if (cancelled.current) break;
       const ex = explainSyntax;
@@ -163,7 +166,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
         run = { sql: stmt, db: ranOn, ok: false, error: asApiError(e).message, plan, params };
       }
       out.push(run);
-      setRuns([...out]);
+      setRuns([...kept, ...out]);
       api
         .historyAdd({
           profileId: client.profileId,
@@ -183,7 +186,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
       onSchemaChanged?.();
     }
     const firstGrid = out.findIndex((r) => r.ok && r.result && r.result.columns.length);
-    setPanel(out.some((r) => !r.ok) || firstGrid < 0 ? { kind: "messages" } : { kind: "result", index: firstGrid });
+    setPanel(out.some((r) => !r.ok) || firstGrid < 0 ? { kind: "messages" } : { kind: "result", index: kept.length + firstGrid });
     setRunning(false);
   };
 
