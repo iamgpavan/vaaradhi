@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { UpdateBanner } from "./UpdateBanner";
 import { X } from "lucide-react";
 import { api, asApiError, type SessionInfo } from "./api";
 import { ConnectionSheet } from "./ConnectionSheet";
@@ -204,6 +205,7 @@ export default function App() {
       />
 
       <main className="main">
+        <UpdateBanner />
         {error && (
           <div className="toast error" role="alert">
             <span>{error}</span>

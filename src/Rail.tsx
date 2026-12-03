@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Droplet, House, Monitor, Moon, Pin, PinOff, Plus, Power, Square, Sun } from "lucide-react";
+import { Droplet, House, Info, Monitor, Moon, Pin, PinOff, Plus, Power, Square, Sun } from "lucide-react";
 import { applyAppearance, applyTheme, loadAppearance, loadTheme, nextTheme, type Appearance, type Theme } from "./appearance";
 import type { SessionClient } from "./session";
 import type { Profile } from "./types";
 import { EngineIcon } from "./ui";
+import { About } from "./About";
 
 export interface RailItem {
   profile: Profile;
@@ -39,6 +40,7 @@ export function Rail({ items, active, onHome, onSelect, onNew, onDisconnect, onT
     applyTheme(next);
     setTheme(next);
   };
+  const [about, setAbout] = useState(false);
   const ThemeIcon = theme === "light" ? Sun : theme === "dark" ? Moon : Monitor;
   const themeName = theme === "light" ? "Light" : theme === "dark" ? "Dark" : "System";
   return (
@@ -68,6 +70,10 @@ export function Rail({ items, active, onHome, onSelect, onNew, onDisconnect, onT
           </button>
         ))}
       </div>
+      <button className={`rail-btn ${about ? "active" : ""}`} onMouseDown={(e) => about && e.stopPropagation()} onClick={() => setAbout(!about)} title="About and updates" aria-label="About and updates">
+        <Info size={16} />
+      </button>
+      {about && <About onClose={() => setAbout(false)} />}
       <button
         className="rail-btn"
         onClick={cycleTheme}

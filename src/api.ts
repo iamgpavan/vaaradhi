@@ -58,6 +58,11 @@ export type ExportOp =
   | { op: "exportTable"; schema: string; table: string; filters?: unknown[]; any?: boolean; raw?: string | null; sort?: unknown[] }
   | { op: "exportFind"; db: string; collection: string; filter: string; sort: string };
 
+export interface UpdateCheck {
+  current: string;
+  available: { version: string; url: string; upgradeCommand: string } | null;
+}
+
 export interface ExportProgress {
   rows: number;
   bytes: number;
@@ -173,6 +178,10 @@ export const api = {
   /** Write a staged file into a table or collection (writable sessions only). */
   importRows: (sessionId: string, staged: string, op: Record<string, unknown>, spec: Record<string, unknown>, onProgress: Channel<{ rows: number }>) =>
     invoke<{ inserted: number; error?: string }>("import_rows", { sessionId, staged, op, spec, onProgress }),
+  appVersion: () => invoke<string>("app_version"),
+  /** Newest release, from GitHub. Call only when the user turned checks on or asked. */
+  checkUpdate: () => invoke<UpdateCheck>("check_update"),
+  openRelease: (url: string) => invoke<void>("open_release", { url }),
   listProfiles: () => invoke<Profile[]>("list_profiles"),
   saveProfile: (profile: Profile, secrets?: SecretsInput) =>
     invoke<Profile>("save_profile", { profile, secrets }),

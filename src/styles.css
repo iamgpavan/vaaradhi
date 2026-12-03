@@ -1320,3 +1320,11 @@ td.diff-cell { background: var(--accent-soft); }
 .import-map td, .import-map th { font-size: var(--fs-sm); }
 .import-map select { max-width: 220px; }
 .status.ok { color: var(--ok); }
+
+/* Update banner (asks once; shows a newer release). */
+.update-banner { display: flex; align-items: center; gap: 10px; flex-shrink: 0; padding: 6px 14px; border-bottom: 1px solid var(--line); background: var(--accent-soft); font-size: var(--fs-sm); }
+.update-banner > span { flex: 1; min-width: 0; }
+.update-banner code { font: 11.5px var(--font-mono); padding: 1px 5px; border-radius: var(--radius-xs); background: var(--bg); user-select: text; }
+.about-pop { position: fixed; left: 64px; bottom: 16px; z-index: 30; width: 280px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow-sheet); font-size: var(--fs-sm); }
+.about-pop h3 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+.about-pop label { display: flex; align-items: center; gap: 8px; }

@@ -950,6 +950,31 @@ pub async fn import_rows(
 }
 
 #[tauri::command]
+pub fn app_version() -> &'static str {
+    crate::update::CURRENT
+}
+
+/// Newest release in the public downloads repo. The UI calls this only when the
+/// user turned update checks on (or pressed "Check now").
+#[tauri::command]
+pub async fn check_update() -> AppResult<crate::update::Check> {
+    crate::update::check().await
+}
+
+/// Open a release page in the browser. Only pages in the downloads repo.
+#[tauri::command]
+pub fn open_release(url: String) -> AppResult<()> {
+    if !crate::update::is_release_url(&url) {
+        return Err(AppError::Invalid("not a Vaaradhi release page"));
+    }
+    std::process::Command::new("/usr/bin/open")
+        .arg(&url)
+        .status()
+        .map_err(|e| AppError::Connection(format!("could not open the browser: {e}")))?;
+    Ok(())
+}
+
+#[tauri::command]
 pub fn export_file(request: tauri::ipc::Request<'_>) -> AppResult<String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err(AppError::Invalid("expected file bytes"));

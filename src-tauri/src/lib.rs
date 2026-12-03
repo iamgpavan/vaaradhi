@@ -22,6 +22,7 @@ mod ssh_tests;
 mod tls;
 mod trusted_hosts;
 mod tunnel;
+pub mod update;
 mod vault;
 
 use std::collections::HashMap;
@@ -33,6 +34,11 @@ use commands::AppState;
 use profiles::ProfileStore;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// Terminal commands (`--version`, `update`, `--help`); `None` starts the app.
+pub fn cli() -> Option<i32> {
+    update::cli(&std::env::args().collect::<Vec<_>>())
+}
+
 pub fn run() {
     tls::install_default_provider();
     tauri::Builder::default()
@@ -96,6 +102,9 @@ pub fn run() {
             commands::export_rows,
             commands::import_stage,
             commands::import_rows,
+            commands::app_version,
+            commands::check_update,
+            commands::open_release,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Vaaradhi");
