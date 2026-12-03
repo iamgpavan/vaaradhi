@@ -14,6 +14,8 @@ export interface SqlEditorHandle {
   focus: () => void;
   /** Format the selection, or the statement at the cursor. False when nothing changed. */
   format: () => boolean;
+  /** Insert text at the cursor (replacing any selection), undoable with ⌘Z. */
+  insert: (text: string) => void;
 }
 
 interface Props {
@@ -66,6 +68,15 @@ export const SqlEditor = forwardRef<SqlEditorHandle, Props>(function SqlEditor(
     },
     focus: () => area.current?.focus(),
     format: () => formatAtCursor(),
+    insert: (text: string) => {
+      const t = area.current;
+      const s = t?.selectionStart ?? value.length;
+      const e = t?.selectionEnd ?? s;
+      // On a line of its own, so it doesn't run into the surrounding statement.
+      const before = s > 0 && value[s - 1] !== "\n" ? "\n" : "";
+      const after = e < value.length && value[e] !== "\n" ? "\n" : "";
+      replaceRange(s, e, `${before}${text}${after}`);
+    },
   }));
 
   /** Replace [from, to) with `text` through the textarea so ⌘Z undoes it. */

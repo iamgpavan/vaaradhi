@@ -152,6 +152,8 @@ export interface SavedQuery {
   profileId: string | null;
   name: string;
   sql: string;
+  /** Folder in the Saved panel; null = top level. */
+  folder?: string | null;
   updatedAt: number;
 }
 

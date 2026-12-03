@@ -1270,3 +1270,12 @@ td.mono.nowrap { white-space: nowrap; }
 .more-btn:disabled { opacity: 0.5; cursor: default; }
 .row-actions { white-space: nowrap; text-align: right; }
 .row-actions .btn + .btn { margin-left: 4px; }
+
+/* Saved panel folders and snippets. */
+.save-form input.save-folder { max-width: 180px; }
+.saved-group + .saved-group { margin-top: 4px; }
+.saved-folder { all: unset; display: flex; align-items: center; gap: 6px; width: calc(100% - 16px); height: 26px; padding: 0 8px; font-size: var(--fs-sm); font-weight: 600; color: var(--muted); cursor: default; border-radius: var(--radius-s); }
+.saved-folder:hover, .saved-folder:focus-visible { background: var(--bg-hover); }
+.saved-folder .muted { margin-left: auto; font-weight: 400; font-variant-numeric: tabular-nums; }
+.saved-edit { height: 22px; font-size: var(--fs-md); }
+.history-item.snippet code { opacity: 0.8; }

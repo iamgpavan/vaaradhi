@@ -14,6 +14,7 @@ import { DatabasePicker, type DbEntry } from "../workspace/DatabasePicker";
 import { SqlEditor, type SchemaTable, type SqlEditorHandle } from "./SqlEditor";
 import { invalidateSchema, schemaFor } from "./schemaCache";
 import { SchemaPicker } from "./SchemaPicker";
+import { SavedPanel } from "./SavedPanel";
 import { splitStatements, tokenize } from "./sql";
 import { ExportAllButton, ExportStatus, exportFormats, useExport } from "../useExport";
 
@@ -95,6 +96,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
   const [historySearch, setHistorySearch] = useState("");
   const [saved, setSaved] = useState<SavedQuery[]>([]);
   const [saving, setSaving] = useState<string | null>(null);
+  const [savingFolder, setSavingFolder] = useState("");
   const cancelled = useRef(false);
   const editorHeight = usePaneWidth(PANES.queryEditor);
   // A fresh tab offers recent and saved queries instead of an empty results area.
@@ -192,7 +194,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
 
   const saveCurrent = async (name: string) => {
     try {
-      await api.savedUpsert({ profileId: client.profileId, name, sql });
+      await api.savedUpsert({ profileId: client.profileId, name, sql, folder: savingFolder.trim() || null });
       setSaving(null);
       setPanel({ kind: "saved" });
       loadSaved();
@@ -239,6 +241,21 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
           >
             <Bookmark size={12} />
             <input autoFocus value={saving} onChange={(e) => setSaving(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setSaving(null)} placeholder="Name this query" maxLength={120} />
+            <input
+              className="save-folder"
+              value={savingFolder}
+              onChange={(e) => setSavingFolder(e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && setSaving(null)}
+              placeholder="Folder (optional)"
+              aria-label="Folder"
+              list="save-folders"
+              maxLength={60}
+            />
+            <datalist id="save-folders">
+              {[...new Set(saved.map((s) => s.folder).filter(Boolean))].map((f) => (
+                <option key={f!} value={f!} />
+              ))}
+            </datalist>
             <button className="btn primary sm" disabled={!saving.trim() || !sql.trim()}>
               Save
             </button>
@@ -467,29 +484,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
           )}
 
           {panel.kind === "saved" && (
-            <div className="history">
-              {saved.length === 0 && <div className="result-empty muted">No saved queries. Press ⌘S in the editor to save one.</div>}
-              {saved.map((s) => (
-                <div key={s.id} className="history-item saved" onClick={() => onSqlChange(s.sql)} role="button" tabIndex={0}>
-                  <Bookmark size={12} />
-                  <div className="saved-body">
-                    <b>{s.name}</b>
-                    <code>{s.sql}</code>
-                  </div>
-                  <button
-                    className="icon-btn sm"
-                    aria-label="Delete saved query"
-                    onClick={async (e) => {
-                      e.stopPropagation();
-                      await api.savedDelete(s.id).catch(() => {});
-                      loadSaved();
-                    }}
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-              ))}
-            </div>
+            <SavedPanel saved={saved} engine={client.engine} onOpen={onSqlChange} onInsert={(text) => editor.current?.insert(text)} onChanged={loadSaved} />
           )}
         </div>
         {showRow && panel.kind === "result" && current?.result && !current.plan && (

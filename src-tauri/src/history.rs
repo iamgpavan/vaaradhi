@@ -55,8 +55,28 @@ pub struct Saved {
     pub profile_id: Option<Uuid>,
     pub name: String,
     pub sql: String,
+    /// Folder shown in the Saved panel; None = top level.
+    #[serde(default)]
+    pub folder: Option<String>,
     #[serde(default)]
     pub updated_at: u64,
+}
+
+/// A folder name as stored: trimmed, at most 60 characters, no `/`; empty = none.
+pub fn folder_name(f: Option<String>) -> AppResult<Option<String>> {
+    let Some(f) = f else { return Ok(None) };
+    let f = f.trim();
+    if f.is_empty() {
+        return Ok(None);
+    }
+    if f.contains('/') || f.chars().any(char::is_control) {
+        return Err(crate::error::AppError::Invalid(
+            "folder names cannot contain / or control characters",
+        ));
+    }
+    Ok(Some(
+        f.chars().take(60).collect::<String>().trim_end().to_owned(),
+    ))
 }
 
 fn now_ms() -> u64 {
@@ -218,6 +238,7 @@ impl Store {
         self.ensure()?;
         q.name = clip(q.name.trim().to_owned(), 120);
         q.sql = clip(q.sql, MAX_SQL);
+        q.folder = folder_name(q.folder)?;
         q.updated_at = now_ms();
         match self.saved.iter_mut().find(|s| s.id == q.id) {
             Some(slot) => *slot = q.clone(),
@@ -246,6 +267,45 @@ mod tests {
         let d = std::env::temp_dir().join(format!("vaaradhi-history-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn saved_queries_without_a_folder_still_load_and_folders_are_checked() {
+        let old: Saved = serde_json::from_str(
+            r#"{"id":"6f9619ff-8b86-4011-b42d-00cf4fc964ff","profileId":null,"name":"n","sql":"select 1","updatedAt":5}"#,
+        )
+        .unwrap();
+        assert_eq!(old.folder, None);
+        assert_eq!(
+            folder_name(Some("  Reports ".into())).unwrap().as_deref(),
+            Some("Reports")
+        );
+        assert_eq!(folder_name(Some("   ".into())).unwrap(), None);
+        assert_eq!(
+            folder_name(Some("x".repeat(80))).unwrap().unwrap().len(),
+            60
+        );
+        assert!(folder_name(Some("a/b".into())).is_err());
+        assert!(folder_name(Some("a\nb".into())).is_err());
+
+        let dir = tmpdir();
+        let mut s = store(&dir);
+        let q = s
+            .save_query(Saved {
+                id: Uuid::new_v4(),
+                profile_id: None,
+                name: "q".into(),
+                sql: "select 1".into(),
+                folder: Some(" Ops ".into()),
+                updated_at: 0,
+            })
+            .unwrap();
+        assert_eq!(q.folder.as_deref(), Some("Ops"));
+        let mut again = store(&dir);
+        assert_eq!(
+            again.saved(Uuid::new_v4()).unwrap()[0].folder.as_deref(),
+            Some("Ops")
+        );
     }
 
     fn entry(profile: Uuid, sql: &str) -> NewEntry {
@@ -313,6 +373,7 @@ mod tests {
                 profile_id: Some(a),
                 name: " Active users ".into(),
                 sql: "select 1".into(),
+                folder: None,
                 updated_at: 0,
             })
             .unwrap();
@@ -321,6 +382,7 @@ mod tests {
             profile_id: None,
             name: "Everywhere".into(),
             sql: "select 2".into(),
+            folder: None,
             updated_at: 0,
         })
         .unwrap();
