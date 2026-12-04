@@ -162,6 +162,11 @@ pub fn fingerprint(key: &PublicKey) -> String {
     key.fingerprint(HashAlg::Sha256).to_string()
 }
 
+/// TCP connect plus SSH handshake (host key check included).
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+/// Login, generous because an agent may wait for a hardware-key touch.
+const AUTH_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// Secrets needed to authenticate the SSH hop.
 pub struct SshSecrets {
     pub password: Option<Zeroizing<String>>,
@@ -203,9 +208,17 @@ impl Tunnel {
             ..Default::default()
         });
 
-        let mut handle = match client::connect(config, (cfg.host.as_str(), cfg.port), verifier)
+        let connect = client::connect(config, (cfg.host.as_str(), cfg.port), verifier);
+        let mut handle = match tokio::time::timeout(CONNECT_TIMEOUT, connect)
             .await
-        {
+            .map_err(|_| {
+                AppError::Ssh(format!(
+                    "SSH host {}:{} did not answer within {} s",
+                    cfg.host,
+                    cfg.port,
+                    CONNECT_TIMEOUT.as_secs()
+                ))
+            })? {
             Ok(h) => h,
             Err(e) => {
                 let recorded = issue.lock().expect("issue lock").clone();
@@ -232,7 +245,14 @@ impl Tunnel {
             }
         };
 
-        authenticate(&mut handle, cfg, secrets).await?;
+        tokio::time::timeout(AUTH_TIMEOUT, authenticate(&mut handle, cfg, secrets))
+            .await
+            .map_err(|_| {
+                AppError::Ssh(format!(
+                    "SSH login did not finish within {} s",
+                    AUTH_TIMEOUT.as_secs()
+                ))
+            })??;
         Ok(Self {
             handle: Arc::new(handle),
         })

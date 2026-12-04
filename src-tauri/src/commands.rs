@@ -37,7 +37,7 @@ pub struct AppState {
     /// One SSH tunnel per server, shared by its sessions. Weak, so a tunnel
     /// closes when its last session does. Keyed by profile and SSH settings, so
     /// editing a profile's SSH config never reuses a stale tunnel.
-    pub tunnels: tokio::sync::Mutex<HashMap<(Uuid, String), Weak<Tunnel>>>,
+    pub tunnels: tokio::sync::Mutex<TunnelPool>,
     pub history: Mutex<history::Store>,
     /// Running live subscriptions (Redis stream tail, Pub/Sub, key watch).
     pub lives: Mutex<HashMap<Uuid, LiveEntry>>,
@@ -488,6 +488,11 @@ fn find_profile(state: &AppState, id: Uuid) -> AppResult<Profile> {
         .ok_or(AppError::ProfileNotFound)
 }
 
+/// One slot per (profile, SSH settings). The pool lock is held only to find the
+/// slot; opening a tunnel holds just that slot's lock, so one unreachable SSH
+/// host cannot stall sessions to every other server.
+pub type TunnelPool = HashMap<(Uuid, String), Arc<tokio::sync::Mutex<Weak<Tunnel>>>>;
+
 pub(crate) async fn shared_tunnel(
     state: &AppState,
     profile: &Profile,
@@ -497,9 +502,16 @@ pub(crate) async fn shared_tunnel(
         return Ok(None);
     };
     let key = (id, serde_json::to_string(cfg)?);
-    let mut pool = state.tunnels.lock().await;
-    pool.retain(|_, t| t.strong_count() > 0);
-    if let Some(t) = pool.get(&key).and_then(Weak::upgrade)
+    let slot = {
+        let mut pool = state.tunnels.lock().await;
+        // Drop slots nobody is opening and whose tunnel has closed.
+        pool.retain(|_, s| {
+            Arc::strong_count(s) > 1 || s.try_lock().map_or(true, |w| w.strong_count() > 0)
+        });
+        pool.entry(key).or_default().clone()
+    };
+    let mut current = slot.lock().await;
+    if let Some(t) = current.upgrade()
         && t.is_alive()
     {
         return Ok(Some(t));
@@ -509,7 +521,7 @@ pub(crate) async fn shared_tunnel(
             .await
             .map_err(|e| remember_host_key(state, e))?,
     );
-    pool.insert(key, Arc::downgrade(&t));
+    *current = Arc::downgrade(&t);
     Ok(Some(t))
 }
 
