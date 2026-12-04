@@ -136,7 +136,16 @@ function Keys({ client, header, active }: { client: SessionClient; header?: Reac
   const [asTree, setAsTree] = useState(true);
   const [open, setOpen] = useState<Set<string>>(new Set());
 
+  /** Pattern and type the current cursor belongs to: "Load more" continues that
+   * scan even if the pattern box was edited since. */
+  const scanned = useRef({ pattern, kind });
+  /** Only the latest scan may update the list; older replies are dropped. */
+  const scanId = useRef(0);
+
   const scan = async (fresh: boolean) => {
+    const id = ++scanId.current;
+    if (fresh) scanned.current = { pattern, kind };
+    const { pattern: p, kind: k } = scanned.current;
     setScanning(true);
     setError(undefined);
     try {
@@ -144,16 +153,17 @@ function Keys({ client, header, active }: { client: SessionClient; header?: Reac
       let found: KeyInfo[] = [];
       // SCAN may return few keys per page; keep going until we have a screenful or reach the end.
       do {
-        const page = await client.call<ScanPage>({ op: "scan", pattern, cursor: c, kind: kind || undefined });
+        const page = await client.call<ScanPage>({ op: "scan", pattern: p, cursor: c, kind: k || undefined });
+        if (id !== scanId.current) return;
         found = found.concat(page.keys);
         c = page.cursor;
       } while (c !== "0" && found.length < 500);
       setKeys((prev) => (fresh ? found : prev.concat(found)));
       setCursor(c);
     } catch (e) {
-      setError(asApiError(e).message);
+      if (id === scanId.current) setError(asApiError(e).message);
     } finally {
-      setScanning(false);
+      if (id === scanId.current) setScanning(false);
     }
   };
 
@@ -240,7 +250,10 @@ function Keys({ client, header, active }: { client: SessionClient; header?: Reac
         <div className="key-list">
           {error && <div className="tree-msg error">{error}</div>}
           {asTree ? renderFolder(tree, 0) : keys.map((k) => keyRow(k, 0, k.key))}
-          {!scanning && keys.length === 0 && !error && <div className="tree-msg muted">No keys match</div>}
+          {scanning && keys.length === 0 && !error && <div className="tree-msg muted">Scanning…</div>}
+          {!scanning && keys.length === 0 && !error && (
+            <div className="tree-msg muted">{scanned.current.pattern === "*" && !scanned.current.kind ? "No keys" : "No keys match"}</div>
+          )}
           {cursor !== "0" && (
             <button className="load-more" onClick={() => scan(false)} disabled={scanning}>
               {scanning ? "Scanning…" : `Load more (${keys.length.toLocaleString()} loaded)`}
