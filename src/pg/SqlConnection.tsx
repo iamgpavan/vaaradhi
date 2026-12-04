@@ -1,6 +1,6 @@
 import { uid } from "../id";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Code2, Gauge, Network, Pin, PinOff, Play, Plus, RefreshCw, Search, SquareTerminal, Table2, X } from "lucide-react";
+import { Code2, Gauge, Network, Pin, PinOff, Play, Plus, RefreshCw, Search, SquareTerminal, Table2, X } from "lucide-react";
 import { api, asApiError, type SessionInfo, type TreeNode } from "../api";
 import { ContextMenu, type MenuItem } from "../ContextMenu";
 import type { SessionClient } from "../session";
@@ -18,74 +18,8 @@ import { DocView, type DocActions, type Doc } from "./DocView";
 import type { TableState } from "./TableDoc";
 import { QuickOpen } from "./QuickOpen";
 import { selectStar } from "./sql";
-
-type Remembered = { db: string; kind: "query" } | { db: string; kind: "table"; schema: string; table: string };
-
-const DOCS_KEY = "vaaradhi.docs.v1";
-const EXPANDED_KEY = "vaaradhi.expanded.v1";
-const MAX_DOCS = 20;
-
-function loadDocs(pid: string): Remembered[] {
-  try {
-    return JSON.parse(localStorage.getItem(DOCS_KEY) ?? "{}")[pid] ?? [];
-  } catch {
-    return [];
-  }
-}
-/** What is remembered of the open tabs. Query text is never persisted: it can contain
- * sensitive literals. The overview tab is not remembered: it opens with every connection anyway. */
-const remembered = (docs: Doc[]): Remembered[] =>
-  docs.filter((d) => d.kind === "table" || d.kind === "query").map((d) => (d.kind === "table" ? { db: d.db, kind: d.kind, schema: d.schema, table: d.table } : { db: d.db, kind: "query" }));
-
-function saveDocs(pid: string, list: Remembered[]) {
-  try {
-    const all = JSON.parse(localStorage.getItem(DOCS_KEY) ?? "{}");
-    all[pid] = list;
-    localStorage.setItem(DOCS_KEY, JSON.stringify(all));
-  } catch {
-    /* best-effort */
-  }
-}
-
-/** Databases expanded in the sidebar, per connection (names only). */
-function loadExpanded(pid: string): string[] | undefined {
-  try {
-    const v = JSON.parse(localStorage.getItem(EXPANDED_KEY) ?? "{}")[pid];
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !x.includes("\u0000")) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-function saveExpanded(pid: string, dbs: Iterable<string>) {
-  try {
-    const all = JSON.parse(localStorage.getItem(EXPANDED_KEY) ?? "{}");
-    all[pid] = [...dbs];
-    localStorage.setItem(EXPANDED_KEY, JSON.stringify(all));
-  } catch {
-    /* best-effort */
-  }
-}
-
-const PINNED_KEY = "vaaradhi.pinned.v1";
-
-/** Databases (or MySQL schemas) pinned to the top of the tree, per connection. */
-function loadPinned(pid: string): string[] {
-  try {
-    const v = JSON.parse(localStorage.getItem(PINNED_KEY) ?? "{}")[pid];
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
-}
-function savePinned(pid: string, names: string[]) {
-  try {
-    const all = JSON.parse(localStorage.getItem(PINNED_KEY) ?? "{}");
-    all[pid] = names;
-    localStorage.setItem(PINNED_KEY, JSON.stringify(all));
-  } catch {
-    /* best-effort */
-  }
-}
+import { MAX_DOCS, loadDocs, loadExpanded, loadPinned, remembered, saveDocs, saveExpanded, savePinned } from "./connectionStore";
+import { TabStrip, tabFocus } from "../TabStrip";
 
 /** Inline style that sets a tab's color token. */
 const swatch = (c: TabColor) => ({ "--tc": `var(--tc-${c})` }) as React.CSSProperties;
@@ -160,17 +94,6 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
       savePinned(profileId, next);
       return next;
     });
-  // Tab strip overflow: fades on the clipped sides and a list of all tabs.
-  const tabsRef = useRef<HTMLDivElement>(null);
-  const [clip, setClip] = useState({ left: false, right: false });
-  const [tabList, setTabList] = useState<{ x: number; y: number }>();
-  const measureTabs = useCallback(() => {
-    const el = tabsRef.current;
-    if (!el) return;
-    const left = el.scrollLeft > 1;
-    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
-    setClip((c) => (c.left === left && c.right === right ? c : { left, right }));
-  }, []);
   const [treeEpoch, setTreeEpoch] = useState(0);
   /** Reload counters per tree path; a path's children reload when it or any ancestor is bumped. */
   const [epochs, setEpochs] = useState<Record<string, number>>({});
@@ -426,18 +349,6 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
   };
   const menuDoc = colorMenu && docs.find((d) => d.id === colorMenu.id);
   const closeColorMenu = useCallback(() => setColorMenu(undefined), []);
-  const closeTabList = useCallback(() => setTabList(undefined), []);
-  useEffect(() => {
-    measureTabs();
-    tabsRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [docs.length, active, measureTabs]);
-  useEffect(() => {
-    const el = tabsRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(measureTabs);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [measureTabs]);
   const closeTreeMenu = useCallback(() => setTreeMenu(undefined), []);
 
   const baseClient = clients[initialDb];
@@ -652,16 +563,31 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
       )}
 
       <section className="pgc-main">
-        <div className="tabstrip">
-        <div
-          ref={tabsRef}
-          className={`tabbar${clip.left ? " clip-left" : ""}${clip.right ? " clip-right" : ""}`}
-          role="tablist"
-          onScroll={measureTabs}
-          onWheel={(e) => {
-            // A plain mouse wheel scrolls the strip sideways.
-            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
+        <TabStrip
+          ids={docs.map((d) => d.id)}
+          active={active}
+          labelOf={(id) => {
+            const d = docs.find((x) => x.id === id)!;
+            return `${d.kind === "table" ? d.table : docTitle(d)}${manyDbs ? ` · ${dbLabel(d.db)}` : ""}`;
           }}
+          onActivate={activate}
+          tools={
+            <>
+          <button className="tab-new" onClick={() => newQuery()} title={`New query on ${dbLabel(focusDb)} (⌘T)`} aria-label="New query">
+            <Plus size={13} />
+          </button>
+          {caps.overview && (
+            <button className="tab-new" onClick={() => openSingleton("overview")} title={`Overview of ${dbLabel(focusDb)}`} aria-label="Overview">
+              <Gauge size={13} />
+            </button>
+          )}
+          {caps.diagram && (
+            <button className="tab-new" onClick={() => openSingleton("diagram")} title={`Schema diagram of ${dbLabel(focusDb)}`} aria-label="Schema diagram">
+              <Network size={13} />
+            </button>
+          )}
+            </>
+          }
         >
           {docs.map((d) => {
             const color = colorOf(d);
@@ -670,6 +596,7 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
               key={d.id}
               role="tab"
               aria-selected={d.id === active}
+              {...tabFocus(d.id === active)}
               className={`tab ${d.id === active ? "active" : ""}`}
               data-color={color}
               style={color ? swatch(color) : undefined}
@@ -690,45 +617,7 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
             </div>
             );
           })}
-        </div>
-        <div className="tab-tools">
-          {(clip.left || clip.right) && (
-            <button
-              className="tab-new"
-              aria-label="All tabs"
-              title="All tabs"
-              onClick={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                setTabList({ x: r.left - 160, y: r.bottom + 4 });
-              }}
-            >
-              <ChevronDown size={13} />
-            </button>
-          )}
-          <button className="tab-new" onClick={() => newQuery()} title={`New query on ${dbLabel(focusDb)} (⌘T)`} aria-label="New query">
-            <Plus size={13} />
-          </button>
-          {caps.overview && (
-            <button className="tab-new" onClick={() => openSingleton("overview")} title={`Overview of ${dbLabel(focusDb)}`} aria-label="Overview">
-              <Gauge size={13} />
-            </button>
-          )}
-          {caps.diagram && (
-            <button className="tab-new" onClick={() => openSingleton("diagram")} title={`Schema diagram of ${dbLabel(focusDb)}`} aria-label="Schema diagram">
-              <Network size={13} />
-            </button>
-          )}
-        </div>
-        </div>
-        {tabList && (
-          <ContextMenu
-            x={tabList.x}
-            y={tabList.y}
-            title="Open tabs"
-            items={docs.map((d) => ({ label: `${d.id === active ? "● " : ""}${d.kind === "table" ? d.table : docTitle(d)}${manyDbs ? ` · ${dbLabel(d.db)}` : ""}`, onSelect: () => activate(d.id) }))}
-            onClose={closeTabList}
-          />
-        )}
+        </TabStrip>
 
         {menuDoc && colorMenu && (
           <TabColorMenu x={colorMenu.x} y={colorMenu.y} current={choiceOf(menuDoc)} onPick={(c) => setChoice(menuDoc, c)} onClose={closeColorMenu} />
