@@ -705,16 +705,16 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
               <ChevronDown size={13} />
             </button>
           )}
-          <button className="tab-new" onClick={() => newQuery()} title={`New query on ${dbLabel(focusDb)} (⌘T)`}>
+          <button className="tab-new" onClick={() => newQuery()} title={`New query on ${dbLabel(focusDb)} (⌘T)`} aria-label="New query">
             <Plus size={13} />
           </button>
           {caps.overview && (
-            <button className="tab-new" onClick={() => openSingleton("overview")} title={`Overview of ${dbLabel(focusDb)}`}>
+            <button className="tab-new" onClick={() => openSingleton("overview")} title={`Overview of ${dbLabel(focusDb)}`} aria-label="Overview">
               <Gauge size={13} />
             </button>
           )}
           {caps.diagram && (
-            <button className="tab-new" onClick={() => openSingleton("diagram")} title={`Schema diagram of ${dbLabel(focusDb)}`}>
+            <button className="tab-new" onClick={() => openSingleton("diagram")} title={`Schema diagram of ${dbLabel(focusDb)}`} aria-label="Schema diagram">
               <Network size={13} />
             </button>
           )}

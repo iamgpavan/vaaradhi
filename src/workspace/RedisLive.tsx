@@ -112,7 +112,7 @@ export function PubSub({ client, active, onLive }: { client: SessionClient; acti
             Subscribe
           </button>
         )}
-        <button type="button" className="icon-btn sm" onClick={() => (setMessages([]), setSelected(undefined))} title="Clear messages" disabled={!messages.length}>
+        <button type="button" className="icon-btn sm" onClick={() => (setMessages([]), setSelected(undefined))} title="Clear messages" aria-label="Clear messages" disabled={!messages.length}>
           <Eraser size={12} />
         </button>
         <span className="spacer" />

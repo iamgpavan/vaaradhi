@@ -205,7 +205,7 @@ export function SessionTabs({ profileId, initial, visible, makeClient, onSummary
             )}
           </div>
         ))}
-        <button className="tab-new" onClick={() => addTab(tabs.find((t) => t.id === active)?.client.database)} title="New tab (⌘T)" disabled={busy}>
+        <button className="tab-new" onClick={() => addTab(tabs.find((t) => t.id === active)?.client.database)} title="New tab (⌘T)" aria-label="New tab" disabled={busy}>
           {busy ? <Loader2 size={13} className="spin" /> : <Plus size={13} />}
         </button>
         <div className="tabbar-slot" ref={setSlot} />

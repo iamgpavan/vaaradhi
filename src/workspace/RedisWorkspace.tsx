@@ -220,8 +220,8 @@ function Keys({ client, header, active }: { client: SessionClient; header?: Reac
           }}
         >
           <Search size={12} />
-          <input value={pattern} onChange={(e) => setPattern(e.target.value)} placeholder="Pattern, e.g. user:*" spellCheck={false} />
-          <button type="submit" className="icon-btn sm" title="Scan" disabled={scanning}>
+          <input value={pattern} onChange={(e) => setPattern(e.target.value)} aria-label="Key pattern" placeholder="Pattern, e.g. user:*" spellCheck={false} />
+          <button type="submit" className="icon-btn sm" title="Scan" aria-label="Scan" disabled={scanning}>
             {scanning ? <Loader2 size={12} className="spin" /> : <RefreshCw size={12} />}
           </button>
         </form>
@@ -239,10 +239,10 @@ function Keys({ client, header, active }: { client: SessionClient; header?: Reac
             </button>
           )}
           <div className="seg small">
-            <button className={asTree ? "on" : ""} onClick={() => setAsTree(true)} title={`Group by "${SEP}"`}>
+            <button className={asTree ? "on" : ""} onClick={() => setAsTree(true)} title={`Group by "${SEP}"`} aria-label="Group keys as a tree" aria-pressed={asTree}>
               <ListTree size={12} />
             </button>
-            <button className={!asTree ? "on" : ""} onClick={() => setAsTree(false)} title="Flat list">
+            <button className={!asTree ? "on" : ""} onClick={() => setAsTree(false)} title="Flat list" aria-label="Flat key list" aria-pressed={!asTree}>
               <Rows3 size={12} />
             </button>
           </div>

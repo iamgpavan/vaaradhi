@@ -83,7 +83,7 @@ export const Tree = memo(function Tree(props: Props) {
     }
   };
   return (
-    <div className="tree" onKeyDown={onKeyDown}>
+    <div className="tree" role="tree" onKeyDown={onKeyDown}>
       <Children path={[]} depth={0} {...props} />
     </div>
   );
@@ -160,6 +160,9 @@ function Item({ node, path, depth, ...rest }: Props & { node: TreeNode; path: st
     <>
       <button
         ref={ref}
+        role="treeitem"
+        aria-level={depth + 1}
+        aria-selected={rest.selected === id}
         className={`tree-item ${rest.selected === id ? "active" : ""} kind-${node.kind} ${rest.rowClass?.(path, node) ?? ""}`}
         style={{ paddingLeft: 8 + depth * 14 }}
         onClick={(e) => {
