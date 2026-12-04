@@ -268,6 +268,7 @@ async fn apply_edits(
         .iter()
         .map(|e| edits::plan(&target, &cols, &pk, e, &MySqlDialect, "() VALUES ()"))
         .collect::<AppResult<Vec<_>>>()?;
+    no_user_transaction(c).await?;
     c.query_drop("START TRANSACTION").await.map_err(my_err)?;
     let mut res = Ok(());
     for (p, e) in plans.iter().zip(list) {
@@ -315,11 +316,53 @@ async fn columns(c: &mut Conn, schema: &str, table: &str) -> AppResult<Vec<Colum
         .collect())
 }
 
-/// Run `f` inside `START TRANSACTION READ ONLY … ROLLBACK`.
+/// Whether the user left a transaction open (ran `BEGIN` in a query tab). MariaDB
+/// reports it in `@@in_transaction`; MySQL lists the connection's InnoDB
+/// transaction (seen once it has touched a table, which is when there is
+/// anything to lose). Without the PROCESS privilege MySQL cannot tell: assume none.
+async fn in_user_transaction(c: &mut Conn) -> bool {
+    if let Ok(Some(v)) = c
+        .query_first::<Option<i64>, _>("SELECT @@in_transaction")
+        .await
+    {
+        return v == Some(1);
+    }
+    matches!(
+        c.query_first::<Option<i64>, _>(
+            "SELECT COUNT(*) FROM information_schema.innodb_trx \
+             WHERE trx_mysql_thread_id = CONNECTION_ID()",
+        )
+        .await,
+        Ok(Some(Some(n))) if n > 0
+    )
+}
+
+/// Refuse work that needs its own transaction while the user has one open:
+/// `START TRANSACTION` would silently commit theirs.
+async fn no_user_transaction(c: &mut Conn) -> AppResult<()> {
+    if in_user_transaction(c).await {
+        return Err(AppError::Invalid(
+            "a transaction is open on this connection; run COMMIT or ROLLBACK in the query tab first",
+        ));
+    }
+    Ok(())
+}
+
+/// Run `f` inside `START TRANSACTION READ ONLY … ROLLBACK`, or, inside a
+/// transaction the user opened, between a savepoint and a rollback to it.
 async fn in_read_only<T>(
     c: &mut Conn,
     f: impl AsyncFnOnce(&mut Conn) -> AppResult<T>,
 ) -> AppResult<T> {
+    if in_user_transaction(c).await {
+        c.query_drop("SAVEPOINT vaaradhi_read")
+            .await
+            .map_err(my_err)?;
+        let res = f(c).await;
+        let _ = c.query_drop("ROLLBACK TO SAVEPOINT vaaradhi_read").await;
+        let _ = c.query_drop("RELEASE SAVEPOINT vaaradhi_read").await;
+        return res;
+    }
     c.query_drop("START TRANSACTION READ ONLY")
         .await
         .map_err(my_err)?;
@@ -499,6 +542,7 @@ pub async fn import(
             .join(", ")
     );
     let tuple = format!("({})", vec!["?"; mapped.len()].join(", "));
+    no_user_transaction(c).await?;
     c.query_drop("START TRANSACTION").await.map_err(my_err)?;
     let res = async {
         let (mut values, mut in_batch, mut n) = (Vec::new(), 0usize, 0u64);

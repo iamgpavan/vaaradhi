@@ -71,6 +71,7 @@ pub async fn apply_edits(
         .iter()
         .map(|e| edits::plan(&target, &cols, &pk, e, &PgDialect, "DEFAULT VALUES"))
         .collect::<AppResult<Vec<_>>>()?;
+    super::pg::no_user_transaction(c).await?;
     c.batch_execute("BEGIN").await.map_err(pg_err)?;
     let res = async {
         for p in &plans {
@@ -154,6 +155,18 @@ async fn in_read_only<T>(
     c: &Client,
     work: impl std::future::Future<Output = AppResult<T>>,
 ) -> AppResult<T> {
+    // Inside a transaction the user opened, a BEGIN/ROLLBACK of ours would end
+    // theirs: use a savepoint instead and undo back to it.
+    if super::pg::in_user_transaction(c).await? {
+        c.batch_execute("SAVEPOINT vaaradhi_read")
+            .await
+            .map_err(pg_err)?;
+        let res = work.await;
+        let _ = c
+            .batch_execute("ROLLBACK TO SAVEPOINT vaaradhi_read; RELEASE SAVEPOINT vaaradhi_read")
+            .await;
+        return res;
+    }
     c.batch_execute("BEGIN READ ONLY").await.map_err(pg_err)?;
     let res = work.await;
     let _ = c.batch_execute("ROLLBACK").await;
@@ -259,6 +272,7 @@ pub async fn import(
         .collect::<Vec<_>>()
         .join(", ");
     let sql = format!("COPY {} ({list}) FROM STDIN", qualified(schema, table));
+    super::pg::no_user_transaction(c).await?;
     c.batch_execute("BEGIN").await.map_err(pg_err)?;
     let res = async {
         let sink = c
