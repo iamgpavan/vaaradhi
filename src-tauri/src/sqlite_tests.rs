@@ -727,3 +727,27 @@ async fn raw_filter_cannot_comment_out_the_limit() {
     .unwrap();
     assert_eq!(names(&r), ["Asha", "Meera"]);
 }
+
+#[tokio::test]
+async fn sqlite_read_only_refuses_attach_vacuum_and_query_only() {
+    let path = fixture();
+    let (tx, ready) = session::spawn(profile(&path, true), secrets(), None).unwrap();
+    ready.await.unwrap().unwrap();
+    let copy = std::env::temp_dir().join(format!("vaaradhi-{}.db", uuid::Uuid::new_v4()));
+    for sql in [
+        "PRAGMA query_only = 0".to_owned(),
+        "pragma QUERY_ONLY=false".to_owned(),
+        format!("VACUUM INTO '{}'", copy.display()),
+        format!("ATTACH '{}' AS other", copy.display()),
+    ] {
+        let err = call(&tx, q(&sql, false)).await.unwrap_err();
+        assert!(err.to_string().contains("not allowed"), "{sql}: {err}");
+    }
+    assert!(!copy.exists());
+    // Reading pragmas still works.
+    assert!(
+        call(&tx, q("PRAGMA table_info(users)", false))
+            .await
+            .is_ok()
+    );
+}

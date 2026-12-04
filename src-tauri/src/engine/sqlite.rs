@@ -24,6 +24,7 @@ use crate::tunnel::expand_home;
 pub struct Conn {
     db: Arc<Mutex<Connection>>,
     interrupt: Arc<InterruptHandle>,
+    read_only: bool,
 }
 
 impl Conn {
@@ -83,6 +84,7 @@ pub fn open(p: &Profile) -> AppResult<Conn> {
     Ok(Conn {
         db: Arc::new(Mutex::new(db)),
         interrupt,
+        read_only: p.read_only,
     })
 }
 
@@ -314,6 +316,24 @@ pub async fn schema_graph(c: &Conn, schema: String) -> AppResult<Json> {
     .await
 }
 
+/// Statements refused on a read-only connection even though the file is opened
+/// read-only: turning `query_only` off, attaching other files, or `VACUUM INTO`
+/// a new one.
+fn read_only_allowed(sql: &str) -> AppResult<()> {
+    let kw = sqlgen::first_keyword(sql);
+    let refused = match kw.as_str() {
+        "ATTACH" | "DETACH" | "VACUUM" => true,
+        "PRAGMA" => sql.to_ascii_lowercase().contains("query_only"),
+        _ => false,
+    };
+    if refused {
+        return Err(AppError::Invalid(
+            "that statement is not allowed on a read-only connection",
+        ));
+    }
+    Ok(())
+}
+
 /// Run one statement; at most MAX_ROWS rows are returned.
 pub async fn query(
     c: &Conn,
@@ -325,6 +345,9 @@ pub async fn query(
         0 => return Err(AppError::Invalid("nothing to run")),
         1 => {}
         _ => return Err(AppError::Invalid("SQLite runs one statement at a time")),
+    }
+    if c.read_only {
+        read_only_allowed(sql)?;
     }
     let sql = sql.to_owned();
     c.run(move |db| {
