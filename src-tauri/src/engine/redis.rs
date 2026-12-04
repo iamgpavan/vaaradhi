@@ -192,13 +192,20 @@ impl Conn {
             .await
             .map_err(|_| AppError::Timeout)?
             .map_err(io_err)?;
+            if line.is_empty() {
+                // EOF: the server (or the link) closed the connection.
+                return Err(AppError::Disconnected("Redis: connection closed".into()));
+            }
             if line.len() as u64 >= MAX_LINE && !line.ends_with('\n') {
                 return Err(AppError::Connection("Redis: reply line too long".into()));
             }
             let cost = line.len() as u64 + std::mem::size_of::<Resp>() as u64;
             *budget = budget.checked_sub(cost).ok_or_else(too_large)?;
             let line = line.trim_end_matches(['\r', '\n']);
-            let (kind, rest) = line.split_at(line.len().min(1));
+            // Split after the first character, not the first byte: a hostile reply
+            // may start with a multi-byte character.
+            let split = line.chars().next().map_or(0, char::len_utf8);
+            let (kind, rest) = line.split_at(split);
             Ok(match kind {
                 "+" => Resp::Simple(rest.to_owned()),
                 "-" => Resp::Error(rest.to_owned()),
@@ -978,6 +985,19 @@ mod hostile_reply_tests {
         let mut long = vec![b'+'];
         long.extend(std::iter::repeat_n(b'a', 2 << 20));
         assert!(msg(decode(long).await).contains("line too long"));
+    }
+
+    #[tokio::test]
+    async fn multibyte_first_character_is_an_error_not_a_panic() {
+        assert!(msg(decode("é1\r\n".as_bytes().to_vec()).await).contains("unexpected reply"));
+    }
+
+    #[tokio::test]
+    async fn closed_connection_is_reported_as_disconnected() {
+        assert!(matches!(
+            decode(Vec::new()).await,
+            Err(AppError::Disconnected(_))
+        ));
     }
 
     #[tokio::test]
