@@ -221,7 +221,10 @@ async fn unknown_key_then_trusted_then_shared_and_released() {
     drop((a, b, t1, t2));
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     let pool = st.tunnels.lock().await;
-    assert!(pool.values().all(|w| w.upgrade().is_none()));
+    assert!(
+        pool.values()
+            .all(|s| s.try_lock().is_ok_and(|w| w.upgrade().is_none()))
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

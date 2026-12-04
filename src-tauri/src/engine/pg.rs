@@ -369,12 +369,39 @@ pub async fn kill(c: &Client, id: &str, terminate: bool) -> AppResult<Json> {
     Ok(json!({ "killed": killed }))
 }
 
+/// Whether the user left a transaction open on this connection (ran `BEGIN` in a
+/// query tab). Inside a transaction block `now()` is fixed at its start, while
+/// `statement_timestamp()` is this statement's; they match only outside one.
+/// Sent as one simple-protocol message: with the extended protocol, Parse and
+/// Execute are separate messages and the two times would differ anyway.
+pub(super) async fn in_user_transaction(c: &Client) -> AppResult<bool> {
+    let reply = c
+        .simple_query("SELECT now() <> statement_timestamp()")
+        .await
+        .map_err(pg_err)?;
+    Ok(reply
+        .iter()
+        .any(|m| matches!(m, tokio_postgres::SimpleQueryMessage::Row(r) if r.get(0) == Some("t"))))
+}
+
+/// Refuse work that needs its own transaction while the user has one open: a
+/// `BEGIN`/`COMMIT` here would end theirs.
+pub(super) async fn no_user_transaction(c: &Client) -> AppResult<()> {
+    if in_user_transaction(c).await? {
+        return Err(AppError::Invalid(
+            "a transaction is open on this connection; run COMMIT or ROLLBACK in the query tab first",
+        ));
+    }
+    Ok(())
+}
+
 /// Stream every row of one statement into `sink`, always inside
 /// `BEGIN READ ONLY … ROLLBACK`, whatever the profile allows.
 pub async fn export_query(c: &Client, sql: &str, sink: &Sink) -> AppResult<()> {
     if statement_count(sql) != 1 {
         return Err(AppError::Invalid("export runs exactly one statement"));
     }
+    no_user_transaction(c).await?;
     let text = format!("BEGIN READ ONLY;\n{sql}\n;ROLLBACK;");
     let res = async {
         let mut stream = Box::pin(c.simple_query_raw(&text).await.map_err(pg_err)?);

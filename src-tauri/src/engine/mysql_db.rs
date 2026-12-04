@@ -6,13 +6,14 @@
 use std::time::Instant;
 
 use async_trait::async_trait;
+use mysql_async::prelude::FromRow;
 use mysql_async::prelude::Queryable;
-use mysql_async::{Conn, Opts, OptsBuilder, Row, SslOpts, Value};
+use mysql_async::{Conn, Opts, OptsBuilder, Params, Row, SslOpts, Value};
 use serde_json::{Value as Json, json};
 
 use super::driver::{Canceller, Driver, Sink, SqlExport, SqlOp, parse_op, to_json, unsupported};
 use super::edits::{self, Applied, Edit};
-use super::sqlgen::{self, Column, Dialect, Flavor, Param, RowsQuery};
+use super::sqlgen::{self, Column, Dialect, Param, RowsQuery};
 use super::{MAX_ROWS, Node, Secrets, clip, conn_err};
 use crate::error::{AppError, AppResult};
 use crate::profiles::{Profile, TlsMode};
@@ -20,47 +21,10 @@ use crate::tunnel::{LocalForward, Tunnel};
 
 pub(super) const SYSTEM_SCHEMAS: &str = "('information_schema','mysql','performance_schema','sys')";
 
-/// First keywords never allowed on a read-only connection.
-const READ_ONLY_DENY: &[&str] = &[
-    "SET",
-    "START",
-    "BEGIN",
-    "COMMIT",
-    "ROLLBACK",
-    "XA",
-    "LOCK",
-    "UNLOCK",
-    "SAVEPOINT",
-    "RELEASE",
-    "CREATE",
-    "ALTER",
-    "DROP",
-    "TRUNCATE",
-    "RENAME",
-    "GRANT",
-    "REVOKE",
-    "INSERT",
-    "UPDATE",
-    "DELETE",
-    "REPLACE",
-    "LOAD",
-    "CALL",
-    "DO",
-    "HANDLER",
-    "INSTALL",
-    "UNINSTALL",
-    "FLUSH",
-    "RESET",
-    "KILL",
-    "SHUTDOWN",
-    "PREPARE",
-    "EXECUTE",
-    "DEALLOCATE",
-    "OPTIMIZE",
-    "REPAIR",
-    "ANALYZE",
-    "CHANGE",
-    "PURGE",
+/// First keywords allowed on a read-only connection. Everything else is refused
+/// here; the server's `READ ONLY` transaction is the second line of defence.
+const READ_ONLY_ALLOW: &[&str] = &[
+    "SELECT", "SHOW", "EXPLAIN", "DESCRIBE", "DESC", "WITH", "TABLE", "VALUES", "HELP",
 ];
 
 pub fn read_only_allowed(sql: &str) -> AppResult<()> {
@@ -75,10 +39,26 @@ pub fn read_only_allowed(sql: &str) -> AppResult<()> {
         ));
     }
     let kw = sqlgen::first_keyword(sql);
-    if READ_ONLY_DENY.contains(&kw.as_str()) {
+    let parenthesised = kw.is_empty() && sql.trim_start().starts_with('(');
+    if !parenthesised && !READ_ONLY_ALLOW.contains(&kw.as_str()) {
+        let kw = if kw.is_empty() {
+            "that statement".into()
+        } else {
+            kw
+        };
         return Err(AppError::Connection(format!(
             "{kw} is not allowed on a read-only connection"
         )));
+    }
+    // SELECT … INTO OUTFILE/DUMPFILE writes files on the server despite READ ONLY.
+    let writes_file = |w: &[String]| {
+        w.windows(2)
+            .any(|p| p[0] == "INTO" && matches!(p[1].as_str(), "OUTFILE" | "DUMPFILE"))
+    };
+    if super::danger::any_reading(sql, writes_file) {
+        return Err(AppError::Connection(
+            "SELECT … INTO OUTFILE/DUMPFILE is not allowed on a read-only connection".into(),
+        ));
     }
     Ok(())
 }
@@ -182,8 +162,32 @@ pub(super) fn row_text(r: &Row, n: usize) -> Vec<Option<String>> {
     (0..n).map(|i| r.as_ref(i).and_then(text)).collect()
 }
 
+/// Typed rows without mysql_async's panicking conversion: decoding straight into
+/// a tuple panics when a value does not fit (a NULL `GROUP_CONCAT` for a
+/// functional index, a MariaDB metadata quirk). Rows are fetched as [`Row`] and
+/// converted here, so a surprise is an error, not a crashed session.
+/// Parameterless statements use the text protocol, like `query`.
+async fn typed<T: FromRow>(
+    c: &mut Conn,
+    sql: impl AsRef<str>,
+    params: impl Into<Params>,
+) -> AppResult<Vec<T>> {
+    let rows: Vec<Row> = match params.into() {
+        Params::Empty => c.query(sql.as_ref()).await,
+        p => c.exec(sql.as_ref(), p).await,
+    }
+    .map_err(my_err)?;
+    rows.into_iter()
+        .map(|r| {
+            T::from_row_opt(r).map_err(|_| {
+                AppError::Connection("MySQL: unexpected value in a server reply".into())
+            })
+        })
+        .collect()
+}
+
 pub async fn version(c: &mut Conn) -> AppResult<String> {
-    let v: Option<String> = c.query_first("SELECT VERSION()").await.map_err(my_err)?;
+    let v: Option<String> = typed(c, "SELECT VERSION()", ()).await?.into_iter().next();
     let v = v.unwrap_or_default();
     Ok(if v.to_lowercase().contains("mariadb") {
         format!("MariaDB {v}")
@@ -195,12 +199,14 @@ pub async fn version(c: &mut Conn) -> AppResult<String> {
 pub async fn browse(c: &mut Conn, path: &[String]) -> AppResult<Vec<Node>> {
     match path {
         [] => {
-            let names: Vec<String> = c
-                .query(format!(
+            let names: Vec<String> = typed(
+                c,
+                format!(
                     "SELECT schema_name FROM information_schema.schemata WHERE schema_name NOT IN {SYSTEM_SCHEMAS} ORDER BY 1"
-                ))
-                .await
-                .map_err(my_err)?;
+                ),
+                (),
+            )
+            .await?;
             Ok(names
                 .into_iter()
                 .map(|name| Node {
@@ -213,13 +219,12 @@ pub async fn browse(c: &mut Conn, path: &[String]) -> AppResult<Vec<Node>> {
                 .collect())
         }
         [schema] => {
-            let rows: Vec<(String, String, Option<u64>)> = c
-                .exec(
-                    "SELECT table_name, table_type, table_rows FROM information_schema.tables WHERE table_schema = ? ORDER BY 1",
-                    (schema,),
-                )
-                .await
-                .map_err(my_err)?;
+            let rows: Vec<(String, String, Option<u64>)> = typed(
+                c,
+                "SELECT table_name, table_type, table_rows FROM information_schema.tables WHERE table_schema = ? ORDER BY 1",
+                (schema,),
+            )
+            .await?;
             Ok(rows
                 .into_iter()
                 .map(|(name, ty, n)| Node {
@@ -249,14 +254,14 @@ pub async fn browse(c: &mut Conn, path: &[String]) -> AppResult<Vec<Node>> {
 
 /// Primary-key columns in key order (empty when the table has none).
 async fn primary_key(c: &mut Conn, schema: &str, table: &str) -> AppResult<Vec<String>> {
-    c.exec(
+    typed(
+        c,
         "SELECT column_name FROM information_schema.key_column_usage
          WHERE table_schema = ? AND table_name = ? AND constraint_name = 'PRIMARY'
          ORDER BY ordinal_position",
         (schema, table),
     )
     .await
-    .map_err(my_err)
 }
 
 /// Rows an UPDATE matched. MySQL's affected count leaves out rows whose values
@@ -289,6 +294,7 @@ async fn apply_edits(
         .iter()
         .map(|e| edits::plan(&target, &cols, &pk, e, &MySqlDialect, "() VALUES ()"))
         .collect::<AppResult<Vec<_>>>()?;
+    no_user_transaction(c).await?;
     c.query_drop("START TRANSACTION").await.map_err(my_err)?;
     let mut res = Ok(());
     for (p, e) in plans.iter().zip(list) {
@@ -320,13 +326,12 @@ async fn apply_edits(
 }
 
 async fn columns(c: &mut Conn, schema: &str, table: &str) -> AppResult<Vec<Column>> {
-    let rows: Vec<(String, String)> = c
-        .exec(
-            "SELECT column_name, column_type FROM information_schema.columns WHERE table_schema = ? AND table_name = ? ORDER BY ordinal_position",
-            (schema, table),
-        )
-        .await
-        .map_err(my_err)?;
+    let rows: Vec<(String, String)> = typed(
+        c,
+        "SELECT column_name, column_type FROM information_schema.columns WHERE table_schema = ? AND table_name = ? ORDER BY ordinal_position",
+        (schema, table),
+    )
+    .await?;
     if rows.is_empty() {
         return Err(AppError::Invalid("table not found or has no columns"));
     }
@@ -336,11 +341,46 @@ async fn columns(c: &mut Conn, schema: &str, table: &str) -> AppResult<Vec<Colum
         .collect())
 }
 
-/// Run `f` inside `START TRANSACTION READ ONLY … ROLLBACK`.
+/// Whether the user left a transaction open (ran `BEGIN` in a query tab). MariaDB
+/// reports it in `@@in_transaction`; MySQL lists the connection's InnoDB
+/// transaction (seen once it has touched a table, which is when there is
+/// anything to lose). Without the PROCESS privilege MySQL cannot tell: assume none.
+async fn in_user_transaction(c: &mut Conn) -> bool {
+    let first = |r: AppResult<Vec<(Option<i64>,)>>| r.ok().and_then(|v| v.into_iter().next());
+    if let Some((v,)) = first(typed(c, "SELECT @@in_transaction", ()).await) {
+        return v == Some(1);
+    }
+    let sql = "SELECT COUNT(*) FROM information_schema.innodb_trx \
+               WHERE trx_mysql_thread_id = CONNECTION_ID()";
+    matches!(first(typed(c, sql, ()).await), Some((Some(n),)) if n > 0)
+}
+
+/// Refuse work that needs its own transaction while the user has one open:
+/// `START TRANSACTION` would silently commit theirs.
+async fn no_user_transaction(c: &mut Conn) -> AppResult<()> {
+    if in_user_transaction(c).await {
+        return Err(AppError::Invalid(
+            "a transaction is open on this connection; run COMMIT or ROLLBACK in the query tab first",
+        ));
+    }
+    Ok(())
+}
+
+/// Run `f` inside `START TRANSACTION READ ONLY … ROLLBACK`, or, inside a
+/// transaction the user opened, between a savepoint and a rollback to it.
 async fn in_read_only<T>(
     c: &mut Conn,
     f: impl AsyncFnOnce(&mut Conn) -> AppResult<T>,
 ) -> AppResult<T> {
+    if in_user_transaction(c).await {
+        c.query_drop("SAVEPOINT vaaradhi_read")
+            .await
+            .map_err(my_err)?;
+        let res = f(c).await;
+        let _ = c.query_drop("ROLLBACK TO SAVEPOINT vaaradhi_read").await;
+        let _ = c.query_drop("RELEASE SAVEPOINT vaaradhi_read").await;
+        return res;
+    }
     c.query_drop("START TRANSACTION READ ONLY")
         .await
         .map_err(my_err)?;
@@ -391,7 +431,7 @@ pub async fn query(
     limit: usize,
     values: Option<Vec<Option<String>>>,
 ) -> AppResult<Json> {
-    match sqlgen::statement_count(sql, Flavor::MySql) {
+    match sqlgen::mysql_statement_count(sql) {
         0 => return Err(AppError::Invalid("nothing to run")),
         1 => {}
         _ => return Err(AppError::Invalid("MySQL runs one statement at a time")),
@@ -454,7 +494,7 @@ pub async fn export_query(
     values: Option<Vec<Option<String>>>,
     sink: &Sink,
 ) -> AppResult<()> {
-    if sqlgen::statement_count(sql, Flavor::MySql) != 1 {
+    if sqlgen::mysql_statement_count(sql) != 1 {
         return Err(AppError::Invalid("export runs exactly one statement"));
     }
     read_only_allowed(sql)?;
@@ -520,6 +560,7 @@ pub async fn import(
             .join(", ")
     );
     let tuple = format!("({})", vec!["?"; mapped.len()].join(", "));
+    no_user_transaction(c).await?;
     c.query_drop("START TRANSACTION").await.map_err(my_err)?;
     let res = async {
         let (mut values, mut in_batch, mut n) = (Vec::new(), 0usize, 0u64);
@@ -632,27 +673,35 @@ pub async fn table_rows(c: &mut Conn, q: &RowsQuery) -> AppResult<Json> {
             "SELECT {select} FROM {table}{where_sql}{order_sql} LIMIT {limit} OFFSET {}",
             q.offset
         );
-        let data: Vec<Row> = c.exec(sql, values.clone()).await.map_err(my_err)?;
-        let rows: Vec<Vec<Option<String>>> = data.iter().map(|r| row_text(r, cols.len())).collect();
+        // Stop at the limit even if a raw filter managed to defeat the LIMIT clause.
+        let mut result = c.exec_iter(sql, values.clone()).await.map_err(my_err)?;
+        let mut rows: Vec<Vec<Option<String>>> = Vec::new();
+        while rows.len() < limit
+            && let Some(r) = result.next().await.map_err(my_err)?
+        {
+            rows.push(row_text(&r, cols.len()));
+        }
+        result.drop_result().await.map_err(my_err)?;
         let elapsed = started.elapsed().as_millis() as u64;
         let (total, estimated) = if where_sql.is_empty() {
-            let est: Option<Option<u64>> = c
-                .exec_first(
-                    "SELECT table_rows FROM information_schema.tables WHERE table_schema = ? AND table_name = ?",
-                    (&q.schema, &q.table),
-                )
-                .await
-                .map_err(my_err)?;
+            let est: Option<Option<u64>> = typed(
+                c,
+                "SELECT table_rows FROM information_schema.tables WHERE table_schema = ? AND table_name = ?",
+                (&q.schema, &q.table),
+            )
+            .await?
+            .into_iter()
+            .next();
             (est.flatten().map(|n| n as i64), true)
         } else {
-            let n: Option<i64> = c
-                .exec_first(
-                    format!("SELECT /*+ MAX_EXECUTION_TIME(3000) */ count(*) FROM {table}{where_sql}"),
-                    values,
-                )
-                .await
-                .ok()
-                .flatten();
+            let n: Option<i64> = typed(
+                c,
+                format!("SELECT /*+ MAX_EXECUTION_TIME(3000) */ count(*) FROM {table}{where_sql}"),
+                values,
+            )
+            .await
+            .ok()
+            .and_then(|v| v.into_iter().next());
             (n, false)
         };
         Ok(json!({ "columns": cols, "rows": rows, "total": total, "estimated": estimated, "elapsedMs": elapsed }))
@@ -662,47 +711,45 @@ pub async fn table_rows(c: &mut Conn, q: &RowsQuery) -> AppResult<Json> {
 
 pub async fn structure(c: &mut Conn, schema: &str, table: &str) -> AppResult<Json> {
     type ColRow = (String, String, String, Option<String>, String, String);
-    let cols: Vec<ColRow> = c
-        .exec(
-            "SELECT column_name, column_type, is_nullable, column_default, column_key, column_comment
-             FROM information_schema.columns WHERE table_schema = ? AND table_name = ? ORDER BY ordinal_position",
-            (schema, table),
-        )
-        .await
-        .map_err(my_err)?;
-    let indexes: Vec<(String, i64, String)> = c
-        .exec(
-            "SELECT index_name, MIN(non_unique), GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ', ')
-             FROM information_schema.statistics WHERE table_schema = ? AND table_name = ? GROUP BY index_name ORDER BY index_name",
-            (schema, table),
-        )
-        .await
-        .map_err(my_err)?;
-    let fks: Vec<(String, String, String, String)> = c
-        .exec(
-            "SELECT constraint_name, column_name, referenced_table_name, referenced_column_name
-             FROM information_schema.key_column_usage
-             WHERE table_schema = ? AND table_name = ? AND referenced_table_name IS NOT NULL ORDER BY constraint_name",
-            (schema, table),
-        )
-        .await
-        .map_err(my_err)?;
-    let referenced_by: Vec<(String, String, String)> = c
-        .exec(
-            "SELECT CONCAT(table_schema, '.', table_name), constraint_name, column_name
-             FROM information_schema.key_column_usage WHERE referenced_table_schema = ? AND referenced_table_name = ? ORDER BY 1, 2",
-            (schema, table),
-        )
-        .await
-        .map_err(my_err)?;
+    let cols: Vec<ColRow> = typed(
+        c,
+        "SELECT column_name, column_type, is_nullable, column_default, column_key, column_comment
+         FROM information_schema.columns WHERE table_schema = ? AND table_name = ? ORDER BY ordinal_position",
+        (schema, table),
+    )
+    .await?;
+    // The column list is NULL for functional (expression) indexes.
+    let indexes: Vec<(String, i64, Option<String>)> = typed(
+        c,
+        "SELECT index_name, MIN(non_unique), GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ', ')
+         FROM information_schema.statistics WHERE table_schema = ? AND table_name = ? GROUP BY index_name ORDER BY index_name",
+        (schema, table),
+    )
+    .await?;
+    let fks: Vec<(String, String, String, String)> = typed(
+        c,
+        "SELECT constraint_name, column_name, referenced_table_name, referenced_column_name
+         FROM information_schema.key_column_usage
+         WHERE table_schema = ? AND table_name = ? AND referenced_table_name IS NOT NULL ORDER BY constraint_name",
+        (schema, table),
+    )
+    .await?;
+    let referenced_by: Vec<(String, String, String)> = typed(
+        c,
+        "SELECT CONCAT(table_schema, '.', table_name), constraint_name, column_name
+         FROM information_schema.key_column_usage WHERE referenced_table_schema = ? AND referenced_table_name = ? ORDER BY 1, 2",
+        (schema, table),
+    )
+    .await?;
     type InfoRow = (String, Option<u64>, Option<u64>, Option<u64>, String);
-    let info: Option<InfoRow> = c
-        .exec_first(
-            "SELECT table_type, table_rows, data_length, index_length, table_comment FROM information_schema.tables WHERE table_schema = ? AND table_name = ?",
-            (schema, table),
-        )
-        .await
-        .map_err(my_err)?;
+    let info: Option<InfoRow> = typed(
+        c,
+        "SELECT table_type, table_rows, data_length, index_length, table_comment FROM information_schema.tables WHERE table_schema = ? AND table_name = ?",
+        (schema, table),
+    )
+    .await?
+    .into_iter()
+    .next();
     let (ty, rows, data, idx, comment) = info.ok_or(AppError::Invalid("table not found"))?;
     let ddl_row: Option<Row> = c
         .query_first(format!(
@@ -720,7 +767,7 @@ pub async fn structure(c: &mut Conn, schema: &str, table: &str) -> AppResult<Jso
             "primaryKey": key == "PRI", "comment": if cm.is_empty() { None } else { Some(cm) },
         })).collect::<Vec<_>>(),
         "indexes": indexes.iter().map(|(n, non_unique, cols)| json!({
-            "name": n, "definition": format!("({cols})"), "unique": *non_unique == 0, "primary": n == "PRIMARY",
+            "name": n, "definition": format!("({})", cols.as_deref().unwrap_or("expression")), "unique": *non_unique == 0, "primary": n == "PRIMARY",
         })).collect::<Vec<_>>(),
         "constraints": fks.iter().map(|(n, col, rt, rc)| json!({
             "name": n, "kind": "foreign key", "definition": format!("FOREIGN KEY ({col}) REFERENCES {rt}({rc})"),
@@ -738,13 +785,10 @@ pub async fn structure(c: &mut Conn, schema: &str, table: &str) -> AppResult<Jso
 }
 
 pub async fn completions(c: &mut Conn) -> AppResult<Json> {
-    let rows: Vec<(String, String, String)> = c
-        .query(format!(
+    let rows: Vec<(String, String, String)> = typed(c, format!(
             "SELECT table_schema, table_name, column_name FROM information_schema.columns
              WHERE table_schema NOT IN {SYSTEM_SCHEMAS} ORDER BY table_schema, table_name, ordinal_position LIMIT 50000"
-        ))
-        .await
-        .map_err(my_err)?;
+        ), ()).await?;
     let mut tables: Vec<Json> = Vec::new();
     for (schema, table, col) in rows {
         if tables
@@ -893,6 +937,16 @@ mod tests {
             "select 1 /*!, (select 1) */",
             "/*M!KILL 1234*/",
             "/*m!100100 SET SESSION TRANSACTION READ WRITE */",
+            // Allow-list: anything not known to be a read is refused.
+            "RESTART",
+            "STOP REPLICA",
+            "CLONE LOCAL DATA DIRECTORY = '/tmp/x'",
+            "BINLOG 'abc'",
+            "IMPORT TABLE FROM 'x.sdi'",
+            "CACHE INDEX t IN hot",
+            "select * from t into outfile '/tmp/x'",
+            "SELECT 1 INTO   DUMPFILE '/tmp/x'",
+            "",
         ] {
             assert!(read_only_allowed(sql).is_err(), "{sql}");
         }
@@ -903,9 +957,23 @@ mod tests {
             "with x as (select 1) select * from x",
             "(select 1)",
             "SELECT /*+ MAX_EXECUTION_TIME(1000) */ 1",
+            "select 'into outfile' from t",
+            "DESC t",
+            "TABLE t",
         ] {
             assert!(read_only_allowed(sql).is_ok(), "{sql}");
         }
+    }
+
+    #[test]
+    fn statement_count_holds_under_either_backslash_mode() {
+        use super::sqlgen::mysql_statement_count as n;
+        assert_eq!(n("select 1"), 1);
+        assert_eq!(n("select 'a''b'"), 1);
+        assert_eq!(n("select 1; select 2"), 2);
+        // Under NO_BACKSLASH_ESCAPES the quote closes after the backslash.
+        assert!(n(r"select 'a\' ; DELETE FROM t; -- '") > 1);
+        assert!(n(r#"select "a\" ; DELETE FROM t; -- ""#) > 1);
     }
 
     #[test]

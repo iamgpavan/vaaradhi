@@ -44,6 +44,11 @@ impl KeySource {
 #[derive(Clone, Debug)]
 pub enum HostKeyIssue {
     Unknown(PublicKey),
+    /// `~/.ssh/known_hosts` marks the presented key `@revoked`.
+    Revoked,
+    /// `~/.ssh/known_hosts` has an entry for this host that cannot be read, so
+    /// a recorded key might be missed: refuse instead of calling the host new.
+    Unreadable(String),
     Changed {
         new: PublicKey,
         old: PublicKey,
@@ -72,16 +77,147 @@ pub fn user_known_hosts() -> Option<PathBuf> {
     home::home_dir().map(|h| h.join(".ssh/known_hosts"))
 }
 
-/// Same-algorithm keys recorded for `host:port` in the user's file (handles
-/// hashed hosts). Unreadable or malformed files count as "no entries".
-fn user_keys(host: &str, port: u16, key: &PublicKey, path: Option<&Path>) -> Vec<PublicKey> {
-    let Some(path) = path else { return vec![] };
-    keys::known_hosts::known_host_keys_path(host, port, path)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(_, k)| k)
-        .filter(|k| k.algorithm() == key.algorithm())
-        .collect()
+/// Keys `~/.ssh/known_hosts` records for one host.
+#[derive(Debug, Default)]
+pub(crate) struct UserKeys {
+    keys: Vec<PublicKey>,
+    revoked: Vec<PublicKey>,
+}
+
+/// Read the entries for `host:port` from an OpenSSH `known_hosts` file: plain,
+/// hashed (`|1|salt|hash`), wildcard (`*`, `?`) and negated (`!`) patterns,
+/// host names compared without case, any whitespace between fields, and
+/// `@revoked` markers. `@cert-authority` lines are skipped (host certificates
+/// are refused anyway). A missing file has no entries; an entry that matches
+/// this host but cannot be parsed is an error, so a recorded key is never
+/// silently ignored.
+pub(crate) fn user_keys(host: &str, port: u16, path: Option<&Path>) -> Result<UserKeys, String> {
+    let Some(path) = path else {
+        return Ok(UserKeys::default());
+    };
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(UserKeys::default()),
+        Err(e) => return Err(format!("could not read {}: {e}", path.display())),
+    };
+    let host = host.to_ascii_lowercase();
+    let name = if port == 22 {
+        host.clone()
+    } else {
+        format!("[{host}]:{port}")
+    };
+    let mut out = UserKeys::default();
+    for (n, raw) in bytes.split(|&b| b == b'\n').enumerate() {
+        let line = String::from_utf8_lossy(raw);
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut fields = line.split_whitespace();
+        let mut first = fields.next().unwrap_or_default();
+        let marker = first.strip_prefix('@');
+        if marker.is_some() {
+            first = fields.next().unwrap_or_default();
+        }
+        if !hosts_match(first, &name) {
+            continue;
+        }
+        let bad = || format!("{} line {} cannot be read", path.display(), n + 1);
+        let (Some(kind), Some(data)) = (fields.next(), fields.next()) else {
+            return Err(bad());
+        };
+        match marker {
+            Some("cert-authority") => continue,
+            Some("revoked") | None => {}
+            Some(_) => return Err(bad()),
+        }
+        let key = PublicKey::from_openssh(&format!("{kind} {data}")).map_err(|_| bad())?;
+        if marker.is_some() {
+            out.revoked.push(key);
+        } else {
+            out.keys.push(key);
+        }
+    }
+    Ok(out)
+}
+
+/// Whether a comma-separated `known_hosts` pattern list names `name`. A matching
+/// negated pattern (`!pattern`) excludes the line even if another one matches.
+fn hosts_match(patterns: &str, name: &str) -> bool {
+    let mut hit = false;
+    for p in patterns.split(',') {
+        if let Some(neg) = p.strip_prefix('!') {
+            if glob(&neg.to_ascii_lowercase(), name) {
+                return false;
+            }
+        } else if p.starts_with("|1|") {
+            hit |= hashed_match(p, name);
+        } else {
+            hit |= glob(&p.to_ascii_lowercase(), name);
+        }
+    }
+    hit
+}
+
+fn hashed_match(entry: &str, name: &str) -> bool {
+    use data_encoding::BASE64;
+    use hmac::{KeyInit, Mac};
+    let mut parts = entry.splitn(4, '|').skip(2);
+    let (Some(salt), Some(hash)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    let (Ok(salt), Ok(hash)) = (
+        BASE64.decode(salt.as_bytes()),
+        BASE64.decode(hash.as_bytes()),
+    ) else {
+        return false;
+    };
+    let Ok(mac) = hmac::Hmac::<sha1::Sha1>::new_from_slice(&salt) else {
+        return false;
+    };
+    mac.chain_update(name.as_bytes())
+        .verify_slice(&hash)
+        .is_ok()
+}
+
+/// OpenSSH host pattern: `*` any run, `?` one character.
+fn glob(pattern: &str, name: &str) -> bool {
+    let (p, n): (Vec<char>, Vec<char>) = (pattern.chars().collect(), name.chars().collect());
+    let (mut pi, mut ni, mut star, mut mark) = (0, 0, None, 0);
+    while ni < n.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == n[ni]) {
+            pi += 1;
+            ni += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            mark = ni;
+            pi += 1;
+        } else if let Some(s) = star {
+            pi = s + 1;
+            mark += 1;
+            ni = mark;
+        } else {
+            return false;
+        }
+    }
+    p[pi..].iter().all(|&c| c == '*')
+}
+
+/// Put the key algorithms already recorded for this host first, as OpenSSH
+/// does, so the server presents a key we know instead of a new type.
+fn prefer_known(defaults: &[keys::Algorithm], known: &[keys::Algorithm]) -> Vec<keys::Algorithm> {
+    let family = |a: &keys::Algorithm, b: &keys::Algorithm| {
+        matches!(
+            (a, b),
+            (keys::Algorithm::Rsa { .. }, keys::Algorithm::Rsa { .. })
+        ) || a == b
+    };
+    let (mut first, rest): (Vec<_>, Vec<_>) = defaults
+        .iter()
+        .cloned()
+        .partition(|d| known.iter().any(|k| family(d, k)));
+    first.extend(rest);
+    first
 }
 
 /// Verify `key` for `host:port` against `~/.ssh/known_hosts` (`user`) and
@@ -108,14 +244,19 @@ pub(crate) fn check_sources(
         old,
         source,
     };
-    let user_keys = user_keys(host, port, key, user);
+    let UserKeys {
+        keys: user_keys,
+        revoked,
+    } = user_keys(host, port, user).map_err(HostKeyIssue::Unreadable)?;
+    if revoked.iter().any(|k| k == key) {
+        return Err(HostKeyIssue::Revoked);
+    }
     if user_keys.iter().any(|k| k == key) {
         return Ok(());
     }
-    let app: Vec<&TrustedKey> = app
-        .iter()
-        .filter(|(k, _)| k.algorithm() == key.algorithm())
-        .collect();
+    // Keys of every algorithm count: a host known by one key type that now
+    // presents another is a change (as in OpenSSH), not a new host.
+    let app: Vec<&TrustedKey> = app.iter().collect();
     let conflicts: Vec<PublicKey> = user_keys.into_iter().filter(|k| k != key).collect();
     if let Some((_, overrides)) = app.iter().find(|(k, _)| k == key) {
         return match conflicts
@@ -162,6 +303,11 @@ pub fn fingerprint(key: &PublicKey) -> String {
     key.fingerprint(HashAlg::Sha256).to_string()
 }
 
+/// TCP connect plus SSH handshake (host key check included).
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+/// Login, generous because an agent may wait for a hardware-key touch.
+const AUTH_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// Secrets needed to authenticate the SSH hop.
 pub struct SshSecrets {
     pub password: Option<Zeroizing<String>>,
@@ -197,15 +343,34 @@ impl Tunnel {
             app,
             issue: issue.clone(),
         };
+        let known: Vec<keys::Algorithm> =
+            user_keys(&cfg.host, cfg.port, verifier.user_known_hosts.as_deref())
+                .map(|u| u.keys)
+                .unwrap_or_default()
+                .iter()
+                .chain(verifier.app.iter().map(|(k, _)| k))
+                .map(PublicKey::algorithm)
+                .collect();
+        let mut preferred = russh::Preferred::default();
+        preferred.key = prefer_known(&preferred.key, &known).into();
         let config = Arc::new(client::Config {
+            preferred,
             inactivity_timeout: Some(Duration::from_secs(300)),
             keepalive_interval: Some(Duration::from_secs(30)),
             ..Default::default()
         });
 
-        let mut handle = match client::connect(config, (cfg.host.as_str(), cfg.port), verifier)
+        let connect = client::connect(config, (cfg.host.as_str(), cfg.port), verifier);
+        let mut handle = match tokio::time::timeout(CONNECT_TIMEOUT, connect)
             .await
-        {
+            .map_err(|_| {
+                AppError::Ssh(format!(
+                    "SSH host {}:{} did not answer within {} s",
+                    cfg.host,
+                    cfg.port,
+                    CONNECT_TIMEOUT.as_secs()
+                ))
+            })? {
             Ok(h) => h,
             Err(e) => {
                 let recorded = issue.lock().expect("issue lock").clone();
@@ -224,6 +389,12 @@ impl Tunnel {
                         key_source: source.as_str(),
                         key: Box::new(new),
                     },
+                    Some(HostKeyIssue::Revoked) => AppError::Ssh(
+                        "the SSH host presented a key marked @revoked in ~/.ssh/known_hosts".into(),
+                    ),
+                    Some(HostKeyIssue::Unreadable(why)) => AppError::Ssh(format!(
+                        "{why}; fix that entry so the host key can be checked"
+                    )),
                     Some(HostKeyIssue::Certificate) => {
                         AppError::Ssh("SSH host certificates are not supported yet".into())
                     }
@@ -232,7 +403,14 @@ impl Tunnel {
             }
         };
 
-        authenticate(&mut handle, cfg, secrets).await?;
+        tokio::time::timeout(AUTH_TIMEOUT, authenticate(&mut handle, cfg, secrets))
+            .await
+            .map_err(|_| {
+                AppError::Ssh(format!(
+                    "SSH login did not finish within {} s",
+                    AUTH_TIMEOUT.as_secs()
+                ))
+            })??;
         Ok(Self {
             handle: Arc::new(handle),
         })
@@ -440,7 +618,9 @@ pub fn replace(
     trusted: &TrustedHosts,
     user_known_hosts: Option<&Path>,
 ) -> AppResult<()> {
-    let mut overridden: Vec<String> = user_keys(host, port, key, user_known_hosts)
+    let mut overridden: Vec<String> = user_keys(host, port, user_known_hosts)
+        .map(|u| u.keys)
+        .unwrap_or_default()
         .iter()
         .filter(|k| *k != key)
         .map(fingerprint)
@@ -558,21 +738,138 @@ mod host_key_tests {
         assert_eq!(app.lookup("h", 22).unwrap(), vec![(new_key, vec![])]);
     }
 
-    #[test]
-    fn unknown_when_no_entry_and_other_algorithms_ignored() {
-        let d = dir();
-        let (user, app) = (d.join("user"), store(&d));
-        let ecdsa = PrivateKey::random(
+    fn ecdsa() -> PublicKey {
+        PrivateKey::random(
             &mut rand::rng(),
             Algorithm::Ecdsa {
                 curve: russh::keys::EcdsaCurve::NistP256,
             },
         )
-        .unwrap();
-        app.trust("h", 22, ecdsa.public_key()).unwrap();
+        .unwrap()
+        .public_key()
+        .clone()
+    }
+
+    fn openssh(k: &PublicKey) -> String {
+        k.to_openssh().unwrap()
+    }
+
+    #[test]
+    fn unknown_when_no_entry() {
+        let d = dir();
+        let (user, app) = (d.join("user"), store(&d));
         assert!(matches!(
             check("h", 22, &key(), &user, &app),
             Err(HostKeyIssue::Unknown(_))
         ));
+    }
+
+    #[test]
+    fn key_of_another_algorithm_is_a_change_not_a_new_host() {
+        let d = dir();
+        let (user, app) = (d.join("user"), store(&d));
+        let known = ecdsa();
+        app.trust("h", 22, &known).unwrap();
+        let (old, source) = changed_from(check("h", 22, &key(), &user, &app));
+        assert_eq!((old, source), (known.clone(), KeySource::App));
+
+        let user_only = store(&dir());
+        learn(&user, "h2", 22, &known);
+        let (old, source) = changed_from(check("h2", 22, &key(), &user, &user_only));
+        assert_eq!((old, source), (known, KeySource::User));
+    }
+
+    #[test]
+    fn known_hosts_patterns_case_tabs_and_hashes() {
+        let d = dir();
+        let user = d.join("user");
+        let (a, b, c, e) = (key(), key(), key(), key());
+        // Hashed entry for db.example:2200, as `ssh-keygen -H` writes it.
+        let hashed = {
+            use data_encoding::BASE64;
+            use hmac::{KeyInit, Mac};
+            let salt = [7u8; 20];
+            let mac = hmac::Hmac::<sha1::Sha1>::new_from_slice(&salt)
+                .unwrap()
+                .chain_update(b"[db.example]:2200")
+                .finalize()
+                .into_bytes();
+            format!(
+                "|1|{}|{} {}\n",
+                BASE64.encode(&salt),
+                BASE64.encode(&mac),
+                openssh(&e)
+            )
+        };
+        std::fs::write(
+            &user,
+            format!(
+                "# comment\n\n*.Example.COM\t{}\nweb?.example.org,!web9.example.org {}\n[jump.example]:2222 {}\n{hashed}",
+                openssh(&a),
+                openssh(&b),
+                openssh(&c),
+            ),
+        )
+        .unwrap();
+        let keys = |h: &str, p| user_keys(h, p, Some(&user)).unwrap().keys;
+        assert_eq!(keys("db.example.com", 22), vec![a.clone()]);
+        assert_eq!(keys("DB.EXAMPLE.COM", 22), vec![a]);
+        assert_eq!(keys("web1.example.org", 22), vec![b]);
+        assert!(keys("web9.example.org", 22).is_empty());
+        assert!(keys("web10.example.org", 22).is_empty());
+        assert_eq!(keys("jump.example", 2222), vec![c]);
+        assert!(keys("jump.example", 22).is_empty());
+        assert_eq!(keys("db.example", 2200), vec![e]);
+    }
+
+    #[test]
+    fn revoked_key_is_refused() {
+        let d = dir();
+        let (user, app) = (d.join("user"), store(&d));
+        let bad = key();
+        std::fs::write(&user, format!("@revoked h {}\n", openssh(&bad))).unwrap();
+        app.trust("h", 22, &bad).unwrap();
+        assert!(matches!(
+            check("h", 22, &bad, &user, &app),
+            Err(HostKeyIssue::Revoked)
+        ));
+    }
+
+    #[test]
+    fn unreadable_entry_for_this_host_fails_closed() {
+        let d = dir();
+        let (user, app) = (d.join("user"), store(&d));
+        std::fs::write(
+            &user,
+            "h ssh-ed25519 not-base64!!\nother ssh-ed25519 junk\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            check("h", 22, &key(), &user, &app),
+            Err(HostKeyIssue::Unreadable(_))
+        ));
+        // A broken line for some other host does not block this one.
+        assert!(matches!(
+            check("fine", 22, &key(), &user, &app),
+            Err(HostKeyIssue::Unknown(_))
+        ));
+        // Non-UTF-8 bytes elsewhere do not hide entries either.
+        let k = key();
+        let mut bytes = b"\xff\xfe junk\n".to_vec();
+        bytes.extend(format!("g {}\n", openssh(&k)).bytes());
+        std::fs::write(&user, bytes).unwrap();
+        assert!(check("g", 22, &k, &user, &app).is_ok());
+    }
+
+    #[test]
+    fn known_algorithms_are_offered_first() {
+        use russh::keys::Algorithm as A;
+        let defaults = russh::Preferred::default().key.to_vec();
+        let known = [ecdsa().algorithm()];
+        let ordered = prefer_known(&defaults, &known);
+        assert_eq!(ordered[0], known[0]);
+        assert_eq!(ordered.len(), defaults.len());
+        let rsa = prefer_known(&defaults, &[A::Rsa { hash: None }]);
+        assert!(matches!(rsa[0], A::Rsa { .. }));
     }
 }

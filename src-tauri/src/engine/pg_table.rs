@@ -71,6 +71,7 @@ pub async fn apply_edits(
         .iter()
         .map(|e| edits::plan(&target, &cols, &pk, e, &PgDialect, "DEFAULT VALUES"))
         .collect::<AppResult<Vec<_>>>()?;
+    super::pg::no_user_transaction(c).await?;
     c.batch_execute("BEGIN").await.map_err(pg_err)?;
     let res = async {
         for p in &plans {
@@ -154,6 +155,18 @@ async fn in_read_only<T>(
     c: &Client,
     work: impl std::future::Future<Output = AppResult<T>>,
 ) -> AppResult<T> {
+    // Inside a transaction the user opened, a BEGIN/ROLLBACK of ours would end
+    // theirs: use a savepoint instead and undo back to it.
+    if super::pg::in_user_transaction(c).await? {
+        c.batch_execute("SAVEPOINT vaaradhi_read")
+            .await
+            .map_err(pg_err)?;
+        let res = work.await;
+        let _ = c
+            .batch_execute("ROLLBACK TO SAVEPOINT vaaradhi_read; RELEASE SAVEPOINT vaaradhi_read")
+            .await;
+        return res;
+    }
     c.batch_execute("BEGIN READ ONLY").await.map_err(pg_err)?;
     let res = work.await;
     let _ = c.batch_execute("ROLLBACK").await;
@@ -177,15 +190,23 @@ pub async fn rows(c: &Client, q: &RowsQuery) -> AppResult<Json> {
             "SELECT {select} FROM {table}{where_sql}{order_sql} LIMIT {limit} OFFSET {}",
             q.offset
         );
-        let data = c.query(&sql, &refs).await.map_err(pg_err)?;
-        let rows: Vec<Vec<Option<String>>> = data
-            .iter()
-            .map(|r| {
+        // Stop at the limit even if a raw filter managed to defeat the LIMIT clause.
+        let stream = c
+            .query_raw(&sql, refs.iter().copied())
+            .await
+            .map_err(pg_err)?;
+        let mut stream = std::pin::pin!(stream);
+        let mut rows: Vec<Vec<Option<String>>> = Vec::new();
+        while rows.len() < limit
+            && let Some(r) = stream.next().await
+        {
+            let r = r.map_err(pg_err)?;
+            rows.push(
                 (0..cols.len())
                     .map(|i| r.get::<_, Option<String>>(i).map(clip))
-                    .collect()
-            })
-            .collect();
+                    .collect(),
+            );
+        }
         let elapsed = started.elapsed().as_millis() as u64;
         let (total, estimated) = count(c, &table, &where_sql, &refs).await;
         Ok(json!({
@@ -251,6 +272,7 @@ pub async fn import(
         .collect::<Vec<_>>()
         .join(", ");
     let sql = format!("COPY {} ({list}) FROM STDIN", qualified(schema, table));
+    super::pg::no_user_transaction(c).await?;
     c.batch_execute("BEGIN").await.map_err(pg_err)?;
     let res = async {
         let sink = c
@@ -561,7 +583,7 @@ mod tests {
         let (w, _, p) = build_clauses(&query, &cols()).unwrap();
         assert_eq!(
             w,
-            " WHERE (\"id\" > $1::text::integer OR strpos(lower(\"name\"::text), lower($2)) > 0) AND (id < 100)"
+            " WHERE (\"id\" > $1::text::integer OR strpos(lower(\"name\"::text), lower($2)) > 0) AND (\nid < 100\n)"
         );
         assert_eq!(p.len(), 2);
     }

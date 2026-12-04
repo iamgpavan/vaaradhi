@@ -792,6 +792,46 @@ mod live {
 
     #[tokio::test]
     #[ignore]
+    async fn postgres_helpers_keep_the_users_open_transaction() {
+        let mut p = pg();
+        p.read_only = false;
+        with(p, |mut c, p| async move {
+            let make = format!("{} TEMP TABLE txn_t (id int PRIMARY KEY, name text)", "CREATE");
+            handle(&mut c, &p, json!({ "op": "query", "text": make, "confirmed": true })).await.unwrap();
+            let schema = handle(&mut c, &p, q("select nspname from pg_namespace where oid = pg_my_temp_schema()"))
+                .await
+                .unwrap()["rows"][0][0]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            handle(&mut c, &p, q("BEGIN")).await.unwrap();
+            handle(&mut c, &p, q("insert into txn_t values (1, 'pending')")).await.unwrap();
+            // Browsing sees the uncommitted row and leaves the transaction open.
+            let rows = handle(&mut c, &p, json!({ "op": "tableRows", "schema": schema, "table": "txn_t", "limit": 10 }))
+                .await
+                .unwrap();
+            assert_eq!(rows["rows"].as_array().unwrap().len(), 1);
+            // Grid edits need their own transaction: refused, not silently committed.
+            let err = handle(&mut c, &p, json!({ "op": "applyEdits", "schema": schema, "table": "txn_t", "edits": [{ "kind": "delete", "key": { "id": "1" } }] }))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("transaction is open"), "{err}");
+            // The user's ROLLBACK still undoes their insert: nothing ended it early.
+            handle(&mut c, &p, q("ROLLBACK")).await.unwrap();
+            let n = handle(&mut c, &p, q("select count(*) from txn_t")).await.unwrap();
+            assert_eq!(n["rows"][0][0], "0");
+            // Outside a transaction, edits work as before.
+            handle(&mut c, &p, q("insert into txn_t values (2, 'x')")).await.unwrap();
+            let r = handle(&mut c, &p, json!({ "op": "applyEdits", "schema": schema, "table": "txn_t", "edits": [{ "kind": "delete", "key": { "id": "2" } }] }))
+                .await
+                .unwrap();
+            assert_eq!(r["deleted"], 1);
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn postgres_search_path() {
         with(pg(), |mut c, p| async move {
             let sp =
