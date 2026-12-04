@@ -4,7 +4,7 @@
 //! to safe characters, only known export extensions are accepted, and existing files
 //! are never overwritten.
 
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -46,11 +46,8 @@ fn safe_name(name: &str) -> AppResult<(String, &'static str)> {
     ))
 }
 
-/// Write `bytes` into `dir` as `name`, adding " (2)", " (3)"… instead of overwriting.
-pub fn save(dir: &Path, name: &str, bytes: &[u8]) -> AppResult<PathBuf> {
-    if bytes.len() > MAX_BYTES {
-        return Err(AppError::Invalid("export is too large"));
-    }
+/// Create a new file in `dir` named `name`, adding " (2)", " (3)"… instead of overwriting.
+pub fn create(dir: &Path, name: &str) -> AppResult<(File, PathBuf)> {
     let (stem, ext) = safe_name(name)?;
     for n in 1..1000 {
         let file = if n == 1 {
@@ -60,15 +57,22 @@ pub fn save(dir: &Path, name: &str, bytes: &[u8]) -> AppResult<PathBuf> {
         };
         let path = dir.join(file);
         match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut f) => {
-                f.write_all(bytes)?;
-                return Ok(path);
-            }
+            Ok(f) => return Ok((f, path)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e.into()),
         }
     }
     Err(AppError::Invalid("too many files with that name"))
+}
+
+/// Write `bytes` into `dir` as `name` without overwriting anything.
+pub fn save(dir: &Path, name: &str, bytes: &[u8]) -> AppResult<PathBuf> {
+    if bytes.len() > MAX_BYTES {
+        return Err(AppError::Invalid("export is too large"));
+    }
+    let (mut f, path) = create(dir, name)?;
+    f.write_all(bytes)?;
+    Ok(path)
 }
 
 pub fn downloads_dir() -> AppResult<PathBuf> {
@@ -108,6 +112,9 @@ mod tests {
         assert_eq!(b.file_name().unwrap(), "d (2).svg");
         assert_eq!(std::fs::read(&a).unwrap(), b"one");
         assert!(save(&dir, "big.png", &vec![0; MAX_BYTES + 1]).is_err());
+        let (_, c) = create(&dir, "d.svg").unwrap();
+        assert_eq!(c.file_name().unwrap(), "d (3).svg");
+        assert_eq!(std::fs::read(&a).unwrap(), b"one");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

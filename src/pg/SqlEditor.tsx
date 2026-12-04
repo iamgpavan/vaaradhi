@@ -1,5 +1,6 @@
 import { forwardRef, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { aliases, completionContext, KEYWORDS, statementAt, tokenize } from "./sql";
+import { formatSql } from "./format";
 
 export interface SchemaTable {
   schema: string;
@@ -11,6 +12,10 @@ export interface SqlEditorHandle {
   /** Selection if any, otherwise the statement under the cursor. */
   currentText: () => string;
   focus: () => void;
+  /** Format the selection, or the statement at the cursor. False when nothing changed. */
+  format: () => boolean;
+  /** Insert text at the cursor (replacing any selection), undoable with ⌘Z. */
+  insert: (text: string) => void;
 }
 
 interface Props {
@@ -29,6 +34,8 @@ interface Props {
   ariaLabel?: string;
   /** Escape with no completion menu open. */
   onEscape?: () => void;
+  /** Called when text becomes selected or unselected (e.g. to label Run "Run selection"). */
+  onSelectionChange?: (hasSelection: boolean) => void;
 }
 
 interface Suggestion {
@@ -44,7 +51,7 @@ const MAX_SUGGESTIONS = 40;
  * Built in-house so it works under the strict CSP (no runtime style injection).
  */
 export const SqlEditor = forwardRef<SqlEditorHandle, Props>(function SqlEditor(
-  { value, onChange, onRun, onRunAll, onExplain, onSave, schema, placeholder, columns: fixedColumns, className, ariaLabel, onEscape },
+  { value, onChange, onRun, onRunAll, onExplain, onSave, schema, placeholder, columns: fixedColumns, className, ariaLabel, onEscape, onSelectionChange },
   ref,
 ) {
   const area = useRef<HTMLTextAreaElement>(null);
@@ -60,7 +67,46 @@ export const SqlEditor = forwardRef<SqlEditorHandle, Props>(function SqlEditor(
       return statementAt(value, t?.selectionStart ?? value.length)?.text ?? "";
     },
     focus: () => area.current?.focus(),
+    format: () => formatAtCursor(),
+    insert: (text: string) => {
+      const t = area.current;
+      const s = t?.selectionStart ?? value.length;
+      const e = t?.selectionEnd ?? s;
+      // On a line of its own, so it doesn't run into the surrounding statement.
+      const before = s > 0 && value[s - 1] !== "\n" ? "\n" : "";
+      const after = e < value.length && value[e] !== "\n" ? "\n" : "";
+      replaceRange(s, e, `${before}${text}${after}`);
+    },
   }));
+
+  /** Replace [from, to) with `text` through the textarea so ⌘Z undoes it. */
+  const replaceRange = (from: number, to: number, text: string) => {
+    const t = area.current;
+    if (!t) return;
+    t.focus();
+    t.setSelectionRange(from, to);
+    // execCommand keeps the browser's undo history; fall back to a plain change where it is missing.
+    let done = false;
+    try {
+      done = document.execCommand?.("insertText", false, text) ?? false;
+    } catch {
+      done = false;
+    }
+    if (!done) onChange(value.slice(0, from) + text + value.slice(to));
+  };
+
+  const formatAtCursor = () => {
+    const t = area.current;
+    const s = t?.selectionStart ?? 0;
+    const e = t?.selectionEnd ?? s;
+    const range = e > s ? { start: s, end: e, text: value.slice(s, e) } : statementAt(value, s);
+    if (!range) return false;
+    const src = value.slice(range.start, range.end);
+    const out = formatSql(src);
+    if (out === src) return false;
+    replaceRange(range.start, range.end, out);
+    return true;
+  };
 
   const tokens = useMemo(() => tokenize(value), [value]);
 
@@ -184,6 +230,9 @@ export const SqlEditor = forwardRef<SqlEditorHandle, Props>(function SqlEditor(
       e.preventDefault();
       if (e.shiftKey) onRunAll();
       else onRun();
+    } else if (mod && e.shiftKey && (e.key === "f" || e.key === "F")) {
+      e.preventDefault();
+      formatAtCursor();
     } else if (mod && (e.key === "e" || e.key === "E")) {
       e.preventDefault();
       onExplain?.();
@@ -223,7 +272,10 @@ export const SqlEditor = forwardRef<SqlEditorHandle, Props>(function SqlEditor(
           suggest(e.target.value, e.target.selectionStart);
         }}
         onKeyDown={onKeyDown}
-        onSelect={(e) => setCursor(e.currentTarget.selectionStart)}
+        onSelect={(e) => {
+          setCursor(e.currentTarget.selectionStart);
+          onSelectionChange?.(e.currentTarget.selectionEnd > e.currentTarget.selectionStart);
+        }}
         onScroll={syncScroll}
         onBlur={() => setTimeout(() => setMenu(null), 120)}
       />

@@ -1,8 +1,9 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Eye, FilePlus2, Gauge, Loader2, Network, Pencil, Play, Plus, Search, SlidersHorizontal, Trash2, Undo2, X } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Eye, FilePlus2, FileUp, Gauge, Loader2, Network, Pencil, Play, Plus, Search, SlidersHorizontal, Trash2, Undo2, X } from "lucide-react";
 import type { MenuItem } from "../ContextMenu";
 import { asApiError, type TreeNode } from "../api";
-import { DataGrid, type SortKey } from "../grid/DataGrid";
+import { DataGrid, type ColumnWidths, type SortKey } from "../grid/DataGrid";
 import { Inspector, useInspectorPref } from "../grid/Inspector";
 import { CopyButton } from "../CopyButton";
 import { DocCard } from "../mongo/JsonTree";
@@ -14,6 +15,7 @@ import {
   type MongoStaged,
 } from "../mongo/edits";
 import { useConfirm } from "../useConfirm";
+import { ImportDialog } from "../ImportDialog";
 import { FilterBar } from "../pg/FilterBar";
 import { OverviewDoc } from "../pg/OverviewDoc";
 import { Splitter } from "../Splitter";
@@ -21,8 +23,10 @@ import { PANES, usePaneWidth } from "../pane";
 import type { SessionClient } from "../session";
 import { uid } from "../id";
 import { useDraft } from "../useDraft";
+import { useTabbarSlot } from "../tabbarSlot";
 import { Tree } from "../Tree";
 import { GridSkeleton, Kbd, Loading, WriteLock } from "../ui";
+import { ExportAllButton, ExportStatus, useExport } from "../useExport";
 
 // Loaded on first use, as in SQL connections.
 const DiagramDoc = lazy(() => import("../pg/diagram/DiagramDoc"));
@@ -117,35 +121,41 @@ function CollectionView({ client, target }: { client: SessionClient; target: Tar
 
   const types: FieldTypes = useMemo(() => Object.fromEntries((schema?.fields ?? []).map((f) => [f.path, f.types])), [schema]);
 
+  const slot = useTabbarSlot();
+  const header = (
+    <>
+      <span className="doc-title mono">
+        {target.db}.<b>{target.collection}</b>
+      </span>
+      <WriteLock client={client} />
+      <div className="seg small" role="tablist" aria-label="Collection view">
+        {(["documents", "aggregate", "schema", "indexes"] as const).map((m) => (
+          <button key={m} role="tab" aria-selected={mode === m} className={mode === m ? "on" : ""} onClick={() => setMode(m)}>
+            {m[0].toUpperCase() + m.slice(1)}
+          </button>
+        ))}
+      </div>
+    </>
+  );
+  // Layout and Copy all sit at the end of the find / pipeline result bar.
+  const tools = (
+    <>
+      {layout !== "table" && shown.length > 0 && (
+        <CopyButton text={() => JSON.stringify(shown, null, 2)} label="Copy all" title="Copy the documents shown as a JSON array" />
+      )}
+      <LayoutSwitch value={layout} onChange={setLayout} />
+    </>
+  );
+
   return (
     <div className="doc">
-      <div className="doc-toolbar">
-        <div className="seg">
-          {(["documents", "aggregate", "schema", "indexes"] as const).map((m) => (
-            <button key={m} className={mode === m ? "on" : ""} onClick={() => setMode(m)}>
-              {m[0].toUpperCase() + m.slice(1)}
-            </button>
-          ))}
-        </div>
-        <span className="doc-title mono">
-          {target.db}.<b>{target.collection}</b>
-        </span>
-        <WriteLock client={client} />
-        {(mode === "documents" || mode === "aggregate") && (
-          <>
-            <span className="spacer" />
-            {layout !== "table" && shown.length > 0 && (
-              <CopyButton text={() => JSON.stringify(shown, null, 2)} label="Copy all" title="Copy the documents shown as a JSON array" />
-            )}
-            <LayoutSwitch value={layout} onChange={setLayout} />
-          </>
-        )}
-      </div>
+      {/* One tab row: title and view switch sit in the connection's tab bar when there is one. */}
+      {slot ? createPortal(header, slot) : <div className="doc-toolbar">{header}</div>}
       {mode === "documents" && (
         // Keyed per collection so its drafts (filter, sort, limit) are read for that collection, not carried over.
-        <Documents key={`${target.db}.${target.collection}`} client={client} target={target} schema={schema} types={types} layout={layout} onDocs={setShown} />
+        <Documents key={`${target.db}.${target.collection}`} client={client} target={target} schema={schema} types={types} layout={layout} onDocs={setShown} tools={tools} />
       )}
-      {mode === "aggregate" && <Aggregate client={client} target={target} layout={layout} onDocs={setShown} />}
+      {mode === "aggregate" && <Aggregate client={client} target={target} layout={layout} onDocs={setShown} tools={tools} />}
       {mode === "schema" && <SchemaView schema={schema} />}
       {mode === "indexes" && <Indexes client={client} target={target} />}
     </div>
@@ -167,7 +177,7 @@ interface DocsEditing {
   label: (i: number) => string;
 }
 
-function DocsView({ docs, view, sort, onSort, editing }: { docs: Doc[]; view: DocsLayout; sort?: SortKey[]; onSort?: (s: SortKey[]) => void; editing?: DocsEditing }) {
+function DocsView({ docs, view, sort, onSort, editing, widths }: { docs: Doc[]; view: DocsLayout; sort?: SortKey[]; onSort?: (s: SortKey[]) => void; editing?: DocsEditing; widths?: [ColumnWidths, (w: ColumnWidths) => void] }) {
   const [selected, setSelected] = useState<number>();
   const [showRow, setShowRow] = useInspectorPref();
   const grid = useMemo(() => documentsToGrid(docs), [docs]);
@@ -200,6 +210,8 @@ function DocsView({ docs, view, sort, onSort, editing }: { docs: Doc[]; view: Do
             onSort={onSort}
             onRowNumberClick={() => setShowRow(true)}
             exportName="documents"
+            widths={widths?.[0]}
+            onWidths={widths?.[1]}
             canEdit={editing && ((r, c) => editing.canEditField(r, name(c)))}
             onEdit={editing && ((r, c, text) => (text === null ? editing.setField(r, name(c), null) : editing.editText(r, name(c), text)))}
             onDeleteRow={editing?.toggleDelete}
@@ -278,6 +290,7 @@ export function Documents({
   types,
   layout = "table",
   onDocs,
+  tools,
 }: {
   client: SessionClient;
   target: Target;
@@ -285,11 +298,14 @@ export function Documents({
   types: FieldTypes;
   layout?: DocsLayout;
   onDocs?: (docs: Doc[]) => void;
+  /** Layout switch etc., shown at the end of the query bar. */
+  tools?: ReactNode;
 }) {
   const at = `${target.db}.${target.collection}`;
   const [filter, setFilter] = useDraft(client, `mongo:filter:${at}`, "");
   const [sort, setSort] = useDraft(client, `mongo:sort:${at}`, "");
   const [limit, setLimit] = useDraft(client, `mongo:limit:${at}`, 50);
+  const widths = useDraft<ColumnWidths>(client, `grid:${at}`, {});
   const [builder, setBuilder] = useState(false);
   const [skip, setSkip] = useState(0);
   const [result, setResult] = useState<FindResult>();
@@ -306,6 +322,7 @@ export function Documents({
   const [saveMsg, setSaveMsg] = useState<{ text: string; error?: boolean }>();
   const loaded = result?.documents ?? [];
   const writable = !client.readOnly;
+  const [importing, setImporting] = useState(false);
   const count = changeCount(staged);
   const nIns = staged.inserts.length;
   const viewDocs = useMemo(() => [...staged.inserts, ...loaded.map((d, i) => applied(d, staged.updates[i]))], [staged, loaded]);
@@ -419,6 +436,13 @@ export function Documents({
     return () => window.removeEventListener("keydown", onKey);
   });
   const ps = parseQuery(sort);
+  const exporter = useExport(client);
+  /** Every document matching the filter and sort as typed (not only this page). */
+  const exportAll = () => {
+    const f = parseQuery(filter);
+    if (!f.ok || !ps.ok) return;
+    void exporter.start({ op: "exportFind", ...target, filter: f.json, sort: sort.trim() ? ps.json : "" }, "json", `${target.collection}${filtered ? "-matches" : ""}`);
+  };
 
   const find = async (o: { filter?: string; sort?: string; skip?: number; limit?: number } = {}) => {
     if (running) return;
@@ -487,6 +511,11 @@ export function Documents({
             <FilePlus2 size={14} />
           </button>
         )}
+        {writable && (
+          <button className="icon-btn" onClick={() => setImporting(true)} aria-label="Import documents" title="Import documents from a CSV or JSON file">
+            <FileUp size={14} />
+          </button>
+        )}
         <button className={`icon-btn${builder ? " on" : ""}`} onClick={() => setBuilder(!builder)} aria-pressed={builder} aria-label="Filter builder" title="Build a filter from fields">
           <SlidersHorizontal size={14} />
         </button>
@@ -499,6 +528,7 @@ export function Documents({
             <Play size={12} /> Find <Kbd>↵</Kbd>
           </button>
         )}
+        {tools && <span className="qbar-tools">{tools}</span>}
       </div>
       {(!pf.ok || !ps.ok) && (
         <div className="qbar-err" role="alert">
@@ -528,11 +558,15 @@ export function Documents({
             void guard(() => (setSort(t), find({ sort: t })));
           }}
           editing={editing}
+          widths={widths}
         />
       ) : (
         <GridSkeleton label="Loading documents…" />
       )}
       {dialog}
+      {importing && (
+        <ImportDialog client={client} target={{ kind: "collection", db: target.db, collection: target.collection }} onClose={() => setImporting(false)} onImported={() => void find({ skip })} />
+      )}
       {editor && <DocEditor title={editor.title} doc={editor.doc} lockedId={editor.lockedId} onApply={editor.apply} onClose={() => setEditor(undefined)} />}
       {saveMsg && !count && (
         <div className={`edit-bar${saveMsg.error ? "" : " saved"}`} role="status">
@@ -561,6 +595,7 @@ export function Documents({
           </button>
         </div>
       )}
+      <ExportStatus x={exporter} />
       <footer className="statusbar">
         {result && !error && (
           <span>
@@ -571,6 +606,7 @@ export function Documents({
         )}
         <span className="spacer" />
         {schema && <span className="muted">{schema.fields.length} fields sampled</span>}
+        {result && !error && <ExportAllButton x={exporter} formats={["json"]} label={filtered ? "Export all matches" : "Export all"} onExport={exportAll} />}
         <button className="icon-btn sm" disabled={skip === 0 || running} onClick={() => guard(() => find({ skip: Math.max(0, skip - limit) }))} aria-label="Previous page">
           <ChevronLeft size={14} />
         </button>
@@ -603,7 +639,7 @@ interface Stage {
   enabled: boolean;
 }
 
-function Aggregate({ client, target, layout, onDocs }: { client: SessionClient; target: Target; layout: DocsLayout; onDocs: (docs: Doc[]) => void }) {
+function Aggregate({ client, target, layout, onDocs, tools }: { client: SessionClient; target: Target; layout: DocsLayout; onDocs: (docs: Doc[]) => void; tools?: ReactNode }) {
   const [stages, setStages] = useDraft<Stage[]>(client, `mongo:pipeline:${target.db}.${target.collection}`, () => [{ id: uid("st"), op: "$match", body: "{}", enabled: true }]);
   const [result, setResult] = useState<{ docs: Doc[]; upTo: number; elapsedMs: number }>();
   useEffect(() => onDocs(result?.docs ?? []), [result, onDocs]);
@@ -697,6 +733,8 @@ function Aggregate({ client, target, layout, onDocs }: { client: SessionClient; 
             <span className="result-meta">
               {result.docs.length} docs · {result.elapsedMs} ms
             </span>
+            <span className="spacer" />
+            {tools}
           </div>
           <DocsView docs={result.docs} view={layout} />
         </>

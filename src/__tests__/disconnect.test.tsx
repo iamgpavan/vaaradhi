@@ -21,7 +21,7 @@ describe("disconnect outside the connection view", () => {
     const onDisconnect = vi.fn();
     const onSelect = vi.fn();
     const r = render(
-      <Rail open={[{ profile: profile("p1", "UAT Mongo"), tabs: 1, status: "ok" }]} active="home" onHome={noop} onSelect={onSelect} onNew={noop} onDisconnect={onDisconnect} />,
+      <Rail items={[{ profile: profile("p1", "UAT Mongo"), tabs: 1, status: "ok", pinned: false }]} onTogglePin={noop} active="home" onHome={noop} onSelect={onSelect} onNew={noop} onDisconnect={onDisconnect} />,
     );
     fireEvent.contextMenu(r.getByTitle(/UAT Mongo/));
     fireEvent.click(r.getByRole("menuitem", { name: /Disconnect/ }));
@@ -33,7 +33,7 @@ describe("disconnect outside the connection view", () => {
   it("Escape closes the rail menu without disconnecting", () => {
     const onDisconnect = vi.fn();
     const r = render(
-      <Rail open={[{ profile: profile("p1", "UAT Mongo"), tabs: 1, status: "ok" }]} active="home" onHome={noop} onSelect={noop} onNew={noop} onDisconnect={onDisconnect} />,
+      <Rail items={[{ profile: profile("p1", "UAT Mongo"), tabs: 1, status: "ok", pinned: false }]} onTogglePin={noop} active="home" onHome={noop} onSelect={noop} onNew={noop} onDisconnect={onDisconnect} />,
     );
     fireEvent.contextMenu(r.getByTitle(/UAT Mongo/));
     fireEvent.keyDown(window, { key: "Escape" });
@@ -46,7 +46,7 @@ describe("disconnect outside the connection view", () => {
     const onOpen = vi.fn();
     const live = profile("p1", "UAT Mongo");
     const r = render(
-      <Home profiles={[live, profile("p2", "Idle")]} connected={new Set(["p1"])} onConnected={noop} onOpen={onOpen} onEdit={noop} onNew={noop} onToggleFavorite={noop} onDisconnect={onDisconnect} />,
+      <Home profiles={[live, profile("p2", "Idle")]} connected={new Set(["p1"])} onConnected={noop} onOpen={onOpen} onEdit={noop} onNew={noop} onToggleFavorite={noop} onTogglePin={noop} onDisconnect={onDisconnect} />,
     );
     expect(r.queryByLabelText("Disconnect Idle")).toBeNull();
     const btn = r.getByLabelText("Disconnect UAT Mongo");

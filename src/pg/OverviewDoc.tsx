@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { asApiError } from "../api";
 import type { SessionClient } from "../session";
+import { useConfirm, type ConfirmRequest } from "../useConfirm";
 import { fmtBytes } from "../format";
 
 type Level = "ok" | "warn" | "danger";
@@ -24,6 +25,8 @@ export interface Section {
   inlineBar?: { column: number; values: number[] };
   /** Column whose non-empty values are warnings (shown with an icon). */
   statusColumn?: number;
+  /** Rows are running operations that `killOperation` can stop, by the id in `idColumn`. */
+  kill?: { idColumn: number; terminate: boolean };
   note?: string | null;
   error?: string;
 }
@@ -34,6 +37,26 @@ export function OverviewDoc({ client }: { client: SessionClient }) {
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);
   const [at, setAt] = useState<Date>();
+  const { confirm, dialog } = useConfirm();
+  const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
+
+  /** Stop one listed operation after confirming, then reload the snapshot. */
+  const kill = async (s: Section, row: (string | null)[], terminate: boolean) => {
+    const id = row[s.kill!.idColumn];
+    if (!id) return;
+    const query = row[row.length - 1] ?? "";
+    const req: ConfirmRequest = terminate
+      ? { title: "Terminate connection", message: `Close connection ${id}? Its running query is cancelled and any open transaction rolls back.`, detail: query, action: "Terminate" }
+      : { title: "Cancel query", message: `Cancel the query running on ${id}?`, detail: query, action: "Cancel query" };
+    if (!(await confirm(req))) return;
+    try {
+      const r = await client.call<{ killed: boolean }>({ op: "killOperation", id, terminate });
+      setNotice(r.killed ? { text: terminate ? `Terminated ${id}` : `Cancelled the query on ${id}` } : { text: `${id} had already finished, or isn't yours to stop`, error: true });
+    } catch (e) {
+      setNotice({ text: asApiError(e).message, error: true });
+    }
+    load();
+  };
 
   const load = useCallback(() => {
     setLoading(true);
@@ -57,20 +80,26 @@ export function OverviewDoc({ client }: { client: SessionClient }) {
 
   return (
     <div className="structure">
+      {dialog}
       <div className="structure-meta muted">
         {at && <span>Updated {at.toLocaleTimeString()}</span>}
         <button className="btn sm" onClick={load} disabled={loading}>
           <RefreshCw size={12} className={loading ? "spin" : undefined} /> Refresh
         </button>
       </div>
+      {notice && (
+        <div className={`status ${notice.error ? "error" : "muted"} small`} role="status">
+          {notice.text}
+        </div>
+      )}
       {sections.map((s) => (
-        <SectionView key={s.title} s={s} />
+        <SectionView key={s.title} s={s} onKill={s.kill && !client.readOnly ? (row, terminate) => kill(s, row, terminate) : undefined} />
       ))}
     </div>
   );
 }
 
-function SectionView({ s }: { s: Section }) {
+function SectionView({ s, onKill }: { s: Section; onKill?: (row: (string | null)[], terminate: boolean) => void }) {
   if (s.facts)
     return (
       <div className="stat-cards">
@@ -110,6 +139,7 @@ function SectionView({ s }: { s: Section }) {
                 {s.columns?.map((c) => (
                   <th key={c}>{c}</th>
                 ))}
+                {onKill && <th aria-label="Actions" />}
               </tr>
             </thead>
             <tbody>
@@ -120,6 +150,18 @@ function SectionView({ s }: { s: Section }) {
                       <Cell s={s} row={i} col={j} value={v} />
                     </td>
                   ))}
+                  {onKill && (
+                    <td className="row-actions">
+                      <button className="btn ghost sm" onClick={() => onKill(r, false)}>
+                        Cancel
+                      </button>
+                      {s.kill?.terminate && (
+                        <button className="btn ghost sm danger" onClick={() => onKill(r, true)}>
+                          Terminate
+                        </button>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

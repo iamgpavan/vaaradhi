@@ -41,6 +41,7 @@ pub(crate) fn profile(path: &std::path::Path, read_only: bool) -> Profile {
         ssh: None,
         group: None,
         favorite: false,
+        pinned: false,
         path: Some(path.to_string_lossy().into_owned()),
     }
 }
@@ -63,6 +64,8 @@ async fn call(
     tx.send(Request {
         op: op.into(),
         secrets: None,
+        sink: None,
+        source: None,
         reply,
     })
     .unwrap();
@@ -202,6 +205,8 @@ async fn sqlite_read_only_browse_filters_structure_and_cancel() {
         tx.send(Request {
             op: q("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c", false).into(),
             secrets: None,
+            sink: None,
+            source: None,
             reply,
         })
         .unwrap();
@@ -408,4 +413,291 @@ async fn sqlite_grid_edits_are_atomic_and_keyed_by_primary_key() {
     .await
     .unwrap_err();
     assert!(err.to_string().to_lowercase().contains("readonly"), "{err}");
+}
+
+/// Run an export op into an in-memory writer; returns the file text.
+async fn export(
+    tx: &session::SessionTx,
+    op: serde_json::Value,
+    format: crate::row_writer::Format,
+) -> crate::error::AppResult<(String, crate::row_writer::Progress)> {
+    #[derive(Clone, Default)]
+    struct Buf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Buf {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let buf = Buf::default();
+    let sink = crate::row_writer::RowWriter::new(Box::new(buf.clone()), format).into_sink();
+    let (reply, rx) = oneshot::channel();
+    tx.send(Request {
+        op: op.into(),
+        secrets: None,
+        sink: Some(sink.clone()),
+        source: None,
+        reply,
+    })
+    .unwrap();
+    rx.await.unwrap()?;
+    let p = crate::row_writer::lock(&sink).finish()?;
+    let text = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+    Ok((text, p))
+}
+
+#[tokio::test]
+async fn sqlite_exports_every_row_read_only() {
+    use crate::row_writer::Format;
+    let path = fixture();
+    {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE big (n INTEGER, s TEXT, b BLOB);
+             WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 5000)
+             INSERT INTO big SELECT n, 'row, \"' || n || '\"', NULL FROM c;
+             UPDATE big SET s = printf('%.20000c', 'x'), b = x'00ff' WHERE n = 5000;",
+        )
+        .unwrap();
+    }
+    // A writable connection: exports must still never write.
+    let (tx, ready) = session::spawn(profile(&path, false), secrets(), None).unwrap();
+    ready.await.unwrap().unwrap();
+
+    // The whole query result, past the grid's 1000-row cap, with nothing clipped.
+    let (csv, p) = export(
+        &tx,
+        json!({ "op": "exportQuery", "text": "select n, s, b from big order by n" }),
+        Format::Csv,
+    )
+    .await
+    .unwrap();
+    assert_eq!((p.rows, p.truncated), (5000, false));
+    let lines: Vec<&str> = csv.split("\r\n").collect();
+    assert_eq!(lines[0], "n,s,b");
+    assert_eq!(lines[1], "1,\"row, \"\"1\"\"\",");
+    assert!(lines[5000].starts_with(&format!("5000,{},", "x".repeat(20000))));
+    assert!(lines[5000].ends_with(",\\x00ff"));
+
+    // A table with the grid's filters and sort, as JSON.
+    let (json_text, p) = export(
+        &tx,
+        json!({ "op": "exportTable", "schema": "main", "table": "users",
+                "filters": [{ "column": "score", "op": "gt", "value": "6" }],
+                "sort": [{ "column": "score", "desc": true }] }),
+        Format::Json,
+    )
+    .await
+    .unwrap();
+    assert_eq!(p.rows, 3);
+    let v: serde_json::Value = serde_json::from_str(&json_text).unwrap();
+    assert_eq!(v[0]["name"], "Asha");
+    assert_eq!(v[2]["handle"], serde_json::Value::Null);
+
+    // Anything that is not a plain read is refused, and nothing changes.
+    for text in [
+        "DELETE FROM big",
+        "INSERT INTO big VALUES (1, 'x', NULL) RETURNING n",
+        "WITH x AS (SELECT 1) DELETE FROM big",
+        "select 1; select 2",
+        "PRAGMA user_version = 7",
+    ] {
+        let err = export(
+            &tx,
+            json!({ "op": "exportQuery", "text": text }),
+            Format::Csv,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(err, crate::error::AppError::Invalid(_)),
+            "{text}: {err}"
+        );
+    }
+    let left = call(&tx, q("select count(*) from big", false))
+        .await
+        .unwrap();
+    assert_eq!(left["rows"][0][0], "5000");
+
+    // Export ops need a sink; a plain call cannot run one.
+    let err = call(&tx, json!({ "op": "exportQuery", "text": "select 1" }))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("needs a file"), "{err}");
+
+    // The grid can ask for more than 1000 rows, up to 50,000.
+    let r = call(
+        &tx,
+        json!({ "op": "query", "text": "select n from big", "maxRows": 3000 }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["rows"].as_array().unwrap().len(), 3000);
+    assert_eq!(r["truncated"], true);
+    let r = call(&tx, q("select n from big", false)).await.unwrap();
+    assert_eq!(r["rows"].as_array().unwrap().len(), 1000);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[tokio::test]
+async fn sqlite_query_parameters_are_bound() {
+    let path = fixture();
+    let (tx, ready) = session::spawn(profile(&path, true), secrets(), None).unwrap();
+    ready.await.unwrap().unwrap();
+    let run = |text: &str, params: serde_json::Value| json!({ "op": "query", "text": text, "params": params });
+    let r = call(
+        &tx,
+        run(
+            "select name from users where handle = :h or id = ?",
+            json!([{ "name": "h", "value": "asha_k" }, { "name": "1", "value": "3" }]),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["rows"], json!([["Asha"], ["Meera"]]));
+
+    // Values are data, never SQL.
+    let r = call(
+        &tx,
+        run(
+            "select count(*) from users where name = :n",
+            json!([{ "name": "n", "value": "x' or '1'='1" }]),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["rows"][0][0], "0");
+    let r = call(
+        &tx,
+        run(
+            "select :v is null, ':v'",
+            json!([{ "name": "v", "value": null }]),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["rows"][0], json!(["1", ":v"]));
+
+    let err = call(&tx, run("select :a", json!([]))).await.unwrap_err();
+    assert!(err.to_string().contains("no value"), "{err}");
+    std::fs::remove_file(path).unwrap();
+}
+
+/// Send an import op with a file; returns the reply.
+async fn import(
+    tx: &session::SessionTx,
+    op: serde_json::Value,
+    file: &str,
+    spec: serde_json::Value,
+) -> crate::error::AppResult<serde_json::Value> {
+    let data = crate::row_reader::Import::new(
+        file.as_bytes().to_vec(),
+        serde_json::from_value(spec).unwrap(),
+    )?;
+    let (reply, rx) = oneshot::channel();
+    tx.send(Request {
+        op: op.into(),
+        secrets: None,
+        sink: None,
+        source: Some(std::sync::Arc::new(data)),
+        reply,
+    })
+    .unwrap();
+    rx.await.unwrap()
+}
+
+#[tokio::test]
+async fn sqlite_import_is_all_or_nothing() {
+    let path = fixture();
+    {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT NOT NULL, note TEXT);",
+        )
+        .unwrap();
+    }
+    let target = json!({ "op": "importRows", "schema": "main", "table": "items" });
+    let spec = json!({ "format": "csv", "emptyIsNull": true,
+                       "mapping": [{ "column": "id", "source": "id" }, { "column": "label", "source": "label" },
+                                   { "column": "note", "source": "note" }] });
+    let mut csv = String::from("id,label,note\n");
+    for i in 1..=10_000 {
+        csv.push_str(&format!("{i},\"item, {i}\",\n"));
+    }
+    let (tx, ready) = session::spawn(profile(&path, false), secrets(), None).unwrap();
+    ready.await.unwrap().unwrap();
+
+    let r = import(&tx, target.clone(), &csv, spec.clone())
+        .await
+        .unwrap();
+    assert_eq!(r["inserted"], 10_000);
+    let r = call(
+        &tx,
+        q("select count(*), max(label), count(note) from items", false),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["rows"][0], json!(["10000", "item, 9999", "0"]));
+
+    // A bad row (NOT NULL label) at 7,000 rolls everything back and names the row.
+    let mut bad = String::from("id,label,note\n");
+    for i in 20_001..=30_000 {
+        let label = if i == 27_000 {
+            String::new()
+        } else {
+            format!("x{i}")
+        };
+        bad.push_str(&format!("{i},{label},\n"));
+    }
+    let err = import(&tx, target.clone(), &bad, spec.clone())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("row 7000"), "{err}");
+    let r = call(&tx, q("select count(*) from items", false))
+        .await
+        .unwrap();
+    assert_eq!(r["rows"][0][0], "10000");
+
+    // Unknown or repeated columns are refused before anything runs.
+    for mapping in [
+        json!([{ "column": "nope", "source": 0 }]),
+        json!([{ "column": "id", "source": 0 }, { "column": "id", "source": 1 }]),
+    ] {
+        let err = import(
+            &tx,
+            target.clone(),
+            "1,2\n",
+            json!({ "format": "csv", "header": false, "mapping": mapping }),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, crate::error::AppError::Invalid(_)), "{err}");
+    }
+
+    // JSON records, mapped by key.
+    let r = import(
+        &tx,
+        target.clone(),
+        r#"[{"id": 50001, "label": "from json", "note": {"a": 1}}]"#,
+        json!({ "format": "json", "mapping": [{ "column": "id", "source": "id" }, { "column": "label", "source": "label" }, { "column": "note", "source": "note" }] }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["inserted"], 1);
+    let r = call(&tx, q("select note from items where id = 50001", false))
+        .await
+        .unwrap();
+    assert_eq!(r["rows"][0][0], r#"{"a":1}"#);
+
+    // Read-only connections refuse imports.
+    let (ro, ready) = session::spawn(profile(&path, true), secrets(), None).unwrap();
+    ready.await.unwrap().unwrap();
+    let err = import(&ro, target, "id,label\n9,x\n", json!({ "format": "csv", "mapping": [{ "column": "id", "source": 0 }, { "column": "label", "source": 1 }] }))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().to_lowercase().contains("readonly"), "{err}");
+    std::fs::remove_file(path).unwrap();
 }

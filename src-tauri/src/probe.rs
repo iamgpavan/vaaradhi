@@ -67,6 +67,7 @@ pub(crate) mod live {
             ssh: None,
             group: None,
             favorite: false,
+            pinned: false,
             path: None,
         }
     }

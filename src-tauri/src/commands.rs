@@ -11,11 +11,13 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::engine::Secrets;
+use crate::engine::driver::ImportData;
 use crate::engine::redis_live::{self, LiveEvent, LiveSpec};
 use crate::error::{AppError, AppResult};
 use crate::history::{self, Entry, NewEntry, Saved};
 use crate::probe::{self, ProbeResult};
 use crate::profiles::{Engine, Environment, Profile, ProfileStore};
+use crate::row_writer::{self, Format, Progress, RowWriter, Sink};
 use crate::secrets::{self, SecretKind, SecretsInput};
 use crate::session::{self, Op, Request, SessionTx};
 use crate::tunnel::{self, SshSecrets, Tunnel};
@@ -49,6 +51,8 @@ pub struct AppState {
     pub auth_flight: tokio::sync::Mutex<()>,
     /// Throttles `unlock_writes` prompts.
     pub unlocks: Mutex<RateLimit>,
+    /// Import files handed over by the UI, waiting for `import_rows` (memory only).
+    pub staged: Mutex<HashMap<Uuid, (std::time::Instant, Vec<u8>)>>,
 }
 
 /// Production secrets are read only after the device owner authenticates;
@@ -207,6 +211,9 @@ impl Drop for InFlight<'_> {
 /// Production sessions unused this long are closed by the backend, whatever the UI
 /// does, so an unattended Mac never sits on an open production connection.
 pub const PROD_IDLE: Duration = Duration::from_secs(15 * 60);
+/// Other sessions unused this long are closed too, unless a live view uses them,
+/// so forgotten tabs don't pile up toward [`MAX_SESSIONS`]. The UI reopens on next use.
+pub const DEV_IDLE: Duration = Duration::from_secs(30 * 60);
 
 /// Close production sessions (and their live views) idle for at least `max_idle`.
 /// Returns the closed ids. The UI reopens a session on next use ("disconnected").
@@ -216,9 +223,13 @@ pub fn reap_idle(
     max_idle: Duration,
 ) -> AppResult<Vec<Uuid>> {
     let mut closed = Vec::new();
+    let watched: std::collections::HashSet<Uuid> =
+        lock(&state.lives)?.values().map(|l| l.session_id).collect();
     lock(&state.sessions)?.retain(|id, e| {
+        let unused = now.duration_since(e.last_used);
         let idle = e.in_flight == 0
-            && (e.prod && now.duration_since(e.last_used) >= max_idle
+            && (e.prod && unused >= max_idle
+                || !e.prod && unused >= DEV_IDLE && !watched.contains(id)
                 || e.write_until.is_some_and(|t| now >= t));
         if idle {
             closed.push(*id);
@@ -565,7 +576,10 @@ async fn open(
     replaces: bool,
 ) -> AppResult<SessionInfo> {
     if lock(&state.sessions)?.len() >= MAX_SESSIONS + usize::from(replaces) {
-        return Err(AppError::Invalid("too many open connections"));
+        return Err(AppError::Invalid(
+            "Too many open sessions (16). Each tab and expanded database uses one; \
+             disconnect a connection you are not using, or close some tabs.",
+        ));
     }
     let id = profile.id.ok_or(AppError::ProfileNotFound)?;
     // Reconnects restore the database the user had switched to.
@@ -611,12 +625,22 @@ async fn open(
 
 #[tauri::command]
 pub async fn session_call(state: State<'_, AppState>, session_id: Uuid, op: Op) -> AppResult<Json> {
+    call_session(&state, session_id, op, None, None).await
+}
+
+/// Send one op to a session and wait for its reply. `sink` receives an export's rows.
+async fn call_session(
+    state: &AppState,
+    session_id: Uuid,
+    op: Op,
+    sink: Option<Sink>,
+    source: Option<ImportData>,
+) -> AppResult<Json> {
     let (tx, profile_id) = {
         let mut sessions = lock(&state.sessions)?;
-        // Unknown id = session already gone; "disconnected" makes the client reopen it.
-        let e = sessions
-            .get_mut(&session_id)
-            .ok_or_else(|| AppError::Disconnected("session not found".into()))?;
+        // Unknown id = session already gone; "expired" makes the client reopen it
+        // and resend, which is safe because nothing reached the database.
+        let e = sessions.get_mut(&session_id).ok_or(AppError::Expired)?;
         let now = std::time::Instant::now();
         // Past the write-unlock deadline only a cancel still gets through; the
         // reaper closes the session once the running op is done.
@@ -628,29 +652,99 @@ pub async fn session_call(state: State<'_, AppState>, session_id: Uuid, op: Op) 
         (e.tx.clone(), e.profile_id)
     };
     let _in_flight = InFlight {
-        state: &state,
+        state,
         id: session_id,
     };
     // Reconnecting ops get secrets straight from the Keychain; the session never keeps them.
     let secrets = if op.reconnects() {
-        let profile = find_profile(&state, profile_id)?;
-        require_owner(&state, profile.environment == Environment::Prod).await?;
+        let profile = find_profile(state, profile_id)?;
+        require_owner(state, profile.environment == Environment::Prod).await?;
         Some(resolve_all(&profile, &SecretsInput::default())?)
     } else {
         None
     };
     let (reply, rx) = oneshot::channel();
     let lost = || AppError::Disconnected("session ended".into());
-    let res = match tx.send(Request { op, secrets, reply }) {
+    let res = match tx.send(Request {
+        op,
+        secrets,
+        sink,
+        source,
+        reply,
+    }) {
         Err(_) => Err(lost()),
         // A dropped reply means the session thread or task died (e.g. a panic).
         Ok(()) => rx.await.unwrap_or_else(|_| Err(lost())),
     };
     if matches!(res, Err(AppError::Disconnected(_))) {
         lock(&state.sessions)?.remove(&session_id);
-        stop_lives(&state, session_id)?;
+        stop_lives(state, session_id)?;
     }
     res
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Exported {
+    path: String,
+    rows: u64,
+    bytes: u64,
+    /// Stopped at the row or size limit.
+    truncated: bool,
+}
+
+/// Stream a whole query result, table or collection into a new file in Downloads.
+/// `op` is `exportQuery`, `exportTable` or `exportFind`; the engine runs it read-only.
+/// Progress arrives on `on_progress` about every 250 ms. Cancel with the session's
+/// usual `cancel` op; a failed or cancelled export leaves no file behind.
+#[tauri::command]
+pub async fn export_rows(
+    state: State<'_, AppState>,
+    session_id: Uuid,
+    op: Op,
+    format: Format,
+    name: String,
+    on_progress: tauri::ipc::Channel<Progress>,
+) -> AppResult<Exported> {
+    if !op.is_export() {
+        return Err(AppError::Invalid("not an export"));
+    }
+    let prod = lock(&state.sessions)?
+        .get(&session_id)
+        .map(|e| e.prod)
+        .ok_or(AppError::Expired)?;
+    if prod {
+        // Bulk copies of production data to disk always need the owner, now.
+        let _flight = state.auth_flight.lock().await;
+        crate::auth::authenticate("export production data").await?;
+        lock(&state.auth)?.passed(std::time::Instant::now());
+    }
+    let stem = name.rsplit_once('.').map_or(name.as_str(), |(s, _)| s);
+    let (file, path) = crate::export::create(
+        &crate::export::downloads_dir()?,
+        &format!("{stem}.{}", format.extension()),
+    )?;
+    let sink = RowWriter::new(Box::new(file), format)
+        .on_progress(move |p| {
+            let _ = on_progress.send(p);
+        })
+        .into_sink();
+    let res = call_session(&state, session_id, op, Some(sink.clone()), None)
+        .await
+        .and_then(|_| row_writer::lock(&sink).finish());
+    match res {
+        Ok(p) => Ok(Exported {
+            path: path.display().to_string(),
+            rows: p.rows,
+            bytes: p.bytes,
+            truncated: p.truncated,
+        }),
+        Err(e) => {
+            drop(sink);
+            let _ = std::fs::remove_file(&path);
+            Err(e)
+        }
+    }
 }
 
 #[tauri::command]
@@ -658,6 +752,28 @@ pub fn close_session(state: State<AppState>, session_id: Uuid) -> AppResult<()> 
     // Dropping the sender ends the session thread, closing driver and tunnel.
     lock(&state.sessions)?.remove(&session_id);
     stop_lives(&state, session_id)
+}
+
+/// Disconnect: close every session of one profile, including any the UI lost
+/// track of (e.g. one that finished opening after its view went away).
+#[tauri::command]
+pub fn close_profile_sessions(state: State<AppState>, profile_id: Uuid) -> AppResult<usize> {
+    close_profile(&state, profile_id)
+}
+
+fn close_profile(state: &AppState, profile_id: Uuid) -> AppResult<usize> {
+    let mut closed = Vec::new();
+    lock(&state.sessions)?.retain(|id, e| {
+        let keep = e.profile_id != profile_id;
+        if !keep {
+            closed.push(*id);
+        }
+        keep
+    });
+    for id in &closed {
+        stop_lives(state, *id)?;
+    }
+    Ok(closed.len())
 }
 
 // ---------- Live data (Redis) ----------
@@ -774,6 +890,90 @@ pub fn saved_delete(state: State<AppState>, id: Uuid) -> AppResult<()> {
 
 /// Save an exported image (raw body) to ~/Downloads. The `x-file-name` header
 /// is only a suggestion: `export::save` sanitises it and never overwrites.
+/// Staged import files expire after this long, and may total at most this much.
+const STAGE_TTL: Duration = Duration::from_secs(10 * 60);
+const STAGE_MAX_TOTAL: usize = 512 << 20;
+
+/// Hand over an import file (raw body). Returns an id for `import_rows`. The
+/// backend never opens a path the UI names; the bytes come from the file picker.
+#[tauri::command]
+pub fn import_stage(state: State<AppState>, request: tauri::ipc::Request<'_>) -> AppResult<Uuid> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(AppError::Invalid("expected file bytes"));
+    };
+    if bytes.len() > crate::row_reader::MAX_BYTES {
+        return Err(AppError::Invalid("import files are limited to 256 MB"));
+    }
+    let now = std::time::Instant::now();
+    let mut staged = lock(&state.staged)?;
+    staged.retain(|_, (at, _)| now.duration_since(*at) < STAGE_TTL);
+    if staged.values().map(|(_, b)| b.len()).sum::<usize>() + bytes.len() > STAGE_MAX_TOTAL {
+        return Err(AppError::Invalid(
+            "too many imports waiting; finish or cancel one first",
+        ));
+    }
+    let id = Uuid::new_v4();
+    staged.insert(id, (now, bytes.clone()));
+    Ok(id)
+}
+
+/// Write a staged file into a table or collection (`op` is `importRows` with its
+/// target). Writable sessions only; SQL engines do it all in one transaction.
+/// Progress arrives on `on_progress`; cancel with the session's `cancel` op.
+#[tauri::command]
+pub async fn import_rows(
+    state: State<'_, AppState>,
+    session_id: Uuid,
+    staged: Uuid,
+    op: Op,
+    spec: crate::row_reader::Spec,
+    on_progress: tauri::ipc::Channel<crate::row_reader::Progress>,
+) -> AppResult<Json> {
+    if !op.is_import() {
+        return Err(AppError::Invalid("not an import"));
+    }
+    let bytes = lock(&state.staged)?
+        .remove(&staged)
+        .map(|(_, b)| b)
+        .ok_or(AppError::Invalid("the import file is gone; pick it again"))?;
+    let data = crate::row_reader::Import::new(bytes, spec)?.on_progress(move |p| {
+        let _ = on_progress.send(p);
+    });
+    call_session(
+        &state,
+        session_id,
+        op,
+        None,
+        Some(std::sync::Arc::new(data)),
+    )
+    .await
+}
+
+#[tauri::command]
+pub fn app_version() -> &'static str {
+    crate::update::CURRENT
+}
+
+/// Newest release in the public downloads repo. The UI calls this only when the
+/// user turned update checks on (or pressed "Check now").
+#[tauri::command]
+pub async fn check_update() -> AppResult<crate::update::Check> {
+    crate::update::check().await
+}
+
+/// Open a release page in the browser. Only pages in the downloads repo.
+#[tauri::command]
+pub fn open_release(url: String) -> AppResult<()> {
+    if !crate::update::is_release_url(&url) {
+        return Err(AppError::Invalid("not a Vaaradhi release page"));
+    }
+    std::process::Command::new("/usr/bin/open")
+        .arg(&url)
+        .status()
+        .map_err(|e| AppError::Connection(format!("could not open the browser: {e}")))?;
+    Ok(())
+}
+
 #[tauri::command]
 pub fn export_file(request: tauri::ipc::Request<'_>) -> AppResult<String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
@@ -886,6 +1086,7 @@ mod idle_tests {
             auth: Mutex::new(crate::auth::Gate::default()),
             auth_flight: tokio::sync::Mutex::new(()),
             unlocks: Mutex::new(RateLimit::for_unlocks()),
+            staged: Mutex::new(HashMap::new()),
         }
     }
 
@@ -907,6 +1108,25 @@ mod idle_tests {
     }
 
     #[test]
+    fn disconnect_closes_every_session_of_the_profile_only() {
+        let s = state();
+        let now = Instant::now();
+        let other = add(&s, false, now);
+        let mine = Uuid::new_v4();
+        let ids: Vec<Uuid> = (0..3).map(|_| add(&s, false, now)).collect();
+        for id in &ids {
+            lock(&s.sessions).unwrap().get_mut(id).unwrap().profile_id = mine;
+        }
+        let live = reserve_live(&mut lock(&s.lives).unwrap(), ids[0], true).unwrap();
+
+        assert_eq!(close_profile(&s, mine).unwrap(), 3);
+        let sessions = lock(&s.sessions).unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert!(sessions.contains_key(&other));
+        assert!(!lock(&s.lives).unwrap().contains_key(&live));
+    }
+
+    #[test]
     fn idle_prod_sessions_and_their_lives_are_closed_others_kept() {
         let s = state();
         let t0 = Instant::now();
@@ -922,6 +1142,26 @@ mod idle_tests {
         assert!(sessions.contains_key(&busy_prod));
         assert!(sessions.contains_key(&idle_dev));
         assert!(!lock(&s.lives).unwrap().contains_key(&live));
+    }
+
+    #[test]
+    fn idle_dev_sessions_close_after_half_an_hour_unless_watched() {
+        let s = state();
+        let t0 = Instant::now();
+        let idle = add(&s, false, t0);
+        let watched = add(&s, false, t0);
+        let recent = add(&s, false, t0 + DEV_IDLE - Duration::from_secs(60));
+        reserve_live(&mut lock(&s.lives).unwrap(), watched, true).unwrap();
+
+        assert!(
+            reap_idle(&s, t0 + DEV_IDLE - Duration::from_secs(1), PROD_IDLE)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(reap_idle(&s, t0 + DEV_IDLE, PROD_IDLE).unwrap(), vec![idle]);
+        let sessions = lock(&s.sessions).unwrap();
+        assert!(sessions.contains_key(&watched));
+        assert!(sessions.contains_key(&recent));
     }
 
     #[test]

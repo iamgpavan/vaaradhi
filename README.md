@@ -6,7 +6,7 @@
 - Unlimited connections and tabs
 - Credentials in the macOS Keychain, never on disk
 - Production connections locked read-only
-- No telemetry
+- No telemetry (update checks only if you turn them on)
 
 > Status: beta (v0.1). macOS 12+. Docs: <https://iamgpavan.github.io/vaaradhi-releases/> · Install: [docs/INSTALL.md](docs/INSTALL.md) · Releasing: [docs/RELEASING.md](docs/RELEASING.md)
 

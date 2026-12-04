@@ -393,7 +393,7 @@ pub async fn get_key(c: &mut Conn, key: &str) -> AppResult<Json> {
         Resp::Int(ms) => ms,
         _ => -1,
     };
-    let cap = (MAX_ROWS - 1).to_string();
+    let mut next_cursor: Option<String> = None;
     let (value, size) = match kind.as_str() {
         "string" => {
             let r = c
@@ -401,75 +401,27 @@ pub async fn get_key(c: &mut Conn, key: &str) -> AppResult<Json> {
                 .await?;
             (r[0].to_json(), r[1].to_json())
         }
-        "hash" => {
-            let r = c
-                .pipeline(&[vec!["HSCAN", key, "0", "COUNT", "1000"], vec!["HLEN", key]])
-                .await?;
-            let mut it = r.into_iter();
-            let page = it
-                .next()
-                .unwrap()
-                .into_array()
-                .pop()
-                .map(Resp::into_array)
-                .unwrap_or_default();
-            let pairs: Vec<Json> = page
-                .chunks(2)
-                .map(|p| json!([p[0].to_json(), p.get(1).map(Resp::to_json)]))
-                .collect();
-            (Json::Array(pairs), it.next().unwrap().to_json())
-        }
-        "list" => {
-            let r = c
-                .pipeline(&[vec!["LRANGE", key, "0", &cap], vec!["LLEN", key]])
-                .await?;
-            (r[0].to_json(), r[1].to_json())
-        }
-        "set" => {
-            let r = c
-                .pipeline(&[vec!["SSCAN", key, "0", "COUNT", "1000"], vec!["SCARD", key]])
-                .await?;
-            let mut it = r.into_iter();
-            let page = it
-                .next()
-                .unwrap()
-                .into_array()
-                .pop()
-                .map(|m| m.to_json())
-                .unwrap_or(Json::Null);
-            (page, it.next().unwrap().to_json())
-        }
-        "zset" => {
-            let r = c
-                .pipeline(&[
-                    vec!["ZRANGE", key, "0", &cap, "WITHSCORES"],
-                    vec!["ZCARD", key],
-                ])
-                .await?;
-            let mut it = r.into_iter();
-            let flat = it.next().unwrap().into_array();
-            let pairs: Vec<Json> = flat
-                .chunks(2)
-                .map(|p| json!([p[0].to_json(), p.get(1).map(Resp::to_json)]))
-                .collect();
-            (Json::Array(pairs), it.next().unwrap().to_json())
-        }
-        "stream" => {
-            let r = c
-                .pipeline(&[
-                    vec!["XREVRANGE", key, "+", "-", "COUNT", "200"],
-                    vec!["XLEN", key],
-                    vec!["XINFO", "GROUPS", key],
-                ])
-                .await?;
-            let groups = match &r[2] {
-                Resp::Array(Some(gs)) => Json::Array(gs.iter().map(flat_map).collect()),
-                _ => Json::Array(vec![]),
+        "hash" | "list" | "set" | "zset" | "stream" => {
+            let size_cmd = match kind.as_str() {
+                "hash" => "HLEN",
+                "list" => "LLEN",
+                "set" => "SCARD",
+                "zset" => "ZCARD",
+                _ => "XLEN",
             };
-            (
-                json!({ "entries": r[0].to_json(), "groups": groups }),
-                r[1].to_json(),
-            )
+            let size = c.call(&[size_cmd, key]).await?.to_json();
+            let (items, next) = page(c, key, &kind, None).await?;
+            let value = if kind == "stream" {
+                let groups = match c.call(&["XINFO", "GROUPS", key]).await? {
+                    Resp::Array(Some(gs)) => Json::Array(gs.iter().map(flat_map).collect()),
+                    _ => Json::Array(vec![]),
+                };
+                json!({ "entries": items, "groups": groups })
+            } else {
+                items
+            };
+            next_cursor = next;
+            (value, size)
         }
         "none" => return Err(AppError::Invalid("key no longer exists")),
         _ => (Json::Null, Json::Null),
@@ -480,8 +432,104 @@ pub async fn get_key(c: &mut Conn, key: &str) -> AppResult<Json> {
         _ => None,
     };
     Ok(
-        json!({ "key": key, "type": kind, "ttl": ttl, "size": size, "memory": memory, "value": value }),
+        json!({ "key": key, "type": kind, "ttl": ttl, "size": size, "memory": memory, "value": value, "next": next_cursor }),
     )
+}
+
+/// Members per page of a hash, set, sorted set or list; entries per stream page.
+const PAGE: usize = 500;
+const STREAM_PAGE: usize = 200;
+
+/// One page of a collection key, from `cursor` (None = the start). Returns the items
+/// in the same shape as `get_key`'s value and the cursor of the next page, if any:
+/// a SCAN cursor (hash, set), an offset (list, zset) or the last entry id (stream).
+/// Read-only commands only.
+pub async fn page(
+    c: &mut Conn,
+    key: &str,
+    kind: &str,
+    cursor: Option<&str>,
+) -> AppResult<(Json, Option<String>)> {
+    match kind {
+        "hash" | "set" => {
+            let cmd = if kind == "hash" { "HSCAN" } else { "SSCAN" };
+            let mut cur = cursor.unwrap_or("0").to_owned();
+            let mut flat: Vec<Resp> = Vec::new();
+            // COUNT is only a hint: keep scanning until a page is full or the scan ends.
+            loop {
+                let mut parts = ok(c.call(&[cmd, key, &cur, "COUNT", "500"]).await?)?.into_array();
+                if parts.len() != 2 {
+                    return Err(AppError::Connection("Redis: bad SCAN reply".into()));
+                }
+                flat.extend(parts.pop().unwrap().into_array());
+                cur = parts.pop().unwrap().text().unwrap_or_else(|| "0".into());
+                let items = if kind == "set" {
+                    flat.len()
+                } else {
+                    flat.len() / 2
+                };
+                if cur == "0" || items >= PAGE {
+                    break;
+                }
+            }
+            let items = if kind == "set" {
+                Json::Array(flat.iter().map(Resp::to_json).collect())
+            } else {
+                Json::Array(
+                    flat.chunks(2)
+                        .map(|p| json!([p[0].to_json(), p.get(1).map(Resp::to_json)]))
+                        .collect(),
+                )
+            };
+            Ok((items, (cur != "0").then_some(cur)))
+        }
+        "zset" => {
+            // By rank (lowest score first), as before; ZSCAN would lose the order.
+            let from: usize = cursor
+                .map_or(Ok(0), str::parse)
+                .map_err(|_| AppError::Invalid("bad offset"))?;
+            let (a, b) = (from.to_string(), (from + PAGE).to_string());
+            let flat = ok(c.call(&["ZRANGE", key, &a, &b, "WITHSCORES"]).await?)?.into_array();
+            let more = flat.len() / 2 > PAGE;
+            let items = Json::Array(
+                flat.chunks(2)
+                    .take(PAGE)
+                    .map(|p| json!([p[0].to_json(), p.get(1).map(Resp::to_json)]))
+                    .collect(),
+            );
+            Ok((items, more.then(|| (from + PAGE).to_string())))
+        }
+        "list" => {
+            let from: usize = cursor
+                .map_or(Ok(0), str::parse)
+                .map_err(|_| AppError::Invalid("bad list offset"))?;
+            let (a, b) = (from.to_string(), (from + PAGE).to_string());
+            // One extra item tells whether another page follows.
+            let mut items = ok(c.call(&["LRANGE", key, &a, &b]).await?)?.into_array();
+            let more = items.len() > PAGE;
+            items.truncate(PAGE);
+            let items = Json::Array(items.iter().map(Resp::to_json).collect());
+            Ok((items, more.then(|| (from + PAGE).to_string())))
+        }
+        "stream" => {
+            // Newest first; the next page starts just before the last id shown (exclusive, Redis 6.2+).
+            let end = cursor.map_or_else(|| "+".to_owned(), |id| format!("({id}"));
+            let count = (STREAM_PAGE + 1).to_string();
+            let mut entries = ok(c
+                .call(&["XREVRANGE", key, &end, "-", "COUNT", &count])
+                .await?)?
+            .into_array();
+            let more = entries.len() > STREAM_PAGE;
+            entries.truncate(STREAM_PAGE);
+            let last = entries.last().and_then(|e| match e {
+                Resp::Array(Some(parts)) => parts.first().and_then(Resp::text),
+                _ => None,
+            });
+            let items = Json::Array(entries.iter().map(Resp::to_json).collect());
+            Ok((items, if more { last } else { None }))
+        }
+        _ => Err(AppError::Invalid("this key type has no pages")),
+    }
 }
 
 /// `[k1, v1, k2, v2…]` reply → JSON object (XINFO, SLOWLOG-style replies).
@@ -798,6 +846,12 @@ enum RedisOp {
     GetKey {
         key: String,
     },
+    /// The next page of a collection key (see [`page`]).
+    KeyPage {
+        key: String,
+        kind: String,
+        cursor: String,
+    },
     Query {
         text: String,
     },
@@ -861,6 +915,10 @@ impl Driver for RedisDriver {
                 kind,
             } => scan(c, &pattern, &cursor, kind.as_deref()).await,
             RedisOp::GetKey { key } => get_key(c, &key).await,
+            RedisOp::KeyPage { key, kind, cursor } => {
+                let (items, next) = page(c, &key, &kind, Some(&cursor)).await?;
+                Ok(json!({ "items": items, "next": next }))
+            }
             RedisOp::Query { text } => {
                 Ok(json!({ "reply": command(c, &text, self.read_only).await? }))
             }
@@ -1038,5 +1096,91 @@ mod tests {
         );
         assert_eq!(tokenize(r#"SET k "a\"b""#).unwrap(), ["SET", "k", "a\"b"]);
         assert!(tokenize(r#"GET "oops"#).is_err());
+    }
+}
+
+#[cfg(test)]
+mod paging_live_tests {
+    // Live: a local Redis on 6379 (`cargo test -- --ignored`).
+    use super::{Conn, connect, page};
+    use crate::probe::live::{local, no_secrets};
+    use crate::profiles::Engine;
+
+    async fn conn() -> Conn {
+        crate::tls::install_default_provider();
+        connect(&local(Engine::Redis, 6379, None, None), &no_secrets(), None)
+            .await
+            .unwrap()
+    }
+
+    /// Follow `next` until the end; returns every item.
+    async fn all(c: &mut Conn, key: &str, kind: &str) -> Vec<serde_json::Value> {
+        let (first, mut next) = page(c, key, kind, None).await.unwrap();
+        let mut items = first.as_array().unwrap().clone();
+        while let Some(cur) = next {
+            let (more, n) = page(c, key, kind, Some(&cur)).await.unwrap();
+            assert!(
+                !more.as_array().unwrap().is_empty(),
+                "empty page before the end"
+            );
+            items.extend(more.as_array().unwrap().iter().cloned());
+            next = n;
+        }
+        items
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn big_collections_page_to_the_end() {
+        let mut c = conn().await;
+        let p = format!("vaaradhi:page:{}", uuid::Uuid::new_v4());
+        let (h, l, z, x) = (
+            format!("{p}:h"),
+            format!("{p}:l"),
+            format!("{p}:z"),
+            format!("{p}:x"),
+        );
+
+        let fields: Vec<String> = (0..3000)
+            .flat_map(|i| [format!("f{i}"), format!("v{i}")])
+            .collect();
+        let mut args = vec!["HSET", h.as_str()];
+        args.extend(fields.iter().map(String::as_str));
+        c.call(&args).await.unwrap();
+        let items: Vec<String> = (0..1200).map(|i| i.to_string()).collect();
+        let mut args = vec!["RPUSH", l.as_str()];
+        args.extend(items.iter().map(String::as_str));
+        c.call(&args).await.unwrap();
+        let mut args = vec!["ZADD", z.as_str()];
+        args.extend(items.iter().flat_map(|i| [i.as_str(), i.as_str()]));
+        c.call(&args).await.unwrap();
+        for i in 0..450 {
+            c.call(&["XADD", &x, "*", "n", &i.to_string()])
+                .await
+                .unwrap();
+        }
+
+        let hash = all(&mut c, &h, "hash").await;
+        let mut names: Vec<String> = hash
+            .iter()
+            .map(|p| p[0].as_str().unwrap().to_owned())
+            .collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), 3000);
+
+        let list = all(&mut c, &l, "list").await;
+        assert_eq!(list.len(), 1200);
+        assert_eq!(list[1199], "1199");
+
+        let zset = all(&mut c, &z, "zset").await;
+        assert_eq!(zset.len(), 1200);
+        assert_eq!(zset[0][0], "0"); // by rank, lowest score first
+        assert_eq!(zset[1199][0], "1199");
+
+        let stream = all(&mut c, &x, "stream").await;
+        assert_eq!(stream.len(), 450);
+
+        c.call(&["DEL", &h, &l, &z, &x]).await.unwrap();
     }
 }

@@ -2,6 +2,7 @@ import { createElement, useCallback, useRef, useState } from "react";
 import { asApiError } from "./api";
 import { ConfirmDialog } from "./Confirm";
 import type { SessionClient } from "./session";
+import type { QueryParam } from "./pg/params";
 
 export interface ConfirmRequest {
   title: string;
@@ -39,14 +40,16 @@ export async function queryWithConfirm<T>(
   client: SessionClient,
   text: string,
   confirm: (r: ConfirmRequest) => Promise<boolean>,
+  opts: { maxRows?: number; params?: QueryParam[] } = {},
 ): Promise<T> {
+  const extra = { ...(opts.maxRows ? { maxRows: opts.maxRows } : {}), ...(opts.params ? { params: opts.params } : {}) };
   try {
-    return await client.call<T>({ op: "query", text });
+    return await client.call<T>({ op: "query", text, ...extra });
   } catch (e) {
     const err = asApiError(e);
     if (err.code !== "needs_confirmation") throw e;
     const ok = await confirm({ title: "Destructive statement", message: err.message, detail: text, action: "Run anyway" });
     if (!ok) throw { code: "cancelled", message: "Not run." };
-    return client.call<T>({ op: "query", text, confirmed: true });
+    return client.call<T>({ op: "query", text, confirmed: true, ...extra });
   }
 }

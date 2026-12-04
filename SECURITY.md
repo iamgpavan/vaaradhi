@@ -14,7 +14,11 @@ Do not open a public issue. Contact the maintainers privately through GitHub's
    lives in `profiles.json` with `0600` permissions inside a `0700` app-data directory.
 2. **Secrets are write-only from the UI.** No IPC command returns a secret. Only the Rust
    backend reads them, just before connecting, and holds them in zeroize-on-drop buffers.
-3. **No telemetry, no network calls except the ones you configure.** The app never phones home.
+3. **No telemetry, no network calls except the ones you configure or turn on.** The app never
+   phones home on its own. The one optional call is the update check: Vaaradhi asks once whether
+   to check for updates when it opens. Only if you say yes does it fetch the public release list
+   from `api.github.com` (at most once a day, `User-Agent: Vaaradhi`, nothing about you or your
+   connections). You can turn it off any time (Info button in the left rail).
 4. **Nothing sensitive is logged.** Queries, results, connection strings and secrets are never
    written to logs. Errors crossing IPC are reduced to generic messages.
 5. **Production is read-only.** Profiles tagged `prod` are forced read-only by the backend,

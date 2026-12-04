@@ -115,9 +115,11 @@ export class SessionClient {
       return r;
     } catch (e) {
       const err = asApiError(e);
-      if (err.code !== "disconnected") throw err;
+      if (err.code !== "disconnected" && err.code !== "expired") throw err;
+      if (op.op === "cancel") throw err; // nothing to cancel on a closed session
       await this.reconnect();
-      if (!this.isRetrySafe(op)) {
+      // "expired": the session was already closed (idle), so the call never ran and resending is safe.
+      if (err.code !== "expired" && !this.isRetrySafe(op)) {
         throw { code: "disconnected", message: "Connection was lost and has been restored. Run it again." } satisfies ApiError;
       }
       return api.call<T>(this.info.sessionId, op);

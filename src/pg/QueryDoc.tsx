@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bookmark, CheckCircle2, ChevronDown, ChevronUp, Clock, FileSearch, Loader2, PanelRight, Play, PlayCircle, Trash2, XCircle } from "lucide-react";
+import { AlignLeft, Bookmark, Pin, CheckCircle2, ChevronDown, ChevronUp, Clock, FileSearch, Loader2, PanelRight, Play, PlayCircle, Trash2, XCircle } from "lucide-react";
 import { api, asApiError, type HistoryEntry, type ResultSet, type SavedQuery } from "../api";
 import { DataGrid } from "../grid/DataGrid";
 import { Inspector, useInspectorPref } from "../grid/Inspector";
@@ -14,7 +14,15 @@ import { DatabasePicker, type DbEntry } from "../workspace/DatabasePicker";
 import { SqlEditor, type SchemaTable, type SqlEditorHandle } from "./SqlEditor";
 import { invalidateSchema, schemaFor } from "./schemaCache";
 import { SchemaPicker } from "./SchemaPicker";
+import { SavedPanel } from "./SavedPanel";
+import { ParamBar } from "./ParamBar";
+import { ComparePanel } from "./ComparePanel";
+import { placeholders, type QueryParam } from "./params";
 import { splitStatements, tokenize } from "./sql";
+import { ExportAllButton, ExportStatus, exportFormats, useExport } from "../useExport";
+
+/** Most rows a query result may keep ("Load up to 50,000"); the backend caps it too. */
+const MAX_QUERY_ROWS = 50_000;
 
 interface Props {
   client: SessionClient;
@@ -57,9 +65,11 @@ interface Run {
   result?: ResultSet;
   error?: string;
   plan?: boolean;
+  /** Placeholder values it ran with. */
+  params?: QueryParam[];
 }
 
-type Panel = { kind: "result"; index: number } | { kind: "messages" } | { kind: "history" } | { kind: "saved" };
+type Panel = { kind: "result"; index: number } | { kind: "messages" } | { kind: "history" } | { kind: "saved" } | { kind: "compare" };
 
 
 /** Latest run of each distinct statement, newest first. */
@@ -79,6 +89,13 @@ const ago = (ms: number) => {
 export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaChanged }: Props) {
   const { confirm, dialog } = useConfirm();
   const editor = useRef<SqlEditorHandle>(null);
+  const [hasSelection, setHasSelection] = useState(false);
+  // Placeholder values, kept for the tab in memory only (like the query text).
+  const [paramValues, setParamValues] = useState<Record<string, string | null>>({});
+  /** A run waiting for placeholder values from the parameter bar. */
+  /** A result kept for comparing with later runs (memory only). */
+  const [pinned, setPinned] = useState<{ run: Run; at: Date } | null>(null);
+  const [pending, setPending] = useState<{ statements: string[]; plan: boolean; names: string[] } | null>(null);
   const [runs, setRuns] = useState<Run[]>([]);
   const [panel, setPanel] = useState<Panel>({ kind: "result", index: 0 });
   const [running, setRunning] = useState(false);
@@ -90,6 +107,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
   const [historySearch, setHistorySearch] = useState("");
   const [saved, setSaved] = useState<SavedQuery[]>([]);
   const [saving, setSaving] = useState<string | null>(null);
+  const [savingFolder, setSavingFolder] = useState("");
   const cancelled = useRef(false);
   const editorHeight = usePaneWidth(PANES.queryEditor);
   // A fresh tab offers recent and saved queries instead of an empty results area.
@@ -121,14 +139,17 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
     if (panel.kind === "saved") loadSaved();
   }, [panel.kind, loadHistory, loadSaved]);
 
-  const execute = async (statements: string[], plan = false) => {
+  const execute = async (statements: string[], plan = false, maxRows?: number, values: Record<string, string | null> = paramValues) => {
     if (running || !statements.length) return;
     setRunning(true);
     setCollapsed(false);
     cancelled.current = false;
     setSelected(undefined);
     const out: Run[] = [];
-    setRuns([]);
+    // Explain adds a Plan tab beside the results it explains (replacing an older
+    // plan); a normal run starts fresh.
+    const kept = plan ? runs.filter((r) => !r.plan) : [];
+    setRuns(kept);
     for (const stmt of statements) {
       if (cancelled.current) break;
       const ex = explainSyntax;
@@ -136,14 +157,16 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
       const text = plan ? `${prefix}${stmt}` : stmt;
       const started = performance.now();
       let run: Run;
+      const names = placeholders(stmt, client.engine);
+      const params = names.length ? names.map((name) => ({ name, value: name in values ? values[name] : "" })) : undefined;
       try {
-        const result = await queryWithConfirm<ResultSet>(client, text, confirm);
-        run = { sql: stmt, db: ranOn, ok: true, result, plan };
+        const result = await queryWithConfirm<ResultSet>(client, text, confirm, { maxRows, params });
+        run = { sql: stmt, db: ranOn, ok: true, result, plan, params };
       } catch (e) {
-        run = { sql: stmt, db: ranOn, ok: false, error: asApiError(e).message, plan };
+        run = { sql: stmt, db: ranOn, ok: false, error: asApiError(e).message, plan, params };
       }
       out.push(run);
-      setRuns([...out]);
+      setRuns([...kept, ...out]);
       api
         .historyAdd({
           profileId: client.profileId,
@@ -163,19 +186,41 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
       onSchemaChanged?.();
     }
     const firstGrid = out.findIndex((r) => r.ok && r.result && r.result.columns.length);
-    setPanel(out.some((r) => !r.ok) || firstGrid < 0 ? { kind: "messages" } : { kind: "result", index: firstGrid });
+    setPanel(out.some((r) => !r.ok) || firstGrid < 0 ? { kind: "messages" } : { kind: "result", index: kept.length + firstGrid });
     setRunning(false);
   };
 
+  const exporter = useExport(client);
+  const formats = exportFormats(client);
+  const exportName = (sql: string) => `query-${firstWord(sql).toLowerCase() || "result"}-${new Date().toISOString().slice(0, 10)}`;
+
+  /**
+   * Run, asking for placeholder values first: the parameter bar opens for new
+   * names, and running again with the bar open uses its values.
+   */
+  const start = (statements: string[], plan = false) => {
+    if (!statements.length) return;
+    const names = [...new Set(statements.flatMap((s) => placeholders(s, client.engine)))];
+    if (!names.length) {
+      setPending(null);
+      return execute(statements, plan);
+    }
+    if (pending && pending.names.join("\u0000") === names.join("\u0000")) {
+      setPending({ statements, plan, names });
+      return execute(statements, plan);
+    }
+    setPending({ statements, plan, names });
+  };
   const runCurrent = () => {
     const text = editor.current?.currentText() ?? "";
-    if (text) execute([text]);
+    if (text) start([text]);
   };
-  const runAll = () => execute(splitStatements(sql).map((s) => s.text));
+  const runAll = () => start(splitStatements(sql).map((s) => s.text));
   const explain = () => {
     const text = editor.current?.currentText() ?? "";
-    if (text) execute([text], true);
+    if (text) start([text], true);
   };
+  const fromParams = (ps?: QueryParam[]) => Object.fromEntries((ps ?? []).map((p) => [p.name, p.value]));
   const cancel = () => {
     cancelled.current = true;
     client.cancel();
@@ -183,7 +228,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
 
   const saveCurrent = async (name: string) => {
     try {
-      await api.savedUpsert({ profileId: client.profileId, name, sql });
+      await api.savedUpsert({ profileId: client.profileId, name, sql, folder: savingFolder.trim() || null });
       setSaving(null);
       setPanel({ kind: "saved" });
       loadSaved();
@@ -211,6 +256,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
 
   const gridRuns = runs.map((r, i) => ({ r, i })).filter(({ r }) => r.ok && r.result && r.result.columns.length);
   const current = panel.kind === "result" ? runs[panel.index] : undefined;
+  const latest = [...gridRuns].reverse().find(({ r }) => !r.plan)?.r;
   const currentCols = current?.result?.columns.map((name) => ({ name })) ?? [];
 
   const swatchStyle = target?.color ? ({ "--tc": `var(--tc-${target.color})` } as React.CSSProperties) : undefined;
@@ -230,6 +276,21 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
           >
             <Bookmark size={12} />
             <input autoFocus value={saving} onChange={(e) => setSaving(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setSaving(null)} placeholder="Name this query" maxLength={120} />
+            <input
+              className="save-folder"
+              value={savingFolder}
+              onChange={(e) => setSavingFolder(e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && setSaving(null)}
+              placeholder="Folder (optional)"
+              aria-label="Folder"
+              list="save-folders"
+              maxLength={60}
+            />
+            <datalist id="save-folders">
+              {[...new Set(saved.map((s) => s.folder).filter(Boolean))].map((f) => (
+                <option key={f!} value={f!} />
+              ))}
+            </datalist>
             <button className="btn primary sm" disabled={!saving.trim() || !sql.trim()}>
               Save
             </button>
@@ -271,6 +332,9 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
             <button className="btn ghost sm" onClick={startSave} title="Save query (⌘S)">
               <Bookmark size={12} /> Save
             </button>
+            <button className="btn ghost sm" onClick={() => editor.current?.format()} title="Format the selection or the statement at the cursor (⌘⇧F)">
+              <AlignLeft size={12} /> Format
+            </button>
             <button className="btn ghost sm" onClick={explain} disabled={running} title="Explain (⌘E)">
               <FileSearch size={12} /> Explain
             </button>
@@ -282,8 +346,8 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
                 <Loader2 size={13} className="spin" /> Cancel
               </button>
             ) : (
-              <button className="btn primary sm" onClick={runCurrent} title={`Run statement at cursor${ranOn ? ` on ${ranOn}` : ""} (⌘↵)`}>
-                <Play size={12} /> Run <Kbd>⌘↵</Kbd>
+              <button className="btn primary sm" onClick={runCurrent} title={`Run ${hasSelection ? "the selected text" : "statement at cursor"}${ranOn ? ` on ${ranOn}` : ""} (⌘↵)`}>
+                <Play size={12} /> {hasSelection ? "Run selection" : "Run"} <Kbd>⌘↵</Kbd>
               </button>
             )}
           </>
@@ -296,12 +360,24 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
           onChange={onSqlChange}
           onRun={runCurrent}
           onRunAll={runAll}
+          onSelectionChange={setHasSelection}
           onExplain={explain}
           onSave={startSave}
           schema={schema}
           placeholder="Write SQL…  ⌘↵ run · ⌘⇧↵ run all · ⌘E explain · ⌃Space complete"
         />
       </div>
+      {pending && (
+        <ParamBar
+          names={pending.names}
+          engine={client.engine}
+          values={paramValues}
+          running={running}
+          onChange={setParamValues}
+          onRun={() => execute(pending.statements, pending.plan)}
+          onClose={() => setPending(null)}
+        />
+      )}
       {!collapsed && <Splitter state={editorHeight} label="Resize editor" axis="y" />}
 
       <div className="panel-tabs">
@@ -320,11 +396,39 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
         <button className={panel.kind === "saved" ? "on" : ""} onClick={() => (setPanel({ kind: "saved" }), setCollapsed(false))}>
           Saved
         </button>
+        {pinned && (
+          <button className={panel.kind === "compare" ? "on" : ""} onClick={() => (setPanel({ kind: "compare" }), setCollapsed(false))}>
+            <Pin size={11} /> Compare
+          </button>
+        )}
         <span className="spacer" />
         {current?.result && !collapsed && (
           <span className="result-meta">
             {current.result.rowCount.toLocaleString()} rows{current.result.truncated && ` · first ${current.result.rows.length.toLocaleString()}`} · {current.result.elapsedMs} ms{current.db && ` · ${current.db}`}
           </span>
+        )}
+        {current?.result && !collapsed && !current.plan && current.result.truncated && current.result.rows.length < MAX_QUERY_ROWS && (
+          <button className="more-btn" disabled={running} onClick={() => execute([current.sql], false, MAX_QUERY_ROWS, fromParams(current.params))} title="Run this statement again, keeping up to 50,000 rows">
+            Load up to 50,000
+          </button>
+        )}
+        {current?.result && !collapsed && !current.plan && current.result.columns.length > 0 && (
+          <button
+            className={`btn ghost sm${pinned?.run === current ? " on" : ""}`}
+            onClick={() => setPinned(pinned?.run === current ? null : { run: current, at: new Date() })}
+            aria-pressed={pinned?.run === current}
+            title="Keep this result to compare with later runs"
+          >
+            <Pin size={12} /> {pinned?.run === current ? "Pinned" : "Pin"}
+          </button>
+        )}
+        {current?.result && !collapsed && !current.plan && current.result.columns.length > 0 && (
+          <ExportAllButton
+            x={exporter}
+            formats={formats}
+            label="Export all"
+            onExport={(f) => exporter.start({ op: "exportQuery", text: current.sql, params: current.params }, f, exportName(current.sql))}
+          />
         )}
         <button className={`icon-btn sm${showRow ? " on" : ""}`} onClick={() => setShowRow(!showRow)} aria-pressed={showRow} aria-label="Row details" title="Row details (⌘I)">
           <PanelRight size={13} />
@@ -334,6 +438,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
         </button>
       </div>
 
+      <ExportStatus x={exporter} />
       <div className="doc-body" hidden={collapsed}>
         <div className="doc-main">
           {panel.kind === "result" &&
@@ -439,30 +544,19 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
             </div>
           )}
 
+          {panel.kind === "compare" &&
+            pinned &&
+            (latest?.result && latest !== pinned.run ? (
+              <ComparePanel
+                pinned={{ ...pinned.run.result!, label: `${pinned.run.sql.slice(0, 80)} · ${pinned.at.toLocaleTimeString()}` }}
+                current={{ ...latest.result, label: latest.sql.slice(0, 80) }}
+                onUnpin={() => (setPinned(null), setPanel({ kind: "result", index: 0 }))}
+              />
+            ) : (
+              <div className="result-empty muted">Pinned {pinned.run.result!.rowCount.toLocaleString()} rows. Run a query to compare it with the pinned result.</div>
+            ))}
           {panel.kind === "saved" && (
-            <div className="history">
-              {saved.length === 0 && <div className="result-empty muted">No saved queries. Press ⌘S in the editor to save one.</div>}
-              {saved.map((s) => (
-                <div key={s.id} className="history-item saved" onClick={() => onSqlChange(s.sql)} role="button" tabIndex={0}>
-                  <Bookmark size={12} />
-                  <div className="saved-body">
-                    <b>{s.name}</b>
-                    <code>{s.sql}</code>
-                  </div>
-                  <button
-                    className="icon-btn sm"
-                    aria-label="Delete saved query"
-                    onClick={async (e) => {
-                      e.stopPropagation();
-                      await api.savedDelete(s.id).catch(() => {});
-                      loadSaved();
-                    }}
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-              ))}
-            </div>
+            <SavedPanel saved={saved} engine={client.engine} onOpen={onSqlChange} onInsert={(text) => editor.current?.insert(text)} onChanged={loadSaved} />
           )}
         </div>
         {showRow && panel.kind === "result" && current?.result && !current.plan && (

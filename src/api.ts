@@ -50,9 +50,32 @@ export interface ResultSet {
   elapsedMs: number;
 }
 
+export type ExportFormat = "csv" | "json";
+
+/** Read-only export requests: every row, no 1000-row cap. */
+export type ExportOp =
+  | { op: "exportQuery"; text: string; params?: { name: string; value: string | null }[] }
+  | { op: "exportTable"; schema: string; table: string; filters?: unknown[]; any?: boolean; raw?: string | null; sort?: unknown[] }
+  | { op: "exportFind"; db: string; collection: string; filter: string; sort: string };
+
+export interface UpdateCheck {
+  current: string;
+  available: { version: string; url: string; upgradeCommand: string } | null;
+}
+
+export interface ExportProgress {
+  rows: number;
+  bytes: number;
+  truncated: boolean;
+}
+
+export interface Exported extends ExportProgress {
+  path: string;
+}
+
 export type Op =
   | { op: "browse"; path: string[] }
-  | { op: "query"; text: string; confirmed?: boolean }
+  | { op: "query"; text: string; confirmed?: boolean; maxRows?: number; params?: { name: string; value: string | null }[] }
   | { op: "preview"; schema: string; table: string }
   | { op: "scan"; pattern: string; cursor: string; kind?: string }
   | { op: "redisInfo"; all?: boolean }
@@ -62,10 +85,12 @@ export type Op =
   | { op: "sampleSchema"; db: string; collection: string }
   | { op: "indexes"; db: string; collection: string }
   | { op: "getKey"; key: string }
+  | { op: "keyPage"; key: string; kind: string; cursor: string }
   | { op: "find"; db: string; collection: string; filter: string; sort: string; limit: number; skip?: number }
   | { op: "databases" }
   | { op: "useDatabase"; name: string }
   | { op: "cancel" }
+  | { op: "killOperation"; id: string; terminate?: boolean }
   | {
       op: "tableRows";
       schema: string;
@@ -132,6 +157,8 @@ export interface SavedQuery {
   profileId: string | null;
   name: string;
   sql: string;
+  /** Folder in the Saved panel; null = top level. */
+  folder?: string | null;
   updatedAt: number;
 }
 
@@ -143,6 +170,18 @@ export function asApiError(e: unknown): ApiError {
 export const api = {
   /** Save bytes to ~/Downloads (svg, png, csv, json, md); returns the saved path. */
   exportFile: (name: string, bytes: Uint8Array) => invoke<string>("export_file", bytes, { headers: { "x-file-name": name } }),
+  /** Stream a whole result into a new file in Downloads; Touch ID first for production. */
+  exportRows: (sessionId: string, op: ExportOp, format: ExportFormat, name: string, onProgress: Channel<ExportProgress>) =>
+    invoke<Exported>("export_rows", { sessionId, op, format, name, onProgress }),
+  /** Hand an import file's bytes to the backend; returns an id for `importRows`. */
+  importStage: (bytes: Uint8Array) => invoke<string>("import_stage", bytes),
+  /** Write a staged file into a table or collection (writable sessions only). */
+  importRows: (sessionId: string, staged: string, op: Record<string, unknown>, spec: Record<string, unknown>, onProgress: Channel<{ rows: number }>) =>
+    invoke<{ inserted: number; error?: string }>("import_rows", { sessionId, staged, op, spec, onProgress }),
+  appVersion: () => invoke<string>("app_version"),
+  /** Newest release, from GitHub. Call only when the user turned checks on or asked. */
+  checkUpdate: () => invoke<UpdateCheck>("check_update"),
+  openRelease: (url: string) => invoke<void>("open_release", { url }),
   listProfiles: () => invoke<Profile[]>("list_profiles"),
   saveProfile: (profile: Profile, secrets?: SecretsInput) =>
     invoke<Profile>("save_profile", { profile, secrets }),
@@ -154,6 +193,8 @@ export const api = {
   openSession: (id: string, database?: string) => invoke<SessionInfo>("open_session", { id, database }),
   call: <T>(sessionId: string, op: Op) => invoke<T>("session_call", { sessionId, op }),
   closeSession: (sessionId: string) => invoke<void>("close_session", { sessionId }),
+  /** Close every session of a profile (Disconnect), including any the UI lost track of. */
+  closeProfileSessions: (profileId: string) => invoke<number>("close_profile_sessions", { profileId }),
   /** Touch ID, then a writable session replacing `sessionId` for 15 minutes. */
   unlockWrites: (sessionId: string, database?: string) => invoke<SessionInfo>("unlock_writes", { sessionId, database }),
   liveStart: (sessionId: string, database: string | undefined, spec: LiveSpec, onEvent: Channel<LiveEvent>) =>

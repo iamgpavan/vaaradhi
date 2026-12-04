@@ -11,7 +11,7 @@ use mongodb::options::{ClientOptions, Credential, ServerAddress, Tls, TlsOptions
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
-use super::driver::{Canceller, Driver, parse_op, to_json};
+use super::driver::{Canceller, Driver, Sink, parse_op, to_json};
 use super::{MAX_ROWS, Node, Secrets, TIMEOUT, conn_err};
 use crate::error::{AppError, AppResult};
 use crate::profiles::{Profile, TlsMode};
@@ -165,19 +165,28 @@ fn hint(e: &mongodb::error::Error) -> Option<&'static str> {
             "Authentication failed. Check the user name and password; Atlas database users \
              authenticate against the admin database (authSource=admin)."
         }
-        ErrorKind::ServerSelection { message, .. } => {
-            let m = message.to_lowercase();
-            if m.contains("certificate") || m.contains("tls") || m.contains("handshake") {
-                "The TLS connection failed. Keep TLS on \"verify-full\" for Atlas; a proxy or antivirus \
-                 that inspects TLS on this computer can also cause this."
-            } else {
-                "Couldn't reach any server of the cluster in time. For Atlas, add this computer's public IP \
-                 address to the project's Network Access list. Also check VPN, firewall or proxy rules for \
-                 outgoing port 27017."
-            }
-        }
+        ErrorKind::ServerSelection { message, .. } => selection_hint(message),
         _ => return None,
     })
+}
+
+/// Server selection failures: the per-server errors inside the message tell
+/// whether the request ever left this computer.
+fn selection_hint(message: &str) -> &'static str {
+    let m = message.to_lowercase();
+    if m.contains("certificate") || m.contains("tls") || m.contains("handshake") {
+        "The TLS connection failed. Keep TLS on \"verify-full\" for Atlas; a proxy or antivirus \
+         that inspects TLS on this computer can also cause this."
+    } else if m.contains("network is down") || m.contains("network is unreachable") {
+        // ENETDOWN / ENETUNREACH: nothing was sent, so the server's access list is not the cause.
+        "This computer has no network route to the cluster (\"network is down\"), so the request never \
+         left this Mac. Check Wi-Fi or Ethernet, and that your VPN is connected (or that it is not \
+         blocking this traffic), then try again."
+    } else {
+        "Couldn't reach any server of the cluster in time. For Atlas, add this computer's public IP \
+         address to the project's Network Access list. Also check VPN, firewall or proxy rules for \
+         outgoing port 27017."
+    }
 }
 
 pub async fn version(c: &Client) -> AppResult<String> {
@@ -279,6 +288,108 @@ pub async fn find(
         .await
         .ok();
     Ok(json!({ "documents": docs, "total": total, "elapsedMs": elapsed }))
+}
+
+/// Export every document matching `filter` (in `sort` order) as relaxed extended JSON.
+pub async fn export_find(
+    c: &Client,
+    db: &str,
+    collection: &str,
+    filter: &str,
+    sort: &str,
+    sink: &Sink,
+) -> AppResult<()> {
+    use crate::row_writer::{self, Format};
+    if row_writer::lock(sink).format() != Format::Json {
+        return Err(AppError::Invalid("documents export as JSON only"));
+    }
+    let filter = parse_doc(filter, "filter must be a JSON object")?.unwrap_or_default();
+    let sort = parse_doc(sort, "sort must be a JSON object")?;
+    let coll = c.database(db).collection::<Document>(collection);
+    let mut find = coll
+        .find(filter)
+        .limit(row_writer::MAX_ROWS as i64 + 1)
+        .batch_size(1000);
+    if let Some(sort) = sort {
+        find = find.sort(sort);
+    }
+    let mut cursor = find.await.map_err(mongo_err)?;
+    while let Some(d) = cursor.try_next().await.map_err(mongo_err)? {
+        if !row_writer::lock(sink).doc(&Bson::Document(d).into_relaxed_extjson())? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Insert documents in ordered batches of 1,000. Not one transaction (large imports
+/// would exceed MongoDB's transaction time and size limits): on failure, the
+/// documents before it stay, and the reply says how many.
+pub async fn import(
+    c: &Client,
+    db: &str,
+    collection: &str,
+    data: &crate::row_reader::Import,
+) -> AppResult<Json> {
+    let coll = c.database(db).collection::<Document>(collection);
+    let mut batch = Vec::with_capacity(1000);
+    let mut done = 0u64;
+    let flush = async |batch: &mut Vec<Document>, done: &mut u64| -> Result<(), String> {
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let size = batch.len() as u64;
+        match coll.insert_many(std::mem::take(batch)).ordered(true).await {
+            Ok(_) => {
+                *done += size;
+                Ok(())
+            }
+            Err(e) => {
+                // Ordered inserts stop at the first failure; count what went in.
+                if let mongodb::error::ErrorKind::InsertMany(f) = e.kind.as_ref()
+                    && let Some(first) = f
+                        .write_errors
+                        .as_ref()
+                        .and_then(|w| w.iter().map(|x| x.index).min())
+                {
+                    *done += first as u64;
+                }
+                Err(mongo_err(e).to_string())
+            }
+        }
+    };
+    let mut failure = None;
+    for (i, d) in data.documents()?.enumerate() {
+        let doc = d.and_then(|j| match Bson::try_from(j) {
+            Ok(Bson::Document(d)) => Ok(d),
+            _ => Err(AppError::Invalid("every record must be a JSON object")),
+        });
+        match doc {
+            Ok(d) => batch.push(d),
+            Err(e) => {
+                failure = Some(format!("record {}: {e}", i + 1));
+                break;
+            }
+        }
+        if batch.len() == 1000 {
+            if let Err(e) = flush(&mut batch, &mut done).await {
+                failure = Some(e);
+                break;
+            }
+            data.progress(done, false);
+        }
+    }
+    if failure.is_none()
+        && let Err(e) = flush(&mut batch, &mut done).await
+    {
+        failure = Some(e);
+    }
+    data.progress(done, true);
+    match failure {
+        None => Ok(json!({ "inserted": done })),
+        Some(e) if done == 0 => Err(AppError::Connection(e)),
+        Some(e) => Ok(json!({ "inserted": done, "error": e, "atomic": false })),
+    }
 }
 
 /// Stages that write. Rejected anywhere in a pipeline, so aggregation stays read-only.
@@ -493,6 +604,10 @@ enum MongoOp {
     SchemaGraph {
         schema: String,
     },
+    /// Stop an operation listed in the Overview (`killOp`).
+    KillOperation {
+        id: String,
+    },
     /// Staged document edits, saved together (see `mongo_edits`).
     ApplyEdits {
         db: String,
@@ -535,6 +650,39 @@ impl Driver for MongoDriver {
         }
     }
 
+    async fn import(&mut self, op: Json, data: &super::driver::ImportData) -> AppResult<Json> {
+        super::driver::import_allowed(self.profile.read_only)?;
+        #[derive(Deserialize)]
+        struct Target {
+            db: String,
+            collection: String,
+        }
+        let t: Target = parse_op(op)?;
+        import(&self.client, &t.db, &t.collection, data).await
+    }
+
+    async fn export(&mut self, op: Json, sink: &Sink) -> AppResult<()> {
+        #[derive(Deserialize)]
+        #[serde(tag = "op", rename_all = "camelCase")]
+        enum Export {
+            ExportFind {
+                db: String,
+                collection: String,
+                #[serde(default)]
+                filter: String,
+                #[serde(default)]
+                sort: String,
+            },
+        }
+        let Export::ExportFind {
+            db,
+            collection,
+            filter,
+            sort,
+        } = parse_op(op)?;
+        export_find(&self.client, &db, &collection, &filter, &sort, sink).await
+    }
+
     async fn call(&mut self, op: Json) -> AppResult<Json> {
         let c = &self.client;
         match parse_op(op)? {
@@ -566,6 +714,10 @@ impl Driver for MongoDriver {
                 super::mongo_meta::overview(c, self.profile.database.as_deref()).await
             }
             MongoOp::SchemaGraph { schema } => super::mongo_meta::schema_graph(c, &schema).await,
+            MongoOp::KillOperation { id } => {
+                super::driver::kill_allowed(self.profile.read_only)?;
+                super::mongo_meta::kill(c, &id).await
+            }
         }
     }
 }
@@ -586,6 +738,17 @@ mod tests {
         let msg = super::version(&c).await.unwrap_err().to_string();
         assert!(msg.contains("Network Access list"), "{msg}");
         assert!(msg.contains("Details:"), "{msg}");
+    }
+
+    #[test]
+    fn network_down_does_not_blame_the_access_list() {
+        let m = "Kind: Server selection timeout: No available servers. Topology: { Servers: [ { Address: \
+                 a.mongodb.net:27017, Error: Kind: I/O error: Network is down (os error 50) } ] }";
+        let h = super::selection_hint(m);
+        assert!(h.contains("network is down"), "{h}");
+        assert!(!h.contains("Network Access list"), "{h}");
+        assert!(super::selection_hint("Network is unreachable (os error 51)").contains("VPN"));
+        assert!(super::selection_hint("connection refused").contains("Network Access list"));
     }
 
     #[tokio::test]
@@ -633,6 +796,7 @@ mod tests {
             path: None,
             group: None,
             favorite: false,
+            pinned: false,
         };
         let s = Secrets {
             db_password: Some(zeroize::Zeroizing::new("pw".into())),

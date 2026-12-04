@@ -9,6 +9,10 @@ mod history;
 mod peer;
 mod probe;
 mod profiles;
+#[cfg(test)]
+mod release_guard;
+mod row_reader;
+mod row_writer;
 mod secrets;
 mod session;
 #[cfg(test)]
@@ -18,6 +22,7 @@ mod ssh_tests;
 mod tls;
 mod trusted_hosts;
 mod tunnel;
+pub mod update;
 mod vault;
 
 use std::collections::HashMap;
@@ -29,6 +34,11 @@ use commands::AppState;
 use profiles::ProfileStore;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// Terminal commands (`--version`, `update`, `--help`); `None` starts the app.
+pub fn cli() -> Option<i32> {
+    update::cli(&std::env::args().collect::<Vec<_>>())
+}
+
 pub fn run() {
     tls::install_default_provider();
     tauri::Builder::default()
@@ -47,6 +57,7 @@ pub fn run() {
                 auth: Mutex::new(auth::Gate::default()),
                 auth_flight: tokio::sync::Mutex::new(()),
                 unlocks: Mutex::new(commands::RateLimit::for_unlocks()),
+                staged: Mutex::new(HashMap::new()),
             });
 
             // Backend-enforced idle close for production (the UI has its own timer too).
@@ -77,6 +88,7 @@ pub fn run() {
             commands::open_session,
             commands::session_call,
             commands::close_session,
+            commands::close_profile_sessions,
             commands::unlock_writes,
             commands::live_start,
             commands::live_stop,
@@ -87,6 +99,12 @@ pub fn run() {
             commands::saved_upsert,
             commands::saved_delete,
             commands::export_file,
+            commands::export_rows,
+            commands::import_stage,
+            commands::import_rows,
+            commands::app_version,
+            commands::check_update,
+            commands::open_release,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Vaaradhi");

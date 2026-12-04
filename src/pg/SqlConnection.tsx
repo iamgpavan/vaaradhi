@@ -144,7 +144,8 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
       { id: nextId(), db: initialDb, kind: "query", title: "Query 1", sql: "SELECT now();" },
     ],
   );
-  const [active, setActive] = useState(snap?.active ?? docs[0].id);
+  // Lazy: the argument would otherwise be evaluated on every render and throw once the last tab closes.
+  const [active, setActive] = useState<string>(() => snap?.active ?? docs[0]?.id ?? "");
   const [filter, setFilter] = useState("");
   const [error, setError] = useState<string>();
   const [colors, setColors] = useState(() => loadColors(profileId));

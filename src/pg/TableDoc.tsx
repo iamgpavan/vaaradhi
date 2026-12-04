@@ -1,6 +1,6 @@
 import { WriteLock, GridSkeleton } from "../ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Loader2, PanelRight, Plus, RefreshCw, Rows3, TableProperties } from "lucide-react";
+import { ChevronLeft, ChevronRight, FileUp, Loader2, PanelRight, Plus, RefreshCw, Rows3, TableProperties } from "lucide-react";
 import { asApiError } from "../api";
 import type { MenuItem } from "../ContextMenu";
 import {
@@ -9,12 +9,15 @@ import {
 } from "../grid/edits";
 import { useConfirm } from "../useConfirm";
 import { Kbd } from "../ui";
-import { DataGrid, type GridColumn, type SortKey } from "../grid/DataGrid";
+import { DataGrid, type ColumnWidths, type GridColumn, type SortKey } from "../grid/DataGrid";
+import { useDraft } from "../useDraft";
 import { Inspector, useInspectorPref } from "../grid/Inspector";
 import type { SessionClient } from "../session";
 import { FilterBar, type AppliedFilters } from "./FilterBar";
 import { EMPTY_FILTER_STATE, isActive, type FilterState } from "./filters";
 import { StructureView } from "./StructureView";
+import { ImportDialog } from "../ImportDialog";
+import { ExportAllButton, ExportStatus, exportFormats, useExport } from "../useExport";
 
 interface Rows {
   columns: GridColumn[];
@@ -51,11 +54,14 @@ interface Props {
 export function TableDoc({ client, schema, table, state, onStateChange, active, onDirtyChange }: Props) {
   const { confirm, dialog } = useConfirm();
   const [mode, setMode] = useState<"data" | "structure">(state?.mode ?? "data");
+  // Column widths survive tab switches and remounts (memory only, like drafts).
+  const [widths, setWidths] = useDraft<ColumnWidths>(client, `grid:${schema}.${table}`, {});
   const [data, setData] = useState<Rows>();
   const [columns, setColumns] = useState<GridColumn[]>(state?.columns ?? []);
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);
   const [sort, setSort] = useState<SortKey[]>(state?.sort ?? []);
+  const exporter = useExport(client);
   const [filterState, setFilterState] = useState<FilterState>(state?.filter ?? EMPTY_FILTER_STATE);
   const [filters, setFilters] = useState<AppliedFilters>(state?.filter.applied ?? EMPTY_FILTER_STATE.applied);
   const [limit, setLimit] = useState(state?.limit ?? 200);
@@ -131,6 +137,7 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
 
   // Editing needs a writable session and a primary key to address rows.
   const editable = !client.readOnly && !!pk?.length && !!data && !error;
+  const [importing, setImporting] = useState(false);
   const names = useMemo(() => data?.columns.map((c) => c.name) ?? [], [data]);
   const nIns = staged.inserts.length;
   const viewRows = useMemo<Cell[][]>(() => {
@@ -241,6 +248,14 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
   return (
     <div className="doc">
       {dialog}
+      {importing && data && (
+        <ImportDialog
+          client={client}
+          target={{ kind: "table", schema, table, columns: data.columns }}
+          onClose={() => setImporting(false)}
+          onImported={() => void load()}
+        />
+      )}
       {mode === "structure" ? (
         <>
           <div className="doc-toolbar compact">
@@ -263,6 +278,17 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
                     <Plus size={14} />
                   </button>
                 )}
+                {!client.readOnly && data && !error && (
+                  <button className="icon-btn" onClick={() => setImporting(true)} title="Import rows from a CSV or JSON file" aria-label="Import rows">
+                    <FileUp size={14} />
+                  </button>
+                )}
+                <ExportAllButton
+                  x={exporter}
+                  formats={exportFormats(client)}
+                  label="Export table"
+                  onExport={(f) => exporter.start({ op: "exportTable", schema, table, ...filters, sort }, f, `${table}${isActive(filters) ? "-filtered" : ""}`)}
+                />
                 <button className="icon-btn" onClick={() => guard(load)} title="Refresh (⌘R)" aria-label="Refresh" disabled={loading}>
                   {loading ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
                 </button>
@@ -275,6 +301,7 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
               })
             }
           />
+          <ExportStatus x={exporter} />
           <div className="doc-body">
             <div className="doc-main">
               {error ? (
@@ -299,6 +326,8 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
                   selected={selected}
                   onSelect={setSelected}
                   exportName={`${schema}.${table}`}
+                  widths={widths}
+                  onWidths={setWidths}
                   canEdit={editable ? canEdit : undefined}
                   onEdit={onEdit}
                   onDeleteRow={editable ? deleteRow : undefined}

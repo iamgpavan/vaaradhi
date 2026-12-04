@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { CopyButton } from "../CopyButton";
 import { cellText } from "./mongoFilter";
+import { Visible } from "../Visible";
 
 /** Text to copy for a value: strings as-is, everything else as JSON. */
 const copyText = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
@@ -23,7 +24,7 @@ const isLeafObject = (v: Record<string, unknown>) => "$oid" in v || "$date" in v
 
 export function Value({ v }: { v: unknown }) {
   if (v === null) return <span className="jt-null">null</span>;
-  if (typeof v === "string") return <span className="jt-str">"{v}"</span>;
+  if (typeof v === "string") return <span className="jt-str">"<Visible text={v} />"</span>;
   if (typeof v === "number") return <span className="jt-num">{v}</span>;
   if (typeof v === "boolean") return <span className="jt-bool">{String(v)}</span>;
   const o = v as Record<string, unknown>;

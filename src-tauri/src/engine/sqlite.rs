@@ -11,13 +11,14 @@ use rusqlite::types::ValueRef;
 use rusqlite::{Connection, InterruptHandle, OpenFlags, params_from_iter};
 use serde_json::{Value as Json, json};
 
-use super::driver::{Canceller, Driver, SqlOp, parse_op, to_json, unsupported};
+use super::driver::{Canceller, Driver, Sink, SqlExport, SqlOp, parse_op, to_json, unsupported};
 use super::edits::{self, Applied, Edit};
 use super::graph::{GraphColumn, GraphEdge, SchemaGraph};
 use super::sqlgen::{self, Column, Dialect, Flavor, Param, RowsQuery};
 use super::{MAX_ROWS, Node, clip};
 use crate::error::{AppError, AppResult};
 use crate::profiles::Profile;
+use crate::row_writer;
 use crate::tunnel::expand_home;
 
 pub struct Conn {
@@ -87,18 +88,30 @@ pub fn open(p: &Profile) -> AppResult<Conn> {
 
 fn text(v: ValueRef<'_>) -> Option<String> {
     match v {
+        ValueRef::Text(t) => Some(clip(String::from_utf8_lossy(t).into_owned())),
+        ValueRef::Blob(b) => Some(hex(&b[..b.len().min(4096)])),
+        v => full_text(v),
+    }
+}
+
+/// A value exactly as stored (exports: nothing is clipped).
+fn full_text(v: ValueRef<'_>) -> Option<String> {
+    match v {
         ValueRef::Null => None,
         ValueRef::Integer(i) => Some(i.to_string()),
         ValueRef::Real(f) => Some(f.to_string()),
-        ValueRef::Text(t) => Some(clip(String::from_utf8_lossy(t).into_owned())),
-        ValueRef::Blob(b) => Some(format!(
-            "\\x{}",
-            b.iter()
-                .take(4096)
-                .map(|x| format!("{x:02x}"))
-                .collect::<String>()
-        )),
+        ValueRef::Text(t) => Some(String::from_utf8_lossy(t).into_owned()),
+        ValueRef::Blob(b) => Some(hex(b)),
     }
+}
+
+fn hex(b: &[u8]) -> String {
+    let mut s = String::with_capacity(2 + b.len() * 2);
+    s.push_str("\\x");
+    for x in b {
+        s.push_str(&format!("{x:02x}"));
+    }
+    s
 }
 
 pub fn quote(ident: &str) -> String {
@@ -302,7 +315,12 @@ pub async fn schema_graph(c: &Conn, schema: String) -> AppResult<Json> {
 }
 
 /// Run one statement; at most MAX_ROWS rows are returned.
-pub async fn query(c: &Conn, sql: &str) -> AppResult<Json> {
+pub async fn query(
+    c: &Conn,
+    sql: &str,
+    limit: usize,
+    values: Vec<Option<String>>,
+) -> AppResult<Json> {
     match sqlgen::statement_count(sql, Flavor::Sqlite) {
         0 => return Err(AppError::Invalid("nothing to run")),
         1 => {}
@@ -314,16 +332,16 @@ pub async fn query(c: &Conn, sql: &str) -> AppResult<Json> {
         let mut st = db.prepare(&sql).map_err(err)?;
         let columns: Vec<String> = st.column_names().map(str::to_owned).collect();
         if columns.is_empty() {
-            let n = st.execute([]).map_err(err)?;
+            let n = st.execute(params_from_iter(values.iter())).map_err(err)?;
             return Ok(json!({ "columns": [], "rows": [], "rowCount": 0, "truncated": false, "affected": n, "elapsedMs": started.elapsed().as_millis() as u64 }));
         }
-        let mut rows = st.query([]).map_err(err)?;
+        let mut rows = st.query(params_from_iter(values.iter())).map_err(err)?;
         let (mut out, mut count) = (Vec::new(), 0u64);
         while let Some(r) = rows.next().map_err(err)? {
             count += 1;
-            if out.len() < MAX_ROWS {
+            if out.len() < limit {
                 out.push((0..columns.len()).map(|i| r.get_ref(i).map(text).unwrap_or(None)).collect::<Vec<_>>());
-            } else if count > 100_000 {
+            } else if count > 100_000.max(limit as u64) {
                 break; // stop counting huge results
             }
         }
@@ -333,6 +351,157 @@ pub async fn query(c: &Conn, sql: &str) -> AppResult<Json> {
         }))
     })
     .await
+}
+
+/// Write every row of `st` (already bound) into `sink`.
+fn drain(mut rows: rusqlite::Rows<'_>, n: usize, sink: &Sink) -> AppResult<()> {
+    while let Some(r) = rows.next().map_err(err)? {
+        let values: Vec<Option<String>> = (0..n)
+            .map(|i| r.get_ref(i).map(full_text).unwrap_or(None))
+            .collect();
+        if !row_writer::lock(sink).row(values.iter().map(Option::as_deref))? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Export one statement's rows. Only a read-only SELECT/WITH/VALUES statement is
+/// accepted, so an export never writes even on a writable connection.
+pub async fn export_query(
+    c: &Conn,
+    sql: &str,
+    values: Vec<Option<String>>,
+    sink: &Sink,
+) -> AppResult<()> {
+    if sqlgen::statement_count(sql, Flavor::Sqlite) != 1 {
+        return Err(AppError::Invalid("export runs exactly one statement"));
+    }
+    if !matches!(
+        sqlgen::first_keyword(sql).as_str(),
+        "SELECT" | "WITH" | "VALUES"
+    ) {
+        return Err(AppError::Invalid(
+            "only SELECT, WITH and VALUES statements can be exported",
+        ));
+    }
+    let (sql, sink) = (sql.to_owned(), sink.clone());
+    c.run(move |db| {
+        let mut st = db.prepare(&sql).map_err(err)?;
+        if !st.readonly() || st.column_count() == 0 {
+            return Err(AppError::Invalid(
+                "only statements that read rows can be exported",
+            ));
+        }
+        let names: Vec<String> = st.column_names().map(str::to_owned).collect();
+        row_writer::lock(&sink).columns(&names)?;
+        drain(
+            st.query(params_from_iter(values.iter())).map_err(err)?,
+            names.len(),
+            &sink,
+        )
+    })
+    .await
+}
+
+/// Export every matching row of a table (filters and sort as in the grid).
+pub async fn export_table(c: &Conn, q: RowsQuery, sink: &Sink) -> AppResult<()> {
+    let sink = sink.clone();
+    c.run(move |db| {
+        let cols = columns(db, &q.schema, &q.table)?;
+        let (where_sql, order_sql, params) = sqlgen::build_clauses(&q, &cols, &SqliteDialect)?;
+        let values: Vec<String> = params
+            .into_iter()
+            .map(|p| match p {
+                Param::One(v) => v,
+                Param::Many(_) => unreachable!("SQLite binds lists element-wise"),
+            })
+            .collect();
+        let table = format!("{}.{}", quote(&q.schema), quote(&q.table));
+        let select = cols
+            .iter()
+            .map(|c| quote(&c.name))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let cap = row_writer::MAX_ROWS + 1;
+        let sql = format!("SELECT {select} FROM {table}{where_sql}{order_sql} LIMIT {cap}");
+        let mut st = db.prepare(&sql).map_err(err)?;
+        if !st.readonly() {
+            return Err(AppError::Invalid(
+                "only statements that read rows can be exported",
+            ));
+        }
+        let names: Vec<String> = cols.iter().map(|c| c.name.clone()).collect();
+        row_writer::lock(&sink).columns(&names)?;
+        drain(
+            st.query(params_from_iter(values.iter())).map_err(err)?,
+            names.len(),
+            &sink,
+        )
+    })
+    .await
+}
+
+/// Import rows with one prepared INSERT inside a transaction: all or none.
+/// Errors name the record that failed.
+pub async fn import(
+    c: &Conn,
+    schema: String,
+    table: String,
+    data: super::driver::ImportData,
+) -> AppResult<Json> {
+    c.run(move |db| {
+        let mapped = data.columns();
+        let cols = columns(db, &schema, &table)?;
+        super::driver::check_import_columns(&mapped, &cols)?;
+        let sql = format!(
+            "INSERT INTO {}.{} ({}) VALUES ({})",
+            quote(&schema),
+            quote(&table),
+            mapped
+                .iter()
+                .map(|c| quote(c))
+                .collect::<Vec<_>>()
+                .join(", "),
+            (1..=mapped.len())
+                .map(|i| format!("?{i}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let tx = db.unchecked_transaction().map_err(err)?;
+        let mut n = 0u64;
+        {
+            let mut st = tx.prepare(&sql).map_err(err)?;
+            for row in data.rows()? {
+                let row = row?;
+                n += 1;
+                st.execute(params_from_iter(row.iter()))
+                    .map_err(|e| match err(e) {
+                        AppError::Connection(m) => AppError::Connection(format!("row {n}: {m}")),
+                        other => other,
+                    })?;
+                data.progress(n, false);
+            }
+        }
+        tx.commit().map_err(err)?;
+        data.progress(n, true);
+        Ok(json!({ "inserted": n }))
+    })
+    .await
+}
+
+/// Placeholders rewritten to `?` with their values in order (none without params).
+fn bound(
+    sql: &str,
+    params: Option<Vec<super::params::Param>>,
+) -> AppResult<(String, Vec<Option<String>>)> {
+    match params {
+        None => Ok((sql.to_owned(), Vec::new())),
+        Some(p) => {
+            let b = super::params::bind(sql, super::params::Kind::Sqlite, &p)?;
+            Ok((b.sql, b.values))
+        }
+    }
 }
 
 struct SqliteDialect;
@@ -486,12 +655,35 @@ impl Driver for SqliteDriver {
         Canceller::Interrupt(Box::new(move || handle.interrupt()))
     }
 
+    /// Read-only profiles open the file read-only, so SQLite refuses there too.
+    async fn import(&mut self, op: Json, data: &super::driver::ImportData) -> AppResult<Json> {
+        let t: super::driver::ImportTable = parse_op(op)?;
+        import(&self.conn, t.schema, t.table, data.clone()).await
+    }
+
+    async fn export(&mut self, op: Json, sink: &Sink) -> AppResult<()> {
+        match parse_op(op)? {
+            SqlExport::ExportQuery { text, params } => {
+                let (text, values) = bound(&text, params)?;
+                export_query(&self.conn, &text, values, sink).await
+            }
+            SqlExport::ExportTable { query } => export_table(&self.conn, query, sink).await,
+        }
+    }
+
     /// Read-only is enforced by opening the file read-only (see `open`).
     async fn call(&mut self, op: Json) -> AppResult<Json> {
         let c = &self.conn;
         match parse_op(op)? {
             SqlOp::Browse { path } => to_json(browse(c, &path).await?),
-            SqlOp::Query { text } => query(c, &text).await,
+            SqlOp::Query {
+                text,
+                max_rows,
+                params,
+            } => {
+                let (text, values) = bound(&text, params)?;
+                query(c, &text, super::query_limit(max_rows), values).await
+            }
             SqlOp::TableRows { query } => table_rows(c, query).await,
             SqlOp::TableStructure { schema, table } => structure(c, schema, table).await,
             SqlOp::Completions => completions(c).await,
@@ -502,9 +694,10 @@ impl Driver for SqliteDriver {
                 table,
                 edits,
             } => apply_edits(c, schema, table, edits).await,
-            SqlOp::Databases | SqlOp::SearchPath | SqlOp::SetSearchPath { .. } => {
-                Err(unsupported())
-            }
+            SqlOp::Databases
+            | SqlOp::SearchPath
+            | SqlOp::SetSearchPath { .. }
+            | SqlOp::KillOperation { .. } => Err(unsupported()),
         }
     }
 }

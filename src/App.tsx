@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { UpdateBanner } from "./UpdateBanner";
 import { X } from "lucide-react";
 import { api, asApiError, type SessionInfo } from "./api";
 import { ConnectionSheet } from "./ConnectionSheet";
@@ -45,11 +46,17 @@ export default function App() {
   const makers = useMemo(() => new Map<string, (info: SessionInfo) => SessionClient>(), []);
   // Every client made for a connection, so Disconnect can close them all.
   const clientsByConn = useMemo(() => new Map<string, Set<SessionClient>>(), []);
+  /** Disconnected connections: a session that finishes opening after that is closed at once. */
+  const closed = useRef(new Set<string>());
   const makerFor = (pid: string) => {
     let m = makers.get(pid);
     if (!m) {
       m = (info: SessionInfo) => {
         const c = new SessionClient(info, pid, rerender);
+        if (closed.current.has(pid)) {
+          void c.close();
+          return c;
+        }
         if (!clientsByConn.has(pid)) clientsByConn.set(pid, new Set());
         clientsByConn.get(pid)!.add(c);
         return c;
@@ -70,6 +77,7 @@ export default function App() {
 
   const onConnected = (p: Profile, info: SessionInfo) => {
     const pid = p.id!;
+    closed.current.delete(pid);
     parking.drop(pid); // fresh sessions: never restore tabs bound to closed ones
     setConns((cur) => ({ ...cur, [pid]: { initial: makerFor(pid)(info), summary: { count: 1, status: "ok" } } }));
     setOrder((o) => (o.includes(pid) ? o : [...o, pid]));
@@ -78,8 +86,11 @@ export default function App() {
 
   // Unmounting the ConnectionView closes all of its sessions.
   const disconnect = useCallback((pid: string) => {
+    closed.current.add(pid);
     clientsByConn.get(pid)?.forEach((c) => c.close());
     clientsByConn.delete(pid);
+    // Also close any session of this profile the UI lost track of.
+    void api.closeProfileSessions(pid).catch(() => {});
     parking.drop(pid);
     setConns(({ [pid]: _, ...rest }) => rest);
     setOrder((o) => o.filter((x) => x !== pid));
@@ -110,6 +121,23 @@ export default function App() {
     };
   }, [disconnect]);
 
+  // Rail order: pinned connections first (connected or not), then other open ones as opened.
+  const pinnedIds = useMemo(
+    () => profiles.filter((p) => p.pinned && p.id).sort((a, b) => a.name.localeCompare(b.name)).map((p) => p.id!),
+    [profiles],
+  );
+  const railOrder = useMemo(() => [...pinnedIds, ...order.filter((pid) => !pinnedIds.includes(pid))], [pinnedIds, order]);
+  /** A pinned connection that is not open yet: Home connects it, through its usual checks. */
+  const [connectRequest, setConnectRequest] = useState<string>();
+  const openFromRail = useCallback(
+    (pid: string) => {
+      if (connsRef.current[pid]) return setView(pid);
+      setView("home");
+      setConnectRequest(pid);
+    },
+    [],
+  );
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.metaKey) return;
@@ -120,16 +148,16 @@ export default function App() {
         e.preventDefault();
         setView("home");
       } else if (/^[1-9]$/.test(e.key)) {
-        const pid = order[Number(e.key) - 1];
+        const pid = railOrder[Number(e.key) - 1];
         if (pid) {
           e.preventDefault();
-          setView(pid);
+          openFromRail(pid);
         }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [order]);
+  }, [railOrder, openFromRail]);
 
   const byId = useMemo(() => new Map(profiles.map((p) => [p.id!, p])), [profiles]);
   const groups = useMemo(() => [...new Set(profiles.map((p) => p.group).filter(Boolean) as string[])].sort(), [profiles]);
@@ -140,9 +168,9 @@ export default function App() {
   holdUnseen(held.current, Object.keys(conns), activePid, isBusy);
   const warm = warmSet(mru, Object.keys(conns), activePid, (pid) => isBusy(pid) || held.current.has(pid));
   const connected = useMemo(() => new Set(Object.keys(conns)), [conns]);
-  const railItems = order
-    .filter((pid) => byId.has(pid) && conns[pid])
-    .map((pid) => ({ profile: byId.get(pid)!, tabs: conns[pid].summary.count, status: conns[pid].summary.status }));
+  const railItems = railOrder
+    .filter((pid) => byId.has(pid) && (conns[pid] || byId.get(pid)!.pinned))
+    .map((pid) => ({ profile: byId.get(pid)!, tabs: conns[pid]?.summary.count ?? 0, status: conns[pid]?.summary.status, pinned: !!byId.get(pid)!.pinned }));
 
   const toggleFavorite = async (p: Profile) => {
     try {
@@ -152,12 +180,32 @@ export default function App() {
       setError(asApiError(e).message);
     }
   };
+  const togglePin = async (p: Profile) => {
+    try {
+      await api.saveProfile({ ...p, pinned: !p.pinned });
+      refresh();
+    } catch (e) {
+      setError(asApiError(e).message);
+    }
+  };
 
   return (
     <div className="app">
-      <Rail open={railItems} active={view} onHome={() => setView("home")} onSelect={setView} onNew={() => setSheet({})} onDisconnect={disconnect} />
+      <Rail
+        items={railItems}
+        active={view}
+        onHome={() => setView("home")}
+        onSelect={openFromRail}
+        onNew={() => setSheet({})}
+        onDisconnect={disconnect}
+        onTogglePin={(pid) => {
+          const p = byId.get(pid);
+          if (p) void togglePin(p);
+        }}
+      />
 
       <main className="main">
+        <UpdateBanner />
         {error && (
           <div className="toast error" role="alert">
             <span>{error}</span>
@@ -176,6 +224,9 @@ export default function App() {
               onEdit={(p) => setSheet({ profile: p })}
               onNew={() => setSheet({})}
               onToggleFavorite={toggleFavorite}
+              onTogglePin={togglePin}
+              connectRequest={connectRequest}
+              onConnectRequestHandled={() => setConnectRequest(undefined)}
               onDisconnect={(p) => p.id && disconnect(p.id)}
             />
           </ErrorBoundary>

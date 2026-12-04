@@ -6,7 +6,7 @@ import { api, asApiError, type SessionInfo } from "./api";
 import { ErrorBoundary } from "./ErrorBoundary";
 import type { Summary } from "./pg/SqlConnection";
 import type { SessionClient } from "./session";
-import { databaseLabel } from "./types";
+import { databaseLabel, ENGINES } from "./types";
 import { Workspace } from "./workspace/Workspace";
 import { TabbarSlot } from "./tabbarSlot";
 
@@ -51,11 +51,16 @@ interface Snapshot {
   active: string;
 }
 
-/** Redis / Mongo: one session per tab, each on its own database. */
+/**
+ * Redis / Mongo tabs. Redis: one session per tab, each on its own database.
+ * Engines with `sharedSession` (Mongo): every tab reuses the first tab's backend
+ * session through its own client (own drafts); the session closes with its last tab.
+ */
 export function SessionTabs({ profileId, initial, visible, makeClient, onSummary, parking }: Props) {
   const [snap] = useState(() => parking.get<Snapshot>(profileId));
   const [tabs, setTabs] = useState<Tab[]>(() => snap?.tabs ?? [{ id: nextId(), client: initial }]);
-  const [active, setActive] = useState(snap?.active ?? tabs[0].id);
+  // Lazy, so it is not re-evaluated (and cannot throw) on later renders with no tabs.
+  const [active, setActive] = useState<string>(() => snap?.active ?? tabs[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
@@ -70,6 +75,14 @@ export function SessionTabs({ profileId, initial, visible, makeClient, onSummary
     async (database?: string, activate = true) => {
       if (tabsRef.current.length >= MAX_TABS) {
         setError(`At most ${MAX_TABS} tabs per connection`);
+        return;
+      }
+      const base = ENGINES[initial.engine].sharedSession ? tabsRef.current[0]?.client : undefined;
+      if (base) {
+        const tab = { id: nextId(), client: makeClient(base.info) };
+        tabsRef.current = [...tabsRef.current, tab];
+        setTabs((t) => [...t, tab]);
+        if (activate) setActive(tab.id);
         return;
       }
       setBusy(true);
@@ -88,7 +101,7 @@ export function SessionTabs({ profileId, initial, visible, makeClient, onSummary
         setBusy(false);
       }
     },
-    [profileId, makeClient, parking],
+    [profileId, makeClient, parking, initial.engine],
   );
 
   const latest = useRef<Snapshot>(null!);
@@ -136,8 +149,10 @@ export function SessionTabs({ profileId, initial, visible, makeClient, onSummary
   const closeTab = (id: string) => {
     const idx = tabs.findIndex((t) => t.id === id);
     if (idx < 0 || tabs.length === 1) return; // keep at least one; Disconnect closes the connection
-    tabs[idx].client.close();
     const rest = tabs.filter((t) => t.id !== id);
+    // A shared session stays open while another tab still uses it.
+    const sid = tabs[idx].client.info.sessionId;
+    if (!rest.some((t) => t.client.info.sessionId === sid)) void tabs[idx].client.close();
     mounted.current.delete(id);
     setTabs(rest);
     if (active === id) setActive(rest[Math.max(0, idx - 1)].id);
@@ -162,7 +177,13 @@ export function SessionTabs({ profileId, initial, visible, makeClient, onSummary
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const label = (t: Tab) => (t.client.database == null ? "all databases" : databaseLabel(t.client.engine, t.client.database));
+  const baseLabel = (t: Tab) => (t.client.database == null ? "all databases" : databaseLabel(t.client.engine, t.client.database));
+  // Two tabs on the same database get " · 2", " · 3" in tab order so they can be told apart.
+  const label = (t: Tab) => {
+    const same = tabs.filter((o) => baseLabel(o) === baseLabel(t));
+    const n = same.indexOf(t);
+    return same.length > 1 && n > 0 ? `${baseLabel(t)} · ${n + 1}` : baseLabel(t);
+  };
 
   return (
     <div className="session-tabs">

@@ -15,6 +15,17 @@ brew install vaaradhi
 brew upgrade vaaradhi          # later, for updates
 ```
 
+The Homebrew install also adds a `vaaradhi` terminal command:
+
+```bash
+vaaradhi --version   # vaaradhi 0.1.0-beta.6
+vaaradhi update      # check GitHub for a newer release and print the upgrade command
+vaaradhi --help
+```
+
+The app can also tell you about new releases: the first time it opens, it asks whether to check
+for updates on launch (off unless you say yes; change it with the Info button in the left rail).
+
 Or by hand:
 
 1. Download `Vaaradhi_<version>_universal.dmg` from

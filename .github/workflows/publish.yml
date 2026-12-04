@@ -87,6 +87,8 @@ jobs:
             depends_on macos: :monterey
 
             app "Vaaradhi.app"
+            # `vaaradhi --version`, `vaaradhi update` in the terminal.
+            binary "#{appdir}/Vaaradhi.app/Contents/MacOS/vaaradhi"
           $QUARANTINE
             zap trash: [
               "~/Library/Application Support/com.vaaradhi.app",
