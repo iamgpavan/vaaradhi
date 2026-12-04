@@ -91,6 +91,8 @@ export function DocCard({
   state,
   label,
   actions,
+  open: openProp,
+  onToggle,
 }: {
   doc: Record<string, unknown>;
   index: number;
@@ -100,8 +102,13 @@ export function DocCard({
   /** Header label instead of "#n". */
   label?: string;
   actions?: CardAction[];
+  /** Controlled open state (a virtualised list keeps it while the card is off screen). */
+  open?: boolean;
+  onToggle?: () => void;
 }) {
-  const [open, setOpen] = useState(true);
+  const [ownOpen, setOwnOpen] = useState(true);
+  const open = openProp ?? ownOpen;
+  const setOpen = (f: (o: boolean) => boolean) => (onToggle ? onToggle() : setOwnOpen(f));
   const fields = Object.keys(doc).length;
   return (
     <div className={`doc-card tree-card${open ? "" : " closed"}${state ? ` ${state}` : ""}`}>

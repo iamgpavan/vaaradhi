@@ -26,7 +26,7 @@ describe("Redis connection", () => {
     await act(async () => {
       view = render(<SessionTabs profileId="p1" initial={client} visible makeClient={(i) => new SessionClient(i, "p1", () => {})} onSummary={() => {}} parking={new Parking()} />);
     });
-    const slot = view.container.querySelector(".tabbar .tabbar-slot")!;
+    const slot = view.container.querySelector(".tabstrip .tabbar-slot")!;
     // The Redis view is a lazy chunk.
     await waitFor(() => expect(slot.textContent).toContain("Keys"));
     expect(slot.textContent).toContain("Slow log");

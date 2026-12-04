@@ -9,6 +9,7 @@ import type { SessionClient } from "./session";
 import { databaseLabel, ENGINES } from "./types";
 import { Workspace } from "./workspace/Workspace";
 import { TabbarSlot } from "./tabbarSlot";
+import { TabStrip, tabFocus } from "./TabStrip";
 
 interface Tab {
   id: string;
@@ -187,12 +188,26 @@ export function SessionTabs({ profileId, initial, visible, makeClient, onSummary
 
   return (
     <div className="session-tabs">
-      <div className="tabbar" role="tablist">
+      <TabStrip
+        ids={tabs.map((t) => t.id)}
+        active={active}
+        labelOf={(id) => label(tabs.find((t) => t.id === id)!)}
+        onActivate={setActive}
+        tools={
+          <>
+            <button className="tab-new" onClick={() => addTab(tabs.find((t) => t.id === active)?.client.database)} title="New tab (⌘T)" aria-label="New tab" disabled={busy}>
+              {busy ? <Loader2 size={13} className="spin" /> : <Plus size={13} />}
+            </button>
+            <div className="tabbar-slot" ref={setSlot} />
+          </>
+        }
+      >
         {tabs.map((t) => (
           <div
             key={t.id}
             role="tab"
             aria-selected={t.id === active}
+            {...tabFocus(t.id === active)}
             className={`tab ${t.id === active ? "active" : ""}`}
             onMouseDown={(e) => (e.button === 1 ? closeTab(t.id) : setActive(t.id))}
           >
@@ -205,11 +220,7 @@ export function SessionTabs({ profileId, initial, visible, makeClient, onSummary
             )}
           </div>
         ))}
-        <button className="tab-new" onClick={() => addTab(tabs.find((t) => t.id === active)?.client.database)} title="New tab (⌘T)" aria-label="New tab" disabled={busy}>
-          {busy ? <Loader2 size={13} className="spin" /> : <Plus size={13} />}
-        </button>
-        <div className="tabbar-slot" ref={setSlot} />
-      </div>
+      </TabStrip>
       {error && (
         <div className="status error page-inset">
           {error}
