@@ -96,7 +96,7 @@ describe("Redis editors", () => {
   });
 });
 
-import { LiveNote } from "../workspace/RedisWorkspace";
+import { LiveNote } from "../workspace/RedisValue";
 describe("live tail note", () => {
   it("shows when the last entry was written and how many arrived", () => {
     const now = Date.now();
