@@ -72,6 +72,17 @@ describe("table grid editing", () => {
     rows = [["1", "a", null], ["2", "b", long]];
   });
 
+  it("⌘R reloads the rows (and is not left to reload the window)", async () => {
+    await mount();
+    const before = calls("tableRows").length;
+    const ev = new KeyboardEvent("keydown", { key: "r", metaKey: true, cancelable: true });
+    await act(async () => {
+      window.dispatchEvent(ev);
+    });
+    expect(ev.defaultPrevented).toBe(true);
+    expect(calls("tableRows").length).toBe(before + 1);
+  });
+
   it("double-click edits a cell; Save sends one keyed update", async () => {
     const v = await mount();
     fireEvent.doubleClick(cellAt(v, 0, 1));
