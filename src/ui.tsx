@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Database, DatabaseZap, FileBox, Layers, Loader2, Lock, LockOpen, Zap } from "lucide-react";
+import { Database, DatabaseZap, FileBox, Layers, Loader2, Lock, LockOpen, RotateCcw, Zap } from "lucide-react";
 import { asApiError } from "./api";
 import type { SessionClient } from "./session";
 import type { Engine, Environment } from "./types";
@@ -127,6 +127,20 @@ export function Loading({ label }: { label: string }) {
   return (
     <div className="result-empty loading" role="status">
       <Loader2 size={14} className="spin" aria-hidden /> {label}
+    </div>
+  );
+}
+
+/** A load that failed: the message, and a Retry button when it can be retried. */
+export function ErrorState({ message, onRetry, inline }: { message: string; onRetry?: () => void; inline?: boolean }) {
+  return (
+    <div className={`status error ${inline ? "" : "page-inset "}error-state`} role="alert">
+      <span>{message}</span>
+      {onRetry && (
+        <button className="btn sm" onClick={onRetry}>
+          <RotateCcw size={12} /> Retry
+        </button>
+      )}
     </div>
   );
 }

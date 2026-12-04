@@ -221,6 +221,10 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
       if (e.metaKey && e.key === "i") {
         e.preventDefault();
         setShowRow(!showRow);
+      } else if (e.metaKey && !e.shiftKey && e.key === "r") {
+        // Also keeps ⌘R from reloading the whole window.
+        e.preventDefault();
+        if (mode === "data" && !loading) void guard(load);
       } else if (count && e.metaKey && e.key === "s") {
         e.preventDefault();
         void save();

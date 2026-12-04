@@ -738,7 +738,7 @@ select { appearance: none; padding-right: 28px; background-image: linear-gradien
 .dg-cell.editable:hover:not(.editing) { box-shadow: inset 0 0 0 1px var(--line-strong, var(--line)); }
 .dg-cell.editing { position: relative; overflow: visible; z-index: 3; }
 /* Floating editor: at least as wide as the cell, wider for short columns, lifted above the grid. */
-.dg-input { all: unset; position: absolute; left: -1px; top: -1px; box-sizing: border-box; min-width: calc(100% + 2px); width: max(calc(100% + 2px), 260px); height: 30px; padding: 0 10px; border-radius: 5px; background: var(--bg); color: var(--text); font: 12px/30px var(--font-mono); box-shadow: 0 0 0 2px var(--accent), 0 6px 18px rgb(0 0 0 / 0.18); cursor: text; }
+.dg-input { all: unset; position: absolute; left: -1px; top: -1px; z-index: 2; box-sizing: border-box; min-width: calc(100% + 2px); width: max(calc(100% + 2px), 260px); height: 30px; padding: 6px 10px; border-radius: 5px; background: var(--bg); color: var(--text); font: 12px/18px var(--font-mono); white-space: pre; overflow: auto; resize: none; box-shadow: 0 0 0 2px var(--accent), 0 6px 18px rgb(0 0 0 / 0.18); cursor: text; }
 .dg-input::placeholder { color: var(--muted); font-style: italic; }
 .dg-num.clickable { cursor: pointer; }
 .dg-num.clickable:hover { color: var(--accent); text-decoration: underline; }
@@ -1328,3 +1328,5 @@ td.diff-cell { background: var(--accent-soft); }
 .about-pop { position: fixed; left: 64px; bottom: 16px; z-index: 30; width: 280px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow-sheet); font-size: var(--fs-sm); }
 .about-pop h3 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
 .about-pop label { display: flex; align-items: center; gap: 8px; }
+.error-state { display: flex; align-items: center; gap: 10px; }
+.error-state > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }

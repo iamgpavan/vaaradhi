@@ -1,4 +1,4 @@
-import { Loading } from "../ui";
+import { ErrorState, Loading } from "../ui";
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { asApiError } from "../api";
@@ -72,7 +72,8 @@ export function OverviewDoc({ client }: { client: SessionClient }) {
   }, [client]);
   useEffect(load, [load]);
 
-  if (error) return <div className="status error page-inset">{error}</div>;
+  // A failed first load offers Retry; a failed refresh keeps the last snapshot.
+  if (error && !sections) return <ErrorState message={error} onRetry={load} />;
   if (!sections)
     return (
       <Loading label="Loading overview…" />
@@ -87,6 +88,7 @@ export function OverviewDoc({ client }: { client: SessionClient }) {
           <RefreshCw size={12} className={loading ? "spin" : undefined} /> Refresh
         </button>
       </div>
+      {error && <ErrorState message={`Refresh failed: ${error}`} inline />}
       {notice && (
         <div className={`status ${notice.error ? "error" : "muted"} small`} role="status">
           {notice.text}
