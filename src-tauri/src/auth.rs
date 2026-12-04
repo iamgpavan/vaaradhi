@@ -160,11 +160,7 @@ pub fn authenticate_blocking(_reason: &str) -> AppResult<()> {
     // pid,start-time,uid: the start time stops a reused pid from matching.
     let pid = std::process::id();
     let stat = std::fs::read_to_string("/proc/self/stat").map_err(|_| unavailable())?;
-    // Field 22; the command name (field 2) may hold spaces, so count after ')'.
-    let start_time = stat
-        .rsplit_once(')')
-        .and_then(|(_, rest)| rest.split_whitespace().nth(19))
-        .ok_or_else(unavailable)?;
+    let start_time = proc_start_time(&stat).ok_or_else(unavailable)?;
     // SAFETY: getuid has no preconditions and cannot fail.
     let uid = unsafe { libc::getuid() };
     let mut child = std::process::Command::new(PKCHECK)
@@ -183,14 +179,7 @@ pub fn authenticate_blocking(_reason: &str) -> AppResult<()> {
     let start = Instant::now();
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => {
-                return match status.code() {
-                    Some(0) => Ok(()),
-                    // 1 not authorized, 3 dismissed; 2 or 4: no agent / error.
-                    Some(1 | 3) => Err(failed()),
-                    _ => Err(unavailable()),
-                };
-            }
+            Ok(Some(status)) => return pkcheck_result(status.code()),
             Ok(None) if start.elapsed() < PROMPT_TIMEOUT => {
                 std::thread::sleep(Duration::from_millis(100));
             }
@@ -200,6 +189,28 @@ pub fn authenticate_blocking(_reason: &str) -> AppResult<()> {
                 return Err(unanswered());
             }
         }
+    }
+}
+
+/// Start time (field 22) from `/proc/<pid>/stat`. The command name (field 2) is
+/// in parentheses and may hold spaces or ')', so count from the last ')'.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn proc_start_time(stat: &str) -> Option<&str> {
+    let (_, rest) = stat.rsplit_once(')')?;
+    rest.split_whitespace()
+        .nth(19)
+        .filter(|t| t.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// pkcheck exit status: only 0 lets the caller through. 1 not authorized and
+/// 3 dismissed are a failed check; 2 (needs interaction), 4 (error), a signal
+/// or anything else means the check could not run.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn pkcheck_result(code: Option<i32>) -> AppResult<()> {
+    match code {
+        Some(0) => Ok(()),
+        Some(1 | 3) => Err(failed()),
+        _ => Err(unavailable()),
     }
 }
 
@@ -278,5 +289,66 @@ mod tests {
         assert!(!g.fresh(t0 + REUSE, REUSE));
         // Write unlock passes a zero window: never reused.
         assert!(!g.fresh(t0, Duration::ZERO));
+    }
+
+    #[test]
+    fn pkcheck_only_zero_passes() {
+        assert!(pkcheck_result(Some(0)).is_ok());
+        for code in [
+            Some(1),
+            Some(2),
+            Some(3),
+            Some(4),
+            Some(127),
+            Some(-1),
+            None,
+        ] {
+            assert!(pkcheck_result(code).is_err(), "{code:?} must not pass");
+        }
+        let msg = |c| pkcheck_result(c).unwrap_err().to_string();
+        assert!(msg(Some(3)).contains("cancelled or failed"));
+        assert!(msg(Some(4)).contains("not available"));
+        assert!(msg(None).contains("not available"));
+    }
+
+    #[test]
+    fn start_time_survives_hostile_process_names() {
+        // Fields 3.. after the name: state, then 18 numbers, then start time (22).
+        let tail = "S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 98765 20";
+        assert_eq!(
+            proc_start_time(&format!("42 (vaaradhi) {tail}")),
+            Some("98765")
+        );
+        // A name with spaces and ')' must not shift the fields.
+        assert_eq!(
+            proc_start_time(&format!("42 (a) b ) 1 2) {tail}")),
+            Some("98765")
+        );
+        assert_eq!(proc_start_time("42 (vaaradhi) S 1 2"), None);
+        assert_eq!(proc_start_time("garbage"), None);
+        let bad = "S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 x9 20";
+        assert_eq!(proc_start_time(&format!("42 (v) {bad}")), None);
+    }
+
+    /// Linux: reads our own stat the way the gate does.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn start_time_of_this_process() {
+        let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+        assert!(proc_start_time(&stat).is_some_and(|t| t.parse::<u64>().unwrap() > 0));
+    }
+
+    /// Without a usable owner check the gate refuses; it never falls through to Ok.
+    /// CI runners have no polkit policy installed and no Windows Hello set up.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn refuses_when_no_owner_check() {
+        if available() {
+            eprintln!("owner check available here: skipping the refusal test");
+            return;
+        }
+        let err = authenticate_blocking("test").unwrap_err();
+        assert!(err.to_string().contains("not available"), "{err}");
+        assert!(!platform_info().auth_available);
     }
 }

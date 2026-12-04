@@ -1121,6 +1121,47 @@ mod idle_tests {
         }
     }
 
+    #[tokio::test]
+    async fn non_production_needs_no_owner_check() {
+        let state = state();
+        require_owner(&state, false).await.unwrap();
+        // Nothing was checked, so nothing is remembered as passed.
+        assert!(
+            !lock(&state.auth)
+                .unwrap()
+                .fresh(Instant::now(), crate::auth::REUSE)
+        );
+    }
+
+    /// Windows and Linux CI have no Windows Hello / polkit policy: production must
+    /// be refused, and the refusal must not count as a pass for later calls.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test]
+    async fn production_refused_without_owner_check() {
+        if crate::auth::available() {
+            eprintln!("owner check available here: skipping the refusal test");
+            return;
+        }
+        let state = state();
+        for _ in 0..2 {
+            let err = require_owner(&state, true).await.unwrap_err();
+            assert!(err.to_string().contains("not available"), "{err}");
+        }
+        assert!(
+            !lock(&state.auth)
+                .unwrap()
+                .fresh(Instant::now(), crate::auth::REUSE)
+        );
+    }
+
+    /// Only a pass recorded within the reuse window skips the prompt.
+    #[tokio::test]
+    async fn recent_pass_is_reused_for_production() {
+        let state = state();
+        lock(&state.auth).unwrap().passed(Instant::now());
+        require_owner(&state, true).await.unwrap();
+    }
+
     fn add(state: &AppState, prod: bool, last_used: Instant) -> Uuid {
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let id = Uuid::new_v4();
