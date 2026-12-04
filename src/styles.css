@@ -1330,3 +1330,10 @@ td.diff-cell { background: var(--accent-soft); }
 .about-pop label { display: flex; align-items: center; gap: 8px; }
 .error-state { display: flex; align-items: center; gap: 10px; }
 .error-state > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.confirm.shortcuts { width: min(720px, 100%); max-height: 80vh; overflow: auto; outline: none; }
+.shortcut-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 6px 24px; }
+.shortcut-groups h4 { margin: 12px 0 6px; font-size: var(--fs-sm); color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.shortcut-groups dl { margin: 0; }
+.shortcut-row { display: flex; align-items: baseline; gap: 12px; padding: 3px 0; font-size: var(--fs-sm); }
+.shortcut-row dt { flex: 0 0 120px; }
+.shortcut-row dd { margin: 0; color: var(--text); }
