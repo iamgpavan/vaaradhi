@@ -1337,3 +1337,5 @@ td.diff-cell { background: var(--accent-soft); }
 .shortcut-row { display: flex; align-items: baseline; gap: 12px; padding: 3px 0; font-size: var(--fs-sm); }
 .shortcut-row dt { flex: 0 0 120px; }
 .shortcut-row dd { margin: 0; color: var(--text); }
+.key-rows { position: relative; width: 100%; }
+.key-row { position: absolute; top: 0; left: 0; width: 100%; }
