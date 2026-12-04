@@ -632,8 +632,15 @@ pub async fn table_rows(c: &mut Conn, q: &RowsQuery) -> AppResult<Json> {
             "SELECT {select} FROM {table}{where_sql}{order_sql} LIMIT {limit} OFFSET {}",
             q.offset
         );
-        let data: Vec<Row> = c.exec(sql, values.clone()).await.map_err(my_err)?;
-        let rows: Vec<Vec<Option<String>>> = data.iter().map(|r| row_text(r, cols.len())).collect();
+        // Stop at the limit even if a raw filter managed to defeat the LIMIT clause.
+        let mut result = c.exec_iter(sql, values.clone()).await.map_err(my_err)?;
+        let mut rows: Vec<Vec<Option<String>>> = Vec::new();
+        while rows.len() < limit
+            && let Some(r) = result.next().await.map_err(my_err)?
+        {
+            rows.push(row_text(&r, cols.len()));
+        }
+        result.drop_result().await.map_err(my_err)?;
         let elapsed = started.elapsed().as_millis() as u64;
         let (total, estimated) = if where_sql.is_empty() {
             let est: Option<Option<u64>> = c

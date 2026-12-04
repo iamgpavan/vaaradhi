@@ -205,7 +205,9 @@ pub fn build_clauses(
     }
     if let Some(raw) = q.raw.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
         // A single prepared statement cannot smuggle a second one; engines run it read-only.
-        where_parts.push(format!("({raw})"));
+        // Newlines end a trailing `--`/`#` comment, so the fragment cannot comment out
+        // the ORDER BY / LIMIT that follow (row fetches also stop at the limit).
+        where_parts.push(format!("(\n{raw}\n)"));
     }
     let where_sql = if where_parts.is_empty() {
         String::new()

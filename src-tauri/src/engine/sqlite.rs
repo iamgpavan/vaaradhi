@@ -541,6 +541,8 @@ pub async fn table_rows(c: &Conn, q: RowsQuery) -> AppResult<Json> {
         let rows: Vec<Vec<Option<String>>> = st
             .query_map(params_from_iter(values.iter()), |r| Ok((0..cols.len()).map(|i| r.get_ref(i).map(text).unwrap_or(None)).collect()))
             .map_err(err)?
+            // Stop at the limit even if a raw filter managed to defeat the LIMIT clause.
+            .take(limit)
             .collect::<Result<_, _>>()
             .map_err(err)?;
         let elapsed = started.elapsed().as_millis() as u64;

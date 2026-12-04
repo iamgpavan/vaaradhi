@@ -701,3 +701,29 @@ async fn sqlite_import_is_all_or_nothing() {
     assert!(err.to_string().to_lowercase().contains("readonly"), "{err}");
     std::fs::remove_file(path).unwrap();
 }
+
+#[tokio::test]
+async fn raw_filter_cannot_comment_out_the_limit() {
+    let path = fixture();
+    let (tx, ready) = session::spawn(profile(&path, true), secrets(), None).unwrap();
+    ready.await.unwrap().unwrap();
+    // `--` would comment out ORDER BY and LIMIT if the fragment were pasted inline.
+    let r = call(&tx, rows_op(json!({ "raw": "1=1) --", "limit": 2 }))).await;
+    match r {
+        // The trailing `)` no longer balances: SQLite reports a syntax error.
+        Err(e) => assert!(e.to_string().contains("syntax"), "{e}"),
+        Ok(v) => assert!(v["rows"].as_array().unwrap().len() <= 2),
+    }
+    // A well-formed fragment ending in a comment still keeps the sort and limit.
+    let r = call(
+        &tx,
+        rows_op(json!({
+            "raw": "score > 0 -- note",
+            "limit": 2,
+            "sort": [{ "column": "score", "desc": true }],
+        })),
+    )
+    .await
+    .unwrap();
+    assert_eq!(names(&r), ["Asha", "Meera"]);
+}

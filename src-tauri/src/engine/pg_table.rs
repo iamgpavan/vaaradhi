@@ -177,15 +177,23 @@ pub async fn rows(c: &Client, q: &RowsQuery) -> AppResult<Json> {
             "SELECT {select} FROM {table}{where_sql}{order_sql} LIMIT {limit} OFFSET {}",
             q.offset
         );
-        let data = c.query(&sql, &refs).await.map_err(pg_err)?;
-        let rows: Vec<Vec<Option<String>>> = data
-            .iter()
-            .map(|r| {
+        // Stop at the limit even if a raw filter managed to defeat the LIMIT clause.
+        let stream = c
+            .query_raw(&sql, refs.iter().copied())
+            .await
+            .map_err(pg_err)?;
+        let mut stream = std::pin::pin!(stream);
+        let mut rows: Vec<Vec<Option<String>>> = Vec::new();
+        while rows.len() < limit
+            && let Some(r) = stream.next().await
+        {
+            let r = r.map_err(pg_err)?;
+            rows.push(
                 (0..cols.len())
                     .map(|i| r.get::<_, Option<String>>(i).map(clip))
-                    .collect()
-            })
-            .collect();
+                    .collect(),
+            );
+        }
         let elapsed = started.elapsed().as_millis() as u64;
         let (total, estimated) = count(c, &table, &where_sql, &refs).await;
         Ok(json!({
@@ -561,7 +569,7 @@ mod tests {
         let (w, _, p) = build_clauses(&query, &cols()).unwrap();
         assert_eq!(
             w,
-            " WHERE (\"id\" > $1::text::integer OR strpos(lower(\"name\"::text), lower($2)) > 0) AND (id < 100)"
+            " WHERE (\"id\" > $1::text::integer OR strpos(lower(\"name\"::text), lower($2)) > 0) AND (\nid < 100\n)"
         );
         assert_eq!(p.len(), 2);
     }
