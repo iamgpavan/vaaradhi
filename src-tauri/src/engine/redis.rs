@@ -738,7 +738,32 @@ const BLOCKED: &[(&str, &str)] = &[
     ("AUTH", "use the connection settings to authenticate"),
     ("HELLO", "HELLO is not supported"),
     ("SELECT", "use the database picker (⌘K) to switch databases"),
+    // Each console line is one request and one reply; these would leave the
+    // connection mid-transaction, silent, replicating or closed.
+    (
+        "MULTI",
+        "transactions (MULTI/EXEC) are not supported in the console",
+    ),
+    (
+        "EXEC",
+        "transactions (MULTI/EXEC) are not supported in the console",
+    ),
+    (
+        "DISCARD",
+        "transactions (MULTI/EXEC) are not supported in the console",
+    ),
+    ("WATCH", "WATCH is not supported in the console"),
+    ("UNWATCH", "WATCH is not supported in the console"),
+    ("QUIT", "use Disconnect to close the connection"),
+    ("RESET", "RESET is not supported"),
+    ("SYNC", "replication commands are not supported"),
+    ("PSYNC", "replication commands are not supported"),
+    ("WAIT", "WAIT blocks the connection"),
+    ("WAITAOF", "WAITAOF blocks the connection"),
 ];
+
+/// `CLIENT` subcommands that change how this connection exchanges replies.
+const BLOCKED_CLIENT: &[&str] = &["REPLY", "TRACKING", "CACHING"];
 
 pub async fn command(c: &mut Conn, text: &str, read_only: bool) -> AppResult<Json> {
     let args = tokenize(text)?;
@@ -764,6 +789,20 @@ pub async fn command(c: &mut Conn, text: &str, read_only: bool) -> AppResult<Jso
     {
         return Err(AppError::Connection(
             "blocking commands are not supported".into(),
+        ));
+    }
+    let sub = args.get(1).map(|a| a.to_ascii_uppercase());
+    if name == "CLIENT" && sub.as_deref().is_some_and(|s| BLOCKED_CLIENT.contains(&s)) {
+        return Err(AppError::Connection(format!(
+            "CLIENT {} is not supported in the console",
+            sub.unwrap_or_default()
+        )));
+    }
+    if matches!(name.as_str(), "XREAD" | "XREADGROUP")
+        && args.iter().any(|a| a.eq_ignore_ascii_case("BLOCK"))
+    {
+        return Err(AppError::Connection(
+            "blocking reads are not supported; use the stream's Live tail".into(),
         ));
     }
     if read_only && !READ_ONLY.contains(&name.as_str()) {
@@ -1101,6 +1140,28 @@ mod tests {
         );
         assert_eq!(config_number(&Resp::Array(Some(vec![]))), None);
         assert_eq!(config_number(&Resp::Array(None)), None);
+    }
+
+    #[tokio::test]
+    async fn console_refuses_commands_that_break_the_connection() {
+        let (_server, client) = tokio::io::duplex(64);
+        let mut c = super::Conn {
+            io: tokio::io::BufReader::new(Box::new(client)),
+        };
+        for cmd in [
+            "MULTI",
+            "exec",
+            "QUIT",
+            "RESET",
+            "PSYNC ? -1",
+            "WAIT 0 0",
+            "CLIENT REPLY OFF",
+            "client tracking on",
+            "XREAD BLOCK 0 STREAMS s $",
+            "XREADGROUP GROUP g c block 0 STREAMS s >",
+        ] {
+            assert!(super::command(&mut c, cmd, false).await.is_err(), "{cmd}");
+        }
     }
 
     #[test]
