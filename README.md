@@ -8,7 +8,7 @@
 - Production connections locked read-only
 - No telemetry
 
-> Status: beta (v0.1). macOS 12+. Install: [docs/INSTALL.md](docs/INSTALL.md) · Releasing: [docs/RELEASING.md](docs/RELEASING.md)
+> Status: beta (v0.1). macOS 12+. Docs: <https://iamgpavan.github.io/vaaradhi-releases/> · Install: [docs/INSTALL.md](docs/INSTALL.md) · Releasing: [docs/RELEASING.md](docs/RELEASING.md)
 
 ## Develop
 
@@ -39,4 +39,4 @@ See [SECURITY.md](SECURITY.md).
 
 ## License
 
-MIT
+Apache License 2.0. Copyright 2026 Pavan Gattupalli. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

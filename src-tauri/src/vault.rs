@@ -7,8 +7,8 @@ use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
-use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
-use aes_gcm::{Aes256Gcm, Key, Nonce};
+use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::{Aes256Gcm, Nonce};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use zeroize::Zeroizing;
@@ -31,7 +31,9 @@ pub fn keychain_key() -> AppResult<Zeroizing<[u8; 32]>> {
     let hex = match entry.get_password() {
         Ok(h) => Zeroizing::new(h),
         Err(keyring::Error::NoEntry) => {
-            let key = Aes256Gcm::generate_key(&mut OsRng);
+            let mut key = Zeroizing::new([0u8; 32]);
+            getrandom::fill(&mut key[..])
+                .map_err(|_| AppError::Invalid("OS random generator failed"))?;
             let hex = Zeroizing::new(key.iter().map(|b| format!("{b:02x}")).collect::<String>());
             entry.set_password(&hex)?;
             hex
@@ -55,7 +57,7 @@ impl Vault {
     }
 
     fn cipher(&self) -> Aes256Gcm {
-        Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(self.key.as_ref()))
+        Aes256Gcm::new_from_slice(self.key.as_ref()).expect("vault key is 32 bytes")
     }
 
     pub fn load<T: DeserializeOwned + Default>(&self) -> AppResult<T> {
@@ -72,7 +74,7 @@ impl Vault {
         let plain = Zeroizing::new(
             self.cipher()
                 .decrypt(
-                    Nonce::from_slice(nonce),
+                    &Nonce::try_from(nonce).map_err(|_| tampered())?,
                     Payload {
                         msg: ct,
                         aad: self.purpose,
@@ -85,7 +87,10 @@ impl Vault {
 
     pub fn save<T: Serialize>(&self, value: &T) -> AppResult<()> {
         let plain = Zeroizing::new(serde_json::to_vec(value)?);
-        let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+        let mut nonce_bytes = [0u8; NONCE_LEN];
+        getrandom::fill(&mut nonce_bytes)
+            .map_err(|_| AppError::Invalid("OS random generator failed"))?;
+        let nonce = Nonce::from(nonce_bytes);
         let ct = self
             .cipher()
             .encrypt(
