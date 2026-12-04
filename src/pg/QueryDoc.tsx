@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlignLeft, Bookmark, Pin, CheckCircle2, ChevronDown, ChevronUp, Clock, FileSearch, Loader2, PanelRight, Play, PlayCircle, Trash2, XCircle } from "lucide-react";
 import { api, asApiError, type HistoryEntry, type ResultSet, type SavedQuery } from "../api";
-import { DataGrid } from "../grid/DataGrid";
+import { DataGrid, type ColumnWidths } from "../grid/DataGrid";
+import { useDraft } from "../useDraft";
 import { Inspector, useInspectorPref } from "../grid/Inspector";
 import type { SessionClient } from "../session";
 import { ENGINES } from "../types";
@@ -258,6 +259,9 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
   const current = panel.kind === "result" ? runs[panel.index] : undefined;
   const latest = [...gridRuns].reverse().find(({ r }) => !r.plan)?.r;
   const currentCols = current?.result?.columns.map((name) => ({ name })) ?? [];
+  // Column widths per result shape, so re-running a query keeps the widths set by hand.
+  const [resultWidths, setResultWidths] = useDraft<Record<string, ColumnWidths>>(client, "query:widths", {});
+  const colSig = currentCols.map((c) => c.name).join("\u0000");
 
   const swatchStyle = target?.color ? ({ "--tc": `var(--tc-${target.color})` } as React.CSSProperties) : undefined;
   const startSave = () => setSaving(sql.split("\n")[0].slice(0, 60) || "Untitled");
@@ -481,7 +485,16 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
             ) : current.plan && current.result && current.result.columns.length === 1 ? (
               <pre className="code-block plan">{current.result.rows.map((r) => r[0]).join("\n")}</pre>
             ) : current.result ? (
-              <DataGrid columns={currentCols} rows={current.result.rows} selected={selected} onSelect={setSelected} exportName={`${ranOn ?? "query"}-results`} onRowNumberClick={() => setShowRow(true)} />
+              <DataGrid
+                columns={currentCols}
+                rows={current.result.rows}
+                selected={selected}
+                onSelect={setSelected}
+                exportName={`${ranOn ?? "query"}-results`}
+                onRowNumberClick={() => setShowRow(true)}
+                widths={resultWidths[colSig] ?? {}}
+                onWidths={(w) => setResultWidths((all) => ({ ...all, [colSig]: w }))}
+              />
             ) : null)}
 
           {panel.kind === "messages" && (
