@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { Pencil, Trash2, Undo2 } from "lucide-react";
 import type { MenuItem } from "../ContextMenu";
 import { DataGrid, type ColumnWidths, type SortKey } from "../grid/DataGrid";
@@ -39,6 +40,16 @@ export function DocsView({ docs, view, sort, onSort, editing, widths }: { docs: 
       return n ? `${id}#${n}` : id;
     });
   }, [docs]);
+  // Cards are virtualised (a page can hold 1000 documents); which are collapsed is kept here.
+  const [closed, setClosed] = useState<Set<string>>(() => new Set());
+  const cardsRef = useRef<HTMLDivElement>(null);
+  const cards = useVirtualizer({
+    count: view === "table" ? 0 : docs.length,
+    getScrollElement: () => cardsRef.current,
+    estimateSize: () => 160,
+    overscan: 6,
+    getItemKey: (i) => keys[i] ?? i,
+  });
   const name = (c: number) => grid.columns[c].name;
   const cellMenu = (r: number, c: number): MenuItem[] => {
     if (!editing) return [];
@@ -79,13 +90,25 @@ export function DocsView({ docs, view, sort, onSort, editing, widths }: { docs: 
             rowLabel={editing?.label}
           />
         ) : (
-          <div className="docs">
-            {docs.map((d, i) => {
+          <div className="docs" ref={cardsRef}>
+            <div className="docs-inner" style={{ height: cards.getTotalSize() }}>
+            {cards.getVirtualItems().map((v) => {
+              const i = v.index;
+              const d = docs[i];
               const st = editing?.stateOf(i);
+              const k = keys[i];
               return (
+                <div key={v.key} ref={cards.measureElement} data-index={i} className="docs-slot" style={{ transform: `translateY(${v.start}px)` }}>
                 <DocCard
-                  key={keys[i]}
                   doc={d}
+                  open={!closed.has(k)}
+                  onToggle={() =>
+                    setClosed((c) => {
+                      const n = new Set(c);
+                      if (!n.delete(k)) n.add(k);
+                      return n;
+                    })
+                  }
                   index={i}
                   mode={view === "json" ? "json" : "tree"}
                   state={st}
@@ -97,8 +120,10 @@ export function DocsView({ docs, view, sort, onSort, editing, widths }: { docs: 
                     ]
                   }
                 />
+                </div>
               );
             })}
+            </div>
           </div>
         )}
       </div>
