@@ -48,11 +48,15 @@ jobs:
       - run: npm run build
       - if: runner.os == 'macOS'
         run: npm test
+      # Errors are repeated as annotations so they show on the PR without the full log.
       - name: Rust fmt + clippy
         working-directory: src-tauri
+        shell: bash
         run: |
-          cargo fmt --check
-          cargo clippy --all-targets --locked -- -D warnings
+          set -o pipefail
+          cargo fmt --check 2>&1 | tee fmt.txt || { grep -m20 'Diff in' fmt.txt | sed 's/^/::error::fmt: /'; exit 1; }
+          cargo clippy --all-targets --locked --message-format=short -- -D warnings 2>&1 | tee clippy.txt \
+            || { grep -m30 -E '(error|warning)' clippy.txt | sed 's/^/::error::/'; exit 1; }
       - name: Rust tests (offline + SQLite end-to-end)
         working-directory: src-tauri
         shell: bash
@@ -103,7 +107,10 @@ jobs:
       - run: npm run build # the frontend bundle is embedded at compile time
       - name: Clippy (Linux)
         working-directory: src-tauri
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: |
+          set -o pipefail
+          cargo clippy --all-targets --locked --message-format=short -- -D warnings 2>&1 | tee clippy.txt \
+            || { grep -m30 -E '(error|warning)' clippy.txt | sed 's/^/::error::/'; exit 1; }
       - name: Live tests
         working-directory: src-tauri
         run: cargo test --locked -- --include-ignored

@@ -101,9 +101,11 @@ mod tests {
     #[test]
     fn credential_manager_round_trip() {
         let id = Uuid::new_v4();
+        // Every field spelled out: SecretsInput zeroizes on drop, so no `..Default`.
         let input = SecretsInput {
             db_password: Some("s3cret".into()),
-            ..Default::default()
+            ssh_password: None,
+            ssh_key_passphrase: None,
         };
         store(id, &input).unwrap();
         assert_eq!(
@@ -130,9 +132,11 @@ mod tests {
             return;
         }
         let id = Uuid::new_v4();
+        // Every field spelled out: SecretsInput zeroizes on drop, so no `..Default`.
         let input = SecretsInput {
             db_password: Some("s3cret".into()),
-            ..Default::default()
+            ssh_password: None,
+            ssh_key_passphrase: None,
         };
         assert!(store(id, &input).is_err());
         assert!(read(id, SecretKind::DbPassword).is_err());
