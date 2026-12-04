@@ -98,6 +98,11 @@ fn words(sql: &str, lex: Lex) -> Vec<String> {
     out
 }
 
+/// Whether any reading of `sql` (see [`Lex`]) has a word sequence `pred` accepts.
+pub(super) fn any_reading(sql: &str, pred: impl Fn(&[String]) -> bool) -> bool {
+    READINGS.iter().any(|&lex| pred(&words(sql, lex)))
+}
+
 /// Why SQL text needs confirmation, if any of its statements does under any
 /// reading of its quotes and comments.
 pub fn sql_danger(sql: &str) -> Option<&'static str> {

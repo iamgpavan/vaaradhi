@@ -12,7 +12,7 @@ use serde_json::{Value as Json, json};
 
 use super::driver::{Canceller, Driver, Sink, SqlExport, SqlOp, parse_op, to_json, unsupported};
 use super::edits::{self, Applied, Edit};
-use super::sqlgen::{self, Column, Dialect, Flavor, Param, RowsQuery};
+use super::sqlgen::{self, Column, Dialect, Param, RowsQuery};
 use super::{MAX_ROWS, Node, Secrets, clip, conn_err};
 use crate::error::{AppError, AppResult};
 use crate::profiles::{Profile, TlsMode};
@@ -20,47 +20,10 @@ use crate::tunnel::{LocalForward, Tunnel};
 
 pub(super) const SYSTEM_SCHEMAS: &str = "('information_schema','mysql','performance_schema','sys')";
 
-/// First keywords never allowed on a read-only connection.
-const READ_ONLY_DENY: &[&str] = &[
-    "SET",
-    "START",
-    "BEGIN",
-    "COMMIT",
-    "ROLLBACK",
-    "XA",
-    "LOCK",
-    "UNLOCK",
-    "SAVEPOINT",
-    "RELEASE",
-    "CREATE",
-    "ALTER",
-    "DROP",
-    "TRUNCATE",
-    "RENAME",
-    "GRANT",
-    "REVOKE",
-    "INSERT",
-    "UPDATE",
-    "DELETE",
-    "REPLACE",
-    "LOAD",
-    "CALL",
-    "DO",
-    "HANDLER",
-    "INSTALL",
-    "UNINSTALL",
-    "FLUSH",
-    "RESET",
-    "KILL",
-    "SHUTDOWN",
-    "PREPARE",
-    "EXECUTE",
-    "DEALLOCATE",
-    "OPTIMIZE",
-    "REPAIR",
-    "ANALYZE",
-    "CHANGE",
-    "PURGE",
+/// First keywords allowed on a read-only connection. Everything else is refused
+/// here; the server's `READ ONLY` transaction is the second line of defence.
+const READ_ONLY_ALLOW: &[&str] = &[
+    "SELECT", "SHOW", "EXPLAIN", "DESCRIBE", "DESC", "WITH", "TABLE", "VALUES", "HELP",
 ];
 
 pub fn read_only_allowed(sql: &str) -> AppResult<()> {
@@ -75,10 +38,26 @@ pub fn read_only_allowed(sql: &str) -> AppResult<()> {
         ));
     }
     let kw = sqlgen::first_keyword(sql);
-    if READ_ONLY_DENY.contains(&kw.as_str()) {
+    let parenthesised = kw.is_empty() && sql.trim_start().starts_with('(');
+    if !parenthesised && !READ_ONLY_ALLOW.contains(&kw.as_str()) {
+        let kw = if kw.is_empty() {
+            "that statement".into()
+        } else {
+            kw
+        };
         return Err(AppError::Connection(format!(
             "{kw} is not allowed on a read-only connection"
         )));
+    }
+    // SELECT … INTO OUTFILE/DUMPFILE writes files on the server despite READ ONLY.
+    let writes_file = |w: &[String]| {
+        w.windows(2)
+            .any(|p| p[0] == "INTO" && matches!(p[1].as_str(), "OUTFILE" | "DUMPFILE"))
+    };
+    if super::danger::any_reading(sql, writes_file) {
+        return Err(AppError::Connection(
+            "SELECT … INTO OUTFILE/DUMPFILE is not allowed on a read-only connection".into(),
+        ));
     }
     Ok(())
 }
@@ -391,7 +370,7 @@ pub async fn query(
     limit: usize,
     values: Option<Vec<Option<String>>>,
 ) -> AppResult<Json> {
-    match sqlgen::statement_count(sql, Flavor::MySql) {
+    match sqlgen::mysql_statement_count(sql) {
         0 => return Err(AppError::Invalid("nothing to run")),
         1 => {}
         _ => return Err(AppError::Invalid("MySQL runs one statement at a time")),
@@ -454,7 +433,7 @@ pub async fn export_query(
     values: Option<Vec<Option<String>>>,
     sink: &Sink,
 ) -> AppResult<()> {
-    if sqlgen::statement_count(sql, Flavor::MySql) != 1 {
+    if sqlgen::mysql_statement_count(sql) != 1 {
         return Err(AppError::Invalid("export runs exactly one statement"));
     }
     read_only_allowed(sql)?;
@@ -900,6 +879,16 @@ mod tests {
             "select 1 /*!, (select 1) */",
             "/*M!KILL 1234*/",
             "/*m!100100 SET SESSION TRANSACTION READ WRITE */",
+            // Allow-list: anything not known to be a read is refused.
+            "RESTART",
+            "STOP REPLICA",
+            "CLONE LOCAL DATA DIRECTORY = '/tmp/x'",
+            "BINLOG 'abc'",
+            "IMPORT TABLE FROM 'x.sdi'",
+            "CACHE INDEX t IN hot",
+            "select * from t into outfile '/tmp/x'",
+            "SELECT 1 INTO   DUMPFILE '/tmp/x'",
+            "",
         ] {
             assert!(read_only_allowed(sql).is_err(), "{sql}");
         }
@@ -910,9 +899,23 @@ mod tests {
             "with x as (select 1) select * from x",
             "(select 1)",
             "SELECT /*+ MAX_EXECUTION_TIME(1000) */ 1",
+            "select 'into outfile' from t",
+            "DESC t",
+            "TABLE t",
         ] {
             assert!(read_only_allowed(sql).is_ok(), "{sql}");
         }
+    }
+
+    #[test]
+    fn statement_count_holds_under_either_backslash_mode() {
+        use super::sqlgen::mysql_statement_count as n;
+        assert_eq!(n("select 1"), 1);
+        assert_eq!(n("select 'a''b'"), 1);
+        assert_eq!(n("select 1; select 2"), 2);
+        // Under NO_BACKSLASH_ESCAPES the quote closes after the backslash.
+        assert!(n(r"select 'a\' ; DELETE FROM t; -- '") > 1);
+        assert!(n(r#"select "a\" ; DELETE FROM t; -- ""#) > 1);
     }
 
     #[test]

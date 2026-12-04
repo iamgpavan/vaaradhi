@@ -237,8 +237,19 @@ pub fn build_clauses(
 pub enum Flavor {
     /// `'…'` and `"…"` strings with backslash escapes, `` `…` `` identifiers, `#`, `-- ` and `/* */` comments.
     MySql,
+    /// MySQL with `NO_BACKSLASH_ESCAPES` (or `"…"` as identifiers under `ANSI_QUOTES`).
+    MySqlNoBackslash,
     /// `'…'` strings, `"…"`, `` `…` `` and `[…]` identifiers, `--` and `/* */` comments.
     Sqlite,
+}
+
+/// MySQL statements in `sql`, read both with and without backslash escapes (the
+/// server's `sql_mode` decides). Text the two readings disagree on counts as
+/// several statements, so it can never slip a second one past the check.
+pub fn mysql_statement_count(sql: &str) -> usize {
+    let a = statement_count(sql, Flavor::MySql);
+    let b = statement_count(sql, Flavor::MySqlNoBackslash);
+    if a == b { a } else { a.max(b).max(2) }
 }
 
 /// Count non-empty statements, honouring quotes and comments of the flavour.
@@ -268,7 +279,7 @@ pub fn statement_count(sql: &str, flavor: Flavor) -> usize {
         let line_comment = (c == '-'
             && next == Some('-')
             && (flavor == Flavor::Sqlite || b.get(i + 2).is_none_or(|x| x.is_whitespace())))
-            || (c == '#' && flavor == Flavor::MySql);
+            || (c == '#' && flavor != Flavor::Sqlite);
         if line_comment {
             while i < b.len() && b[i] != '\n' {
                 i += 1;
