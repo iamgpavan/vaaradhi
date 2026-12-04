@@ -30,16 +30,17 @@ export const MAX_COL = 400;
  * Initial column width from its header (name + type) and the longest of the first
  * `sample` values, clamped so one huge value cannot take over the grid.
  */
-export function columnWidth(name: string, type: string | undefined, values: (string | null)[], sample = 50): number {
+export function columnWidth(name: string, type: string | undefined, values: (string | null)[], sample = 50, max = MAX_COL): number {
   const header = name.length + (type ? shortType(type).length + 1 : 0);
   let longest = header;
   for (let i = 0; i < Math.min(values.length, sample); i++) {
     const v = values[i];
     // First line only: multi-line values are clipped in the cell anyway.
-    const len = v == null ? 4 : Math.min(v.indexOf("\n") === -1 ? v.length : v.indexOf("\n"), 80);
+    const line = v == null ? 4 : v.indexOf("\n") === -1 ? v.length : v.indexOf("\n");
+    const len = Math.min(line, max > MAX_COL ? Math.ceil(max / CHAR_PX) : 80);
     if (len > longest) longest = len;
   }
-  return Math.round(Math.min(MAX_COL, Math.max(MIN_COL, longest * CHAR_PX + PAD_PX)));
+  return Math.round(Math.min(max, Math.max(MIN_COL, longest * CHAR_PX + PAD_PX)));
 }
 
 /** How a cell is drawn: numbers right-aligned, booleans as chips, JSON and times tinted. */

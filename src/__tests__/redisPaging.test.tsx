@@ -3,6 +3,12 @@ import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tanstack/react-virtual", () => ({
+  useVirtualizer: ({ count }: { count: number }) => ({
+    getVirtualItems: () => Array.from({ length: count }, (_, i) => ({ key: i, index: i, start: i * 26 })),
+    getTotalSize: () => count * 26,
+  }),
+}));
 
 import { RedisWorkspace } from "../workspace/RedisWorkspace";
 import type { SessionClient } from "../session";

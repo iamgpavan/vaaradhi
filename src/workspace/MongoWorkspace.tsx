@@ -89,7 +89,7 @@ export function MongoWorkspace({ client, active = true }: { client: SessionClien
         </div>
         <div className="ws-filter">
           <Search size={12} />
-          <input value={treeFilter} onChange={(e) => setTreeFilter(e.target.value)} placeholder="Filter collections" spellCheck={false} />
+          <input value={treeFilter} onChange={(e) => setTreeFilter(e.target.value)} aria-label="Filter collections" placeholder="Filter collections" spellCheck={false} />
         </div>
         <Tree
           load={load}
@@ -754,7 +754,7 @@ function Aggregate({ client, target, layout, onDocs, tools }: { client: SessionC
                 <span className="switch" />
               </label>
               <span className="spacer" />
-              <button className="icon-btn sm" onClick={() => run(i)} title="Preview output of this stage" disabled={running}>
+              <button className="icon-btn sm" onClick={() => run(i)} title="Preview output of this stage" aria-label="Preview output of this stage" disabled={running}>
                 <Eye size={12} />
               </button>
               <button className="icon-btn sm" onClick={() => move(i, -1)} disabled={i === 0} aria-label="Move up">

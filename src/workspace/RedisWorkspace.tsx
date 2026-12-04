@@ -1,3 +1,4 @@
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { ErrorState, WriteLock, Loading } from "../ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Clock, Eye, Folder, HardDrive, ListTree, Loader2, Plus, Radio, RefreshCw, Rows3, Search, Terminal, Trash2 } from "lucide-react";
@@ -50,6 +51,7 @@ interface SlowEntry {
   client: string | null;
 }
 
+const KEY_ROW_H = 26;
 const TYPES = ["", "string", "hash", "list", "set", "zset", "stream"];
 
 const fmtTtl = (ms: number) => {
@@ -181,26 +183,33 @@ function Keys({ client, header, active }: { client: SessionClient; header?: Reac
       return n;
     });
 
-  const renderFolder = (f: KeyFolder, depth: number): React.ReactNode[] => {
-    const out: React.ReactNode[] = [];
+  // Flattened rows, so only the ones on screen are drawn (a scan can return many thousands).
+  type Row = { folder: KeyFolder; depth: number } | { key: KeyInfo; depth: number; label: string };
+  const flatten = (f: KeyFolder, depth: number, out: Row[]): Row[] => {
     for (const sub of [...f.folders.values()].sort((a, b) => a.name.localeCompare(b.name))) {
-      const isOpen = open.has(sub.path);
-      out.push(
-        <button key={`f:${sub.path}`} className="key-item folder" style={{ paddingLeft: 8 + depth * 14 }} onClick={() => toggle(sub.path)}>
-          <ChevronRight size={12} className={`chev ${isOpen ? "open" : ""}`} />
-          <Folder size={12} className="tree-icon" />
-          <span className="tree-name">{sub.name}</span>
-          <span className="key-count">{sub.count}</span>
-        </button>,
-      );
-      if (isOpen) out.push(...renderFolder(sub, depth + 1));
+      out.push({ folder: sub, depth });
+      if (open.has(sub.path)) flatten(sub, depth + 1, out);
     }
-    for (const k of f.keys) out.push(keyRow(k, depth, k.key.split(SEP).pop() ?? k.key));
+    for (const k of f.keys) out.push({ key: k, depth, label: k.key.split(SEP).pop() ?? k.key });
     return out;
+  };
+  const rows: Row[] = asTree ? flatten(tree, 0, []) : keys.map((k) => ({ key: k, depth: 0, label: k.key }));
+  const listRef = useRef<HTMLDivElement>(null);
+  const virt = useVirtualizer({ count: rows.length, getScrollElement: () => listRef.current, estimateSize: () => KEY_ROW_H, overscan: 16 });
+  const folderRow = (sub: KeyFolder, depth: number) => {
+    const isOpen = open.has(sub.path);
+    return (
+      <button className="key-item folder" style={{ paddingLeft: 8 + depth * 14 }} onClick={() => toggle(sub.path)} aria-expanded={isOpen}>
+        <ChevronRight size={12} className={`chev ${isOpen ? "open" : ""}`} />
+        <Folder size={12} className="tree-icon" />
+        <span className="tree-name">{sub.name}</span>
+        <span className="key-count">{sub.count}</span>
+      </button>
+    );
   };
 
   const keyRow = (k: KeyInfo, depth: number, label: string) => (
-    <button key={`k:${k.key}`} className={`key-item ${selected?.key === k.key ? "active" : ""}`} style={{ paddingLeft: 8 + depth * 14 + (asTree ? 12 : 0) }} onClick={() => openKey(k.key)} title={k.key}>
+    <button className={`key-item ${selected?.key === k.key ? "active" : ""}`} style={{ paddingLeft: 8 + depth * 14 + (asTree ? 12 : 0) }} onClick={() => openKey(k.key)} title={k.key}>
       <span className={`type-tag t-${k.type}`}>{k.type}</span>
       <span className="tree-name">{label}</span>
       {k.ttl >= 0 && <Clock size={10} className="muted" />}
@@ -220,8 +229,8 @@ function Keys({ client, header, active }: { client: SessionClient; header?: Reac
           }}
         >
           <Search size={12} />
-          <input value={pattern} onChange={(e) => setPattern(e.target.value)} placeholder="Pattern, e.g. user:*" spellCheck={false} />
-          <button type="submit" className="icon-btn sm" title="Scan" disabled={scanning}>
+          <input value={pattern} onChange={(e) => setPattern(e.target.value)} aria-label="Key pattern" placeholder="Pattern, e.g. user:*" spellCheck={false} />
+          <button type="submit" className="icon-btn sm" title="Scan" aria-label="Scan" disabled={scanning}>
             {scanning ? <Loader2 size={12} className="spin" /> : <RefreshCw size={12} />}
           </button>
         </form>
@@ -239,17 +248,26 @@ function Keys({ client, header, active }: { client: SessionClient; header?: Reac
             </button>
           )}
           <div className="seg small">
-            <button className={asTree ? "on" : ""} onClick={() => setAsTree(true)} title={`Group by "${SEP}"`}>
+            <button className={asTree ? "on" : ""} onClick={() => setAsTree(true)} title={`Group by "${SEP}"`} aria-label="Group keys as a tree" aria-pressed={asTree}>
               <ListTree size={12} />
             </button>
-            <button className={!asTree ? "on" : ""} onClick={() => setAsTree(false)} title="Flat list">
+            <button className={!asTree ? "on" : ""} onClick={() => setAsTree(false)} title="Flat list" aria-label="Flat key list" aria-pressed={!asTree}>
               <Rows3 size={12} />
             </button>
           </div>
         </div>
-        <div className="key-list">
+        <div className="key-list" ref={listRef}>
           {error && <div className="tree-msg error">{error}</div>}
-          {asTree ? renderFolder(tree, 0) : keys.map((k) => keyRow(k, 0, k.key))}
+          <div className="key-rows" style={{ height: virt.getTotalSize() }}>
+            {virt.getVirtualItems().map((v) => {
+              const r = rows[v.index];
+              return (
+                <div key={"folder" in r ? `f:${r.folder.path}` : `k:${r.key.key}`} className="key-row" style={{ transform: `translateY(${v.start}px)` }}>
+                  {"folder" in r ? folderRow(r.folder, r.depth) : keyRow(r.key, r.depth, r.label)}
+                </div>
+              );
+            })}
+          </div>
           {scanning && keys.length === 0 && !error && <div className="tree-msg muted">Scanning…</div>}
           {!scanning && keys.length === 0 && !error && (
             <div className="tree-msg muted">{scanned.current.pattern === "*" && !scanned.current.kind ? "No keys" : "No keys match"}</div>
@@ -333,13 +351,6 @@ function ValueView({
       setEntryErr(asApiError(e).message);
     }
   };
-  // Ticks the "… ago" note while a live view is on.
-  const [, setNow] = useState(0);
-  useEffect(() => {
-    if (!on) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [on]);
   // Further pages, appended below the first. A refresh (edit, watch) shows the first page again.
   const [more, setMore] = useState<{ items: unknown[]; next?: string | null; loading?: boolean; error?: string }>({ items: [], next: v.next });
   useEffect(() => setMore({ items: [], next: v.next }), [v]);
@@ -486,6 +497,12 @@ export function LiveNote({ isStream, lastAt, count, newestId: id }: { isStream: 
   // For streams, the newest entry's own timestamp says when it was written, even before the tail received anything.
   const written = id ? Number(id.split("-")[0]) : undefined;
   const at = lastAt ?? (written && Number.isFinite(written) ? written : undefined);
+  // Ticks only this note's "… ago", not the whole value view.
+  const [, setNow] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
   return (
     <span className="chip live-note" title={at ? new Date(at).toLocaleString() : undefined}>
       {at ? (

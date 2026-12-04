@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ShortcutsSheet } from "./ShortcutsSheet";
 import { UpdateBanner } from "./UpdateBanner";
 import { X } from "lucide-react";
 import { api, asApiError, type SessionInfo } from "./api";
@@ -25,6 +26,8 @@ export default function App() {
   const [conns, setConns] = useState<Record<string, OpenConn>>({});
   const [order, setOrder] = useState<string[]>([]);
   const [sheet, setSheet] = useState<{ profile?: Profile } | null>(null);
+  const [shortcuts, setShortcuts] = useState(false);
+  const closeShortcuts = useCallback(() => setShortcuts(false), []);
   const [error, setError] = useState<string>();
   // Most recently viewed connections first; decides which views stay mounted.
   const [mru, setMru] = useState<string[]>([]);
@@ -141,7 +144,10 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.metaKey) return;
-      if (e.key === "n") {
+      if (e.key === "/") {
+        e.preventDefault();
+        setShortcuts((v) => !v);
+      } else if (e.key === "n") {
         e.preventDefault();
         setSheet({});
       } else if (e.key === "0") {
@@ -251,6 +257,7 @@ export default function App() {
         })}
       </main>
 
+      {shortcuts && <ShortcutsSheet onClose={closeShortcuts} />}
       {sheet && (
         <ConnectionSheet
           initial={sheet.profile}

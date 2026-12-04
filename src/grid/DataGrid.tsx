@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp } from "lucide-react";
-import { columnKind, columnWidth, inferKind, MIN_COL, shortType } from "./columns";
+import { columnKind, columnWidth, inferKind, MAX_COL, MIN_COL, shortType } from "./columns";
 import { api, asApiError } from "../api";
 import { ContextMenu, type MenuItem } from "../ContextMenu";
 import { copyText, toCsv, toJson, toMarkdown, toTsv } from "./copy";
@@ -89,6 +89,15 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
   };
   useEffect(() => () => clearTimeout(noticeTimer.current), []);
   const names = columns.map((c) => c.name);
+  /** Width key per column: its name, numbered for repeats (`SELECT a.id, b.id`). */
+  const keys = useMemo(() => {
+    const seenNames = new Map<string, number>();
+    return columns.map((c) => {
+      const n = seenNames.get(c.name) ?? 0;
+      seenNames.set(c.name, n + 1);
+      return n ? `${c.name}#${n}` : c.name;
+    });
+  }, [columns]);
   // One kind per column, worked out once per result (query results have no types: sample the values).
   const kinds = useMemo(() => columns.map((c, i) => columnKind(c.type) ?? inferKind(rows.slice(0, 200).map((r) => r[i]))), [columns, rows]);
 
@@ -120,8 +129,40 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
   ];
 
   // ⌘C copies the selected row unless the user selected text themselves.
+  /** Move the focused cell, keeping it in view. */
+  const moveTo = (row: number, col: number) => {
+    const r = Math.max(0, Math.min(rows.length - 1, row));
+    const c = Math.max(0, Math.min(columns.length - 1, col));
+    setCell({ row: r, col: c });
+    onSelect?.(r);
+    virt.scrollToIndex(r, { align: "auto" });
+    const el = scrollRef.current;
+    if (el) {
+      const left = numWidth + colWidths.slice(0, c).reduce((a, b) => a + b, 0);
+      const right = left + colWidths[c];
+      if (left - numWidth < el.scrollLeft) el.scrollLeft = left - numWidth;
+      else if (right > el.scrollLeft + el.clientWidth) el.scrollLeft = right - el.clientWidth;
+    }
+  };
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (editing || selected == null || !rows[selected]) return;
+    if (editing || !rows.length || !columns.length) return;
+    const page = Math.max(1, Math.floor((scrollRef.current?.clientHeight ?? ROW_H * 10) / ROW_H) - 1);
+    const at = cell ?? { row: selected ?? 0, col: 0 };
+    const nav: Record<string, () => void> = {
+      ArrowDown: () => moveTo(cell ? at.row + 1 : at.row, at.col),
+      ArrowUp: () => moveTo(at.row - 1, at.col),
+      ArrowRight: () => moveTo(at.row, cell ? at.col + 1 : 0),
+      ArrowLeft: () => moveTo(at.row, at.col - 1),
+      PageDown: () => moveTo(at.row + page, at.col),
+      PageUp: () => moveTo(at.row - page, at.col),
+      Home: () => (e.metaKey ? moveTo(0, 0) : moveTo(at.row, 0)),
+      End: () => (e.metaKey ? moveTo(rows.length - 1, columns.length - 1) : moveTo(at.row, columns.length - 1)),
+    };
+    if (nav[e.key] && !e.altKey && !e.shiftKey) {
+      e.preventDefault();
+      return nav[e.key]();
+    }
+    if (selected == null || !rows[selected]) return;
     if (e.key === "Enter" && cell && cell.row === selected && startEdit(cell.row, cell.col)) return e.preventDefault();
     if ((e.key === "Delete" || e.key === "Backspace") && onDeleteRow) {
       e.preventDefault();
@@ -145,6 +186,14 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
     else setOwnWidths(next);
   };
   const fitWidth = (i: number) => columnWidth(columns[i].name, columns[i].type, rows.slice(0, 50).map((r) => r[i]));
+  /** Explicit fit: the rows on screen, up to most of the grid's width. */
+  const fitShown = (i: number) => {
+    const shown = virt.getVirtualItems().map((v) => rows[v.index]?.[i] ?? null);
+    const max = Math.max(MAX_COL, (scrollRef.current?.clientWidth ?? 0) - 80);
+    return columnWidth(columns[i].name, columns[i].type, shown.length ? shown : rows.slice(0, 50).map((r) => r[i]), shown.length || 50, max);
+  };
+  // Live width while dragging a column edge; committed (and saved) on release.
+  const [drag, setDrag] = useState<{ key: string; w: number }>();
   // Sized from header and content. Auto widths only grow while the grid lives, so paging
   // never makes columns jump narrower; a manual resize overrides, double-click the edge to fit.
   const seen = useRef(new Map<string, number>());
@@ -160,10 +209,10 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [columns, rows, epoch],
   );
-  const colWidths = columns.map((c, i) => widths[c.name] ?? autoWidths[i]);
+  const colWidths = columns.map((_, i) => (drag?.key === keys[i] ? drag.w : (widths[keys[i]] ?? autoWidths[i])));
   const headItems = (col: number): MenuItem[] => [
-    { label: "Fit column", onSelect: () => setWidths((w) => ({ ...w, [columns[col].name]: fitWidth(col) })) },
-    { label: "Fit all columns", onSelect: () => setWidths(() => Object.fromEntries(columns.map((c, i) => [c.name, fitWidth(i)]))) },
+    { label: "Fit column", onSelect: () => setWidths((w) => ({ ...w, [keys[col]]: fitShown(col) })) },
+    { label: "Fit all columns", onSelect: () => setWidths(() => Object.fromEntries(columns.map((_, i) => [keys[i], fitShown(i)]))) },
     {
       label: "Reset widths",
       onSelect: () => {
@@ -197,7 +246,7 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
   };
 
   // Pointer capture keeps the drag even when the pointer leaves the handle or the window.
-  const startResize = (e: PointerEvent<HTMLSpanElement>, name: string, start: number) => {
+  const startResize = (e: PointerEvent<HTMLSpanElement>, key: string, start: number) => {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
@@ -205,8 +254,15 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
     el.setPointerCapture?.(e.pointerId);
     const x0 = e.clientX;
     document.body.classList.add("resizing");
-    const move = (ev: globalThis.PointerEvent) => setWidths((w) => ({ ...w, [name]: Math.max(MIN_COL, start + ev.clientX - x0) }));
+    let w = start;
+    // Only this grid re-renders while dragging; the width is saved once, on release.
+    const move = (ev: globalThis.PointerEvent) => {
+      w = Math.max(MIN_COL, start + ev.clientX - x0);
+      setDrag({ key, w });
+    };
     const up = () => {
+      setDrag(undefined);
+      if (w !== start) setWidths((ws) => ({ ...ws, [key]: w }));
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
       el.removeEventListener("pointercancel", up);
@@ -218,15 +274,26 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
   };
 
   return (
-    <div className="dg" ref={scrollRef} tabIndex={-1} onKeyDown={onKeyDown}>
+    <div className="dg" ref={scrollRef} tabIndex={0} role="grid" aria-rowcount={rows.length + 1} aria-colcount={columns.length} aria-label={exportName} onKeyDown={onKeyDown}>
       <div className="dg-inner" style={{ width: total, height: virt.getTotalSize() + ROW_H }}>
-        <div className="dg-head" style={{ width: total }}>
+        <div className="dg-head" role="row" aria-rowindex={1} style={{ width: total }}>
           <div className="dg-cell dg-num" style={{ width: numWidth }} />
           {columns.map((c, i) => {
             const s = sort.findIndex((k) => k.column === c.name);
             return (
               <div
                 key={c.name + i}
+                role="columnheader"
+                aria-sort={s < 0 ? undefined : sort[s].desc ? "descending" : "ascending"}
+                tabIndex={onSort ? 0 : undefined}
+                onKeyDown={
+                  onSort &&
+                  ((e) => {
+                    if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+                    e.preventDefault();
+                    clickHeader(e as unknown as MouseEvent, c.name);
+                  })
+                }
                 className={`dg-cell dg-th ${onSort ? "sortable" : ""}`}
                 style={{ width: colWidths[i] }}
                 onClick={(e) => clickHeader(e, c.name)}
@@ -246,9 +313,21 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
                 )}
                 <span
                   className="dg-resize"
-                  onPointerDown={(e) => startResize(e, c.name, colWidths[i])}
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label={`Resize ${c.name}`}
+                  aria-valuenow={Math.round(colWidths[i])}
+                  tabIndex={0}
+                  onPointerDown={(e) => startResize(e, keys[i], colWidths[i])}
                   onClick={(e) => e.stopPropagation()}
-                  onDoubleClick={() => setWidths((w) => ({ ...w, [c.name]: fitWidth(i) }))}
+                  onDoubleClick={() => setWidths((w) => ({ ...w, [keys[i]]: fitShown(i) }))}
+                  onKeyDown={(e) => {
+                    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const step = (e.shiftKey ? 40 : 10) * (e.key === "ArrowLeft" ? -1 : 1);
+                    setWidths((w) => ({ ...w, [keys[i]]: Math.max(MIN_COL, colWidths[i] + step) }));
+                  }}
                   title="Drag to resize, double-click to fit"
                 />
               </div>
@@ -260,6 +339,9 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
           return (
             <div
               key={v.key}
+              role="row"
+              aria-rowindex={v.index + 2}
+              aria-selected={selected === v.index}
               className={`dg-row ${v.index % 2 ? "odd" : ""} ${selected === v.index ? "selected" : ""} ${rowClass?.(v.index) ?? ""}`}
               style={{ transform: `translateY(${v.start + ROW_H}px)`, width: total }}
               onClick={() => onSelect?.(v.index)}
@@ -275,6 +357,8 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
               {row.map((val, i) => (
                 <div
                   key={i}
+                  role="gridcell"
+                  aria-colindex={i + 1}
                   className={`dg-cell ${val == null ? "null" : `k-${kinds[i]}`} ${cell?.row === v.index && cell.col === i ? "focus" : ""} ${cellClass?.(v.index, i) ?? ""} ${canEdit?.(v.index, i) ? "editable" : ""} ${editing?.row === v.index && editing.col === i ? "editing" : ""}`}
                   style={{ width: colWidths[i] }}
                   onMouseDown={(e) => {
