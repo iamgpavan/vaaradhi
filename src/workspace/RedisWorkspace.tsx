@@ -1,4 +1,4 @@
-import { WriteLock, Loading } from "../ui";
+import { ErrorState, WriteLock, Loading } from "../ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Clock, Eye, Folder, HardDrive, ListTree, Loader2, Plus, Radio, RefreshCw, Rows3, Search, Terminal, Trash2 } from "lucide-react";
 import { asApiError } from "../api";
@@ -642,6 +642,7 @@ function Slowlog({ client }: { client: SessionClient }) {
       .call<SlowConfig>({ op: "redisSlowlogConfig" })
       .then(setConfig)
       .catch(() => setConfig({ slowerThanMicros: null, maxLen: null }));
+    setError(undefined);
     return client
       .call<SlowEntry[]>({ op: "redisSlowlog" })
       .then(setEntries)
@@ -652,7 +653,7 @@ function Slowlog({ client }: { client: SessionClient }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client]);
 
-  if (error) return <div className="status error page-inset">{error}</div>;
+  if (error && !entries) return <ErrorState message={error} onRetry={() => void load()} />;
   if (!entries) return <Loading label="Loading slowlog…" />;
   const threshold = slowThreshold(config?.slowerThanMicros);
   const kept = config?.maxLen != null ? ` · server keeps ${config.maxLen}` : "";
@@ -669,6 +670,7 @@ function Slowlog({ client }: { client: SessionClient }) {
           <RefreshCw size={12} /> Refresh
         </button>
       </div>
+      {error && <ErrorState message={error} inline />}
       {entries.length === 0 ? (
         <div className="result-empty muted">No slow commands logged yet</div>
       ) : (

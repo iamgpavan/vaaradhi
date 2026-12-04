@@ -92,6 +92,7 @@ export const Tree = memo(function Tree(props: Props) {
 function Children({ path, depth, ...rest }: Props & { path: string[]; depth: number }) {
   const [nodes, setNodes] = useState<TreeNode[]>();
   const [error, setError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
   const epoch = rest.epochOf?.(path) ?? 0;
 
   useEffect(() => {
@@ -105,14 +106,27 @@ function Children({ path, depth, ...rest }: Props & { path: string[]; depth: num
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathId(path), epoch]);
+  }, [pathId(path), epoch, attempt]);
 
-  if (error) return <div className="tree-msg error" style={{ paddingLeft: 12 + depth * 14 }}>{error}</div>;
+  if (error)
+    return (
+      <div className="tree-msg error" style={{ paddingLeft: 12 + depth * 14 }}>
+        {error}{" "}
+        <button className="link-btn" onClick={() => setAttempt((n) => n + 1)}>
+          Retry
+        </button>
+      </div>
+    );
   if (!nodes) return <TreeSkeleton indent={26 + depth * 14} />;
   const q = depth === (rest.filterDepth ?? 1) ? rest.filter?.trim().toLowerCase() : undefined;
   const ordered = rest.order ? rest.order(path, nodes) : nodes;
   const shown = q ? ordered.filter((n) => n.name.toLowerCase().includes(q)) : ordered;
-  if (!shown.length) return <div className="tree-msg muted" style={{ paddingLeft: 12 + depth * 14 }}>Empty</div>;
+  if (!shown.length)
+    return (
+      <div className="tree-msg muted" style={{ paddingLeft: 12 + depth * 14 }}>
+        {q && ordered.length ? `No matches for “${rest.filter?.trim()}”` : "Empty"}
+      </div>
+    );
   return (
     <>
       {shown.map((n) => (

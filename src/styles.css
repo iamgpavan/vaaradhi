@@ -1328,3 +1328,5 @@ td.diff-cell { background: var(--accent-soft); }
 .about-pop { position: fixed; left: 64px; bottom: 16px; z-index: 30; width: 280px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow-sheet); font-size: var(--fs-sm); }
 .about-pop h3 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
 .about-pop label { display: flex; align-items: center; gap: 8px; }
+.error-state { display: flex; align-items: center; gap: 10px; }
+.error-state > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }

@@ -25,7 +25,7 @@ import { uid } from "../id";
 import { useDraft } from "../useDraft";
 import { useTabbarSlot } from "../tabbarSlot";
 import { Tree } from "../Tree";
-import { GridSkeleton, Kbd, Loading, WriteLock } from "../ui";
+import { ErrorState, GridSkeleton, Kbd, Loading, WriteLock } from "../ui";
 import { ExportAllButton, ExportStatus, useExport } from "../useExport";
 
 // Loaded on first use, as in SQL connections.
@@ -857,13 +857,15 @@ function SchemaView({ schema, error }: { schema?: Schema; error?: string }) {
 function Indexes({ client, target }: { client: SessionClient; target: Target }) {
   const [list, setList] = useState<IndexInfo[]>();
   const [error, setError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    setError(undefined);
     client
       .call<IndexInfo[]>({ op: "indexes", ...target })
       .then(setList)
       .catch((e) => setError(asApiError(e).message));
-  }, [client, target]);
-  if (error) return <div className="status error page-inset">{error}</div>;
+  }, [client, target, attempt]);
+  if (error) return <ErrorState message={error} onRetry={() => setAttempt((n) => n + 1)} />;
   if (!list)
     return (
       <Loading label="Loading indexes…" />

@@ -1,4 +1,4 @@
-import { Loading } from "../ui";
+import { ErrorState, Loading } from "../ui";
 import { useEffect, useState } from "react";
 import { KeyRound } from "lucide-react";
 import { asApiError } from "../api";
@@ -21,15 +21,23 @@ interface Structure {
 export function StructureView({ client, schema, table }: { client: SessionClient; schema: string; table: string }) {
   const [s, setS] = useState<Structure>();
   const [error, setError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    // Reset when the table changes, and ignore a reply for a table no longer shown.
+    let live = true;
+    setS(undefined);
+    setError(undefined);
     client
       .call<Structure>({ op: "tableStructure", schema, table })
-      .then(setS)
-      .catch((e) => setError(asApiError(e).message));
-  }, [client, schema, table]);
+      .then((r) => live && setS(r))
+      .catch((e) => live && setError(asApiError(e).message));
+    return () => {
+      live = false;
+    };
+  }, [client, schema, table, attempt]);
 
-  if (error) return <div className="status error page-inset">{error}</div>;
+  if (error) return <ErrorState message={error} onRetry={() => setAttempt((n) => n + 1)} />;
   if (!s)
     return (
       <Loading label="Loading structure…" />
