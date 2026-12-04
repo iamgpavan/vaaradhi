@@ -291,8 +291,12 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
                   }}
                 >
                   {editing && editing.row === v.index && editing.col === i ? (
-                    <input
+                    // A textarea, not an input: inputs strip newlines, which silently
+                    // flattened multi-line text and JSON values.
+                    <textarea
                       className="dg-input"
+                      rows={1}
+                      style={{ height: Math.min(editing.value.split("\n").length, 8) * 18 + 12 }}
                       autoFocus
                       onFocus={(e) => e.currentTarget.select()}
                       aria-label={`Edit ${columns[i].name}`}
@@ -305,7 +309,11 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
                       onBlur={() => commitEdit()}
                       onKeyDown={(e) => {
                         e.stopPropagation();
-                        if (e.key === "Enter") commitEdit();
+                        if (e.key === "Enter" && (e.shiftKey || e.altKey)) return; // newline
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          commitEdit();
+                        }
                         else if (e.key === "Escape") {
                           setEditing(undefined);
                           scrollRef.current?.focus();

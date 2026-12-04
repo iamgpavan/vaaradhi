@@ -72,6 +72,22 @@ describe("table grid editing", () => {
     rows = [["1", "a", null], ["2", "b", long]];
   });
 
+  it("multi-line values keep their newlines; Shift+Enter adds one, Enter commits", async () => {
+    rows = [["1", "line one\nline two", null]];
+    const v = await mount();
+    fireEvent.doubleClick(cellAt(v, 0, 1));
+    const input = v.getByRole("textbox", { name: "Edit name" }) as HTMLTextAreaElement;
+    expect(input.value).toBe("line one\nline two");
+    fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+    fireEvent.change(input, { target: { value: "line one\nline two\nthree" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await act(async () => {
+      fireEvent.click(v.getByRole("button", { name: /Save/ }));
+    });
+    const sent = calls("applyEdits").slice(-1)[0] as { edits: { set: Record<string, string> }[] } | undefined;
+    expect(sent?.edits[0].set.name).toBe("line one\nline two\nthree");
+  });
+
   it("⌘R reloads the rows (and is not left to reload the window)", async () => {
     await mount();
     const before = calls("tableRows").length;
