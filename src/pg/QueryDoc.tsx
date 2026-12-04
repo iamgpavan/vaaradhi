@@ -21,6 +21,7 @@ import { ComparePanel } from "./ComparePanel";
 import { placeholders, type QueryParam } from "./params";
 import { splitStatements, tokenize } from "./sql";
 import { ExportAllButton, ExportStatus, exportFormats, useExport } from "../useExport";
+import { keys, mod } from "../platform";
 
 /** Most rows a query result may keep ("Load up to 50,000"); the backend caps it too. */
 const MAX_QUERY_ROWS = 50_000;
@@ -240,13 +241,13 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (active && e.metaKey && e.key === "." && running) {
+      if (active && mod(e) && e.key === "." && running) {
         e.preventDefault();
         cancel();
-      } else if (active && e.metaKey && e.key === "i") {
+      } else if (active && mod(e) && e.key === "i") {
         e.preventDefault();
         setShowRow(!showRow);
-      } else if (active && e.metaKey && e.key === "j") {
+      } else if (active && mod(e) && e.key === "j") {
         e.preventDefault();
         setCollapsed((c) => !c);
       }
@@ -314,7 +315,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
                   list={target.list}
                   label={target.label}
                   buttonClass="db-btn run-on-btn"
-                  buttonTitle={`This tab runs on ${target.kind} “${target.label}” — click or ⌘K to change`}
+                  buttonTitle={keys(`This tab runs on ${target.kind} “${target.label}” — click or ⌘K to change`)}
                   placeholder={`Run this tab on ${target.kind}…`}
                   verb="use"
                   onPick={target.onPick}
@@ -333,24 +334,24 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
               </label>
             )}
             <span className="spacer" />
-            <button className="btn ghost sm" onClick={startSave} title="Save query (⌘S)">
+            <button className="btn ghost sm" onClick={startSave} title={keys("Save query (⌘S)")}>
               <Bookmark size={12} /> Save
             </button>
-            <button className="btn ghost sm" onClick={() => editor.current?.format()} title="Format the selection or the statement at the cursor (⌘⇧F)">
+            <button className="btn ghost sm" onClick={() => editor.current?.format()} title={keys("Format the selection or the statement at the cursor (⌘⇧F)")}>
               <AlignLeft size={12} /> Format
             </button>
-            <button className="btn ghost sm" onClick={explain} disabled={running} title="Explain (⌘E)">
+            <button className="btn ghost sm" onClick={explain} disabled={running} title={keys("Explain (⌘E)")}>
               <FileSearch size={12} /> Explain
             </button>
-            <button className="btn sm" onClick={runAll} disabled={running} title="Run all (⌘⇧↵)">
+            <button className="btn sm" onClick={runAll} disabled={running} title={keys("Run all (⌘⇧↵)")}>
               <PlayCircle size={12} /> Run all
             </button>
             {running ? (
-              <button className="btn sm danger" onClick={cancel} title="Cancel (⌘.)">
+              <button className="btn sm danger" onClick={cancel} title={keys("Cancel (⌘.)")}>
                 <Loader2 size={13} className="spin" /> Cancel
               </button>
             ) : (
-              <button className="btn primary sm" onClick={runCurrent} title={`Run ${hasSelection ? "the selected text" : "statement at cursor"}${ranOn ? ` on ${ranOn}` : ""} (⌘↵)`}>
+              <button className="btn primary sm" onClick={runCurrent} title={`Run ${hasSelection ? "the selected text" : "statement at cursor"}${ranOn ? ` on ${ranOn}` : ""} ${keys("(⌘↵)")}`}>
                 <Play size={12} /> {hasSelection ? "Run selection" : "Run"} <Kbd>⌘↵</Kbd>
               </button>
             )}
@@ -368,7 +369,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
           onExplain={explain}
           onSave={startSave}
           schema={schema}
-          placeholder="Write SQL…  ⌘↵ run · ⌘⇧↵ run all · ⌘E explain · ⌃Space complete"
+          placeholder={keys("Write SQL…  ⌘↵ run · ⌘⇧↵ run all · ⌘E explain · ⌃Space complete")}
         />
       </div>
       {pending && (
@@ -434,10 +435,10 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
             onExport={(f) => exporter.start({ op: "exportQuery", text: current.sql, params: current.params }, f, exportName(current.sql))}
           />
         )}
-        <button className={`icon-btn sm${showRow ? " on" : ""}`} onClick={() => setShowRow(!showRow)} aria-pressed={showRow} aria-label="Row details" title="Row details (⌘I)">
+        <button className={`icon-btn sm${showRow ? " on" : ""}`} onClick={() => setShowRow(!showRow)} aria-pressed={showRow} aria-label="Row details" title={keys("Row details (⌘I)")}>
           <PanelRight size={13} />
         </button>
-        <button className="icon-btn sm" onClick={() => setCollapsed((c) => !c)} aria-label={collapsed ? "Show results" : "Hide results"} title={`${collapsed ? "Show" : "Hide"} results (⌘J)`}>
+        <button className="icon-btn sm" onClick={() => setCollapsed((c) => !c)} aria-label={collapsed ? "Show results" : "Hide results"} title={keys(`${collapsed ? "Show" : "Hide"} results (⌘J)`)}>
           {collapsed ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
         </button>
       </div>

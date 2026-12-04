@@ -1,4 +1,5 @@
-//! macOS Keychain-backed secret storage.
+//! Secret storage in the OS store: macOS Keychain, Windows Credential Manager,
+//! or the Secret Service (GNOME Keyring / KWallet) on Linux.
 //!
 //! Secrets are write-only from the UI: there is deliberately no IPC command
 //! that returns a secret. Only backend connection code reads them.

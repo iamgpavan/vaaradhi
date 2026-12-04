@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Maximize, Minus, Plus } from "lucide-react";
 import type { Box, Layout, Link, Point } from "./graph";
+import { keys } from "../../platform";
 
 interface View {
   x: number;
@@ -187,7 +188,7 @@ export function Canvas({ layout, boxes, links, selected, onSelect, onOpen, rende
       </div>
 
       <div className="erd-controls" onPointerDown={(e) => e.stopPropagation()}>
-        <button className="icon-btn sm" onClick={() => zoomAt(size.w / 2, size.h / 2, 1.25)} aria-label="Zoom in" title="Zoom in (⌘ + scroll)">
+        <button className="icon-btn sm" onClick={() => zoomAt(size.w / 2, size.h / 2, 1.25)} aria-label="Zoom in" title={keys("Zoom in (⌘ + scroll)")}>
           <Plus size={13} />
         </button>
         <button className="icon-btn sm" onClick={() => zoomAt(size.w / 2, size.h / 2, 0.8)} aria-label="Zoom out" title="Zoom out">

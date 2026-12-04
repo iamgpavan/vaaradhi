@@ -19,11 +19,7 @@
         "width": 1240,
         "height": 800,
         "minWidth": 900,
-        "minHeight": 560,
-        "titleBarStyle": "Overlay",
-        "hiddenTitle": true,
-        "transparent": true,
-        "trafficLightPosition": { "x": 14, "y": 18 }
+        "minHeight": 560
       }
     ],
     "security": {
@@ -56,7 +52,7 @@
     "category": "DeveloperTool",
     "copyright": "© 2026 Pavan Gattupalli. Apache License 2.0.",
     "shortDescription": "Security-first client for PostgreSQL, MySQL, SQLite, Redis and MongoDB",
-    "longDescription": "Vaaradhi (Telugu for bridge) connects to databases over SSH tunnels with credentials kept in the macOS Keychain, read-only production connections and no telemetry.",
+    "longDescription": "Vaaradhi (Telugu for bridge) connects to databases over SSH tunnels with credentials kept in the system keychain (macOS Keychain, Windows Credential Manager, Secret Service), read-only production connections and no telemetry.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

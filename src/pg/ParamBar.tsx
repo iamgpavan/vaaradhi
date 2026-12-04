@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import type { Engine } from "../types";
 import { Kbd } from "../ui";
 import { label } from "./params";
+import { mod } from "../platform";
 
 interface Props {
   names: string[];
@@ -25,7 +26,7 @@ export function ParamBar({ names, engine, values, running, onChange, onRun, onCl
     if (e.key === "Escape") {
       e.preventDefault();
       onClose();
-    } else if (e.key === "Enter" && (e.metaKey || !e.shiftKey)) {
+    } else if (e.key === "Enter" && (mod(e) || !e.shiftKey)) {
       e.preventDefault();
       if (!running) onRun();
     }

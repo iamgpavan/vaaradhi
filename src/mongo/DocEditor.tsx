@@ -3,6 +3,7 @@ import { FileJson } from "lucide-react";
 import { Kbd } from "../ui";
 import { same, type Doc } from "./edits";
 import { parseQuery } from "./relaxed";
+import { mod } from "../platform";
 
 interface Props {
   title: string;
@@ -57,7 +58,7 @@ export function DocEditor({ title, doc, lockedId, onApply, onClose }: Props) {
           aria-label="Document"
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && e.metaKey) (e.preventDefault(), apply());
+            if (e.key === "Enter" && mod(e)) (e.preventDefault(), apply());
           }}
         />
         <footer className="doc-editor-foot">

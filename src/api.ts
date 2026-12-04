@@ -182,6 +182,8 @@ export const api = {
   /** Newest release, from GitHub. Call only when the user turned checks on or asked. */
   checkUpdate: () => invoke<UpdateCheck>("check_update"),
   openRelease: (url: string) => invoke<void>("open_release", { url }),
+  /** Whether this system can show the owner check production connections need. */
+  platformInfo: () => invoke<{ os: string; authAvailable: boolean }>("platform_info"),
   listProfiles: () => invoke<Profile[]>("list_profiles"),
   saveProfile: (profile: Profile, secrets?: SecretsInput) =>
     invoke<Profile>("save_profile", { profile, secrets }),

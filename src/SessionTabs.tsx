@@ -10,6 +10,7 @@ import { databaseLabel, ENGINES } from "./types";
 import { Workspace } from "./workspace/Workspace";
 import { TabbarSlot } from "./tabbarSlot";
 import { TabStrip, tabFocus } from "./TabStrip";
+import { keys, mod } from "./platform";
 
 interface Tab {
   id: string;
@@ -163,10 +164,10 @@ export function SessionTabs({ profileId, initial, visible, makeClient, onSummary
     if (!visible) return;
     const onKey = (e: KeyboardEvent) => {
       const i = tabs.findIndex((t) => t.id === active);
-      if (e.metaKey && e.key === "t") {
+      if (mod(e) && e.key === "t") {
         e.preventDefault();
         addTab(tabs[i]?.client.database);
-      } else if (e.metaKey && e.key === "w") {
+      } else if (mod(e) && e.key === "w") {
         e.preventDefault();
         closeTab(active);
       } else if (e.ctrlKey && e.key === "Tab" && tabs.length > 1) {
@@ -195,7 +196,7 @@ export function SessionTabs({ profileId, initial, visible, makeClient, onSummary
         onActivate={setActive}
         tools={
           <>
-            <button className="tab-new" onClick={() => addTab(tabs.find((t) => t.id === active)?.client.database)} title="New tab (⌘T)" aria-label="New tab" disabled={busy}>
+            <button className="tab-new" onClick={() => addTab(tabs.find((t) => t.id === active)?.client.database)} title={keys("New tab (⌘T)")} aria-label="New tab" disabled={busy}>
               {busy ? <Loader2 size={13} className="spin" /> : <Plus size={13} />}
             </button>
             <div className="tabbar-slot" ref={setSlot} />

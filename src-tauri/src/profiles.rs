@@ -4,7 +4,6 @@
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -175,8 +174,7 @@ pub struct ProfileStore {
 
 impl ProfileStore {
     pub fn new(data_dir: &Path) -> AppResult<Self> {
-        fs::create_dir_all(data_dir)?;
-        fs::set_permissions(data_dir, fs::Permissions::from_mode(0o700))?;
+        crate::private_fs::create_private_dir(data_dir)?;
         Ok(Self {
             path: data_dir.join("profiles.json"),
         })
@@ -223,11 +221,10 @@ impl ProfileStore {
     // Atomic write: owner-only temp file, fsync, rename over the original.
     fn write(&self, all: &[Profile]) -> AppResult<()> {
         let tmp = self.path.with_extension("json.tmp");
-        let mut f = fs::OpenOptions::new()
+        let mut f = crate::private_fs::owner_only()
             .write(true)
             .create(true)
             .truncate(true)
-            .mode(0o600)
             .open(&tmp)?;
         f.write_all(&serde_json::to_vec_pretty(all)?)?;
         f.sync_all()?;
@@ -274,11 +271,12 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn files_are_owner_only() {
+        use crate::private_fs::mode;
         let (s, dir) = store();
         s.upsert(sample(Environment::Dev)).unwrap();
-        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&dir), 0o700);
         assert_eq!(mode(&dir.join("profiles.json")), 0o600);
         fs::remove_dir_all(dir).unwrap();

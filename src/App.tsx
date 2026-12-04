@@ -12,6 +12,7 @@ import { Rail } from "./Rail";
 import { SessionClient } from "./session";
 import type { Profile } from "./types";
 import { holdUnseen, Parking, touch, warmSet } from "./warm";
+import { mod } from "./platform";
 
 const PROD_IDLE_MS = 15 * 60 * 1000;
 
@@ -143,7 +144,7 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!e.metaKey) return;
+      if (!mod(e)) return;
       if (e.key === "/") {
         e.preventDefault();
         setShortcuts((v) => !v);

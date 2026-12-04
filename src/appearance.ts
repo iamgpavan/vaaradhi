@@ -1,7 +1,10 @@
 /**
  * Glass or solid window. Glass lets the native macOS blur (applied in lib.rs)
- * show through translucent panels; solid keeps every panel opaque.
+ * show through translucent panels; solid keeps every panel opaque. Windows and
+ * Linux have no blur behind the window, so they are always solid.
  */
+import { platform } from "./platform";
+
 export type Appearance = "glass" | "solid";
 
 const KEY = "vaaradhi.appearance";
@@ -15,9 +18,9 @@ export function loadAppearance(): Appearance {
   }
 }
 
-/** macOS "Reduce transparency" always wins over the user's choice. */
+/** macOS "Reduce transparency" always wins over the user's choice; other systems are solid. */
 export function effectiveAppearance(choice: Appearance, reduceTransparency: boolean): Appearance {
-  return reduceTransparency ? "solid" : choice;
+  return reduceTransparency || !platform.isMac ? "solid" : choice;
 }
 
 function reduceTransparency(): boolean {

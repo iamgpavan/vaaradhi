@@ -17,7 +17,12 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_BYTES: usize = 512 << 10;
 /// Release pages the app may open.
 const RELEASES_URL: &str = "https://github.com/iamgpavan/vaaradhi-releases/releases/tag/";
+#[cfg(target_os = "macos")]
 pub const UPGRADE_COMMAND: &str = "brew upgrade --cask vaaradhi";
+#[cfg(windows)]
+pub const UPGRADE_COMMAND: &str = "winget upgrade Vaaradhi.Vaaradhi";
+#[cfg(not(any(target_os = "macos", windows)))]
+pub const UPGRADE_COMMAND: &str = "brew upgrade vaaradhi";
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

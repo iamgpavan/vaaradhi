@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- Installed to /usr/share/polkit-1/actions by the .deb/.rpm. Vaaradhi asks polkit for
+     this action (auth.rs) before production secrets are read or writes are unlocked:
+     the user proves they own the session with their own password. -->
+<policyconfig>
+  <vendor>Vaaradhi</vendor>
+  <vendor_url>https://github.com/iamgpavan/vaaradhi-releases</vendor_url>
+  <action id="com.vaaradhi.app.authenticate">
+    <description>Open a production database connection</description>
+    <message>Vaaradhi needs your password to open a production connection or allow writes</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

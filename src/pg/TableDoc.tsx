@@ -18,6 +18,7 @@ import { EMPTY_FILTER_STATE, isActive, type FilterState } from "./filters";
 import { StructureView } from "./StructureView";
 import { ImportDialog } from "../ImportDialog";
 import { ExportAllButton, ExportStatus, exportFormats, useExport } from "../useExport";
+import { keys, mod } from "../platform";
 
 interface Rows {
   columns: GridColumn[];
@@ -218,14 +219,14 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey && e.key === "i") {
+      if (mod(e) && e.key === "i") {
         e.preventDefault();
         setShowRow(!showRow);
-      } else if (e.metaKey && !e.shiftKey && e.key === "r") {
+      } else if (mod(e) && !e.shiftKey && e.key === "r") {
         // Also keeps ⌘R from reloading the whole window.
         e.preventDefault();
         if (mode === "data" && !loading) void guard(load);
-      } else if (count && e.metaKey && e.key === "s") {
+      } else if (count && mod(e) && e.key === "s") {
         e.preventDefault();
         void save();
       }
@@ -293,7 +294,7 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
                   label="Export table"
                   onExport={(f) => exporter.start({ op: "exportTable", schema, table, ...filters, sort }, f, `${table}${isActive(filters) ? "-filtered" : ""}`)}
                 />
-                <button className="icon-btn" onClick={() => guard(load)} title="Refresh (⌘R)" aria-label="Refresh" disabled={loading}>
+                <button className="icon-btn" onClick={() => guard(load)} title={keys("Refresh (⌘R)")} aria-label="Refresh" disabled={loading}>
                   {loading ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
                 </button>
               </>
@@ -399,7 +400,7 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
             <WriteLock client={client} />
             {data && !error && !client.readOnly && pk && !pk.length && <span className="edit-lock" title="Rows are addressed by primary key">No primary key · read-only</span>}
             <span className="spacer" />
-            <button className={`icon-btn sm${showRow ? " on" : ""}`} onClick={() => setShowRow(!showRow)} aria-pressed={showRow} aria-label="Row details" title="Row details (⌘I)">
+            <button className={`icon-btn sm${showRow ? " on" : ""}`} onClick={() => setShowRow(!showRow)} aria-pressed={showRow} aria-label="Row details" title={keys("Row details (⌘I)")}>
               <PanelRight size={14} />
             </button>
             <select value={limit} onChange={(e) => { const n = Number(e.target.value); guard(() => (setOffset(0), setLimit(n))); }} aria-label="Rows per page">

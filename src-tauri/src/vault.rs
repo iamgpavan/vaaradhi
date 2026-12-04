@@ -4,7 +4,6 @@
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
@@ -102,11 +101,10 @@ impl Vault {
             )
             .map_err(|_| AppError::Invalid("encryption failed"))?;
         let tmp = self.path.with_extension("tmp");
-        let mut f = fs::OpenOptions::new()
+        let mut f = crate::private_fs::owner_only()
             .write(true)
             .create(true)
             .truncate(true)
-            .mode(0o600)
             .open(&tmp)?;
         f.write_all(&nonce)?;
         f.write_all(&ct)?;
@@ -134,10 +132,8 @@ mod tests {
         assert!(!String::from_utf8_lossy(&raw).contains("secret_column"));
         let back: Vec<String> = v.load().unwrap();
         assert_eq!(back, ["select secret_column from t"]);
-        let mode =
-            std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&path).unwrap().permissions())
-                & 0o777;
-        assert_eq!(mode, 0o600);
+        #[cfg(unix)]
+        assert_eq!(crate::private_fs::mode(&path), 0o600);
     }
 
     #[test]

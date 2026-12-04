@@ -15,6 +15,7 @@ import {
   type SecretsInput,
   type SshAuth,
 } from "./types";
+import { platform } from "./platform";
 
 const ENGINES = Object.keys(ENGINE_INFO) as Engine[];
 const ENVS: Environment[] = ["local", "dev", "uat", "stage", "prod"];
@@ -106,7 +107,7 @@ export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDele
   }
 
   async function remove() {
-    if (!initial?.id || !confirm(`Delete “${initial.name}” and its Keychain secrets?`)) return;
+    if (!initial?.id || !confirm(`Delete “${initial.name}” and its saved secrets?`)) return;
     try {
       await api.deleteProfile(initial.id);
       onDeleted();
@@ -128,7 +129,7 @@ export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDele
       initial!.port !== p.port ||
       (initial!.username ?? "") !== (p.username ?? "") ||
       initial!.tls !== p.tls);
-  const placeholder = (moved: boolean) => (!editing ? "" : moved ? "Server changed: enter it again" : "Saved in Keychain");
+  const placeholder = (moved: boolean) => (!editing ? "" : moved ? "Server changed: enter it again" : `Saved in ${platform.secretStore}`);
 
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -136,7 +137,7 @@ export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDele
         <header className="sheet-head">
           <div>
             <h2>{editing ? initial?.name : "New connection"}</h2>
-            <p className="muted">Credentials are stored in your macOS Keychain.</p>
+            <p className="muted">Credentials are stored in your {platform.secretStore}.</p>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
             <X size={16} />
@@ -303,7 +304,7 @@ export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDele
                       />
                     </Row>
                     <Row label="Passphrase">
-                      <input type="password" value={secrets.sshKeyPassphrase ?? ""} onChange={(e) => setSecret("sshKeyPassphrase", e.target.value)} placeholder={editing ? "Saved in Keychain (if any)" : "Optional"} />
+                      <input type="password" value={secrets.sshKeyPassphrase ?? ""} onChange={(e) => setSecret("sshKeyPassphrase", e.target.value)} placeholder={editing ? `Saved in ${platform.secretStore} (if any)` : "Optional"} />
                     </Row>
                   </>
                 )}

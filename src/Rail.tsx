@@ -5,6 +5,7 @@ import type { SessionClient } from "./session";
 import type { Profile } from "./types";
 import { EngineIcon } from "./ui";
 import { About } from "./About";
+import { keys, platform } from "./platform";
 
 export interface RailItem {
   profile: Profile;
@@ -46,7 +47,7 @@ export function Rail({ items, active, onHome, onSelect, onNew, onDisconnect, onT
   return (
     <nav className="rail" aria-label="Open connections">
       <div className="rail-drag" data-tauri-drag-region />
-      <button className={`rail-btn ${active === "home" ? "active" : ""}`} onClick={onHome} title="Home (⌘0)">
+      <button className={`rail-btn ${active === "home" ? "active" : ""}`} onClick={onHome} title={keys("Home (⌘0)")}>
         <House size={17} />
       </button>
       {items.length > 0 && <div className="rail-sep" />}
@@ -60,7 +61,7 @@ export function Rail({ items, active, onHome, onSelect, onNew, onDisconnect, onT
               e.preventDefault();
               setMenu({ id: profile.id!, name: profile.name, x: e.clientX, y: e.clientY, open: !!status, pinned });
             }}
-            title={`${profile.name}${status ? "" : " (click to connect)"}${i < 9 ? ` (⌘${i + 1})` : ""}`}
+            title={`${profile.name}${status ? "" : " (click to connect)"}${i < 9 ? keys(` (⌘${i + 1})`) : ""}`}
           >
             <EngineIcon engine={profile.engine} size="md" />
             {status && <span className={`rail-status ${status}`} />}
@@ -82,15 +83,17 @@ export function Rail({ items, active, onHome, onSelect, onNew, onDisconnect, onT
       >
         <ThemeIcon size={16} />
       </button>
-      <button
-        className="rail-btn"
-        onClick={toggleAppearance}
-        title={appearance === "glass" ? "Appearance: Glass (switch to Solid)" : "Appearance: Solid (switch to Glass)"}
-        aria-label="Toggle glass appearance"
-      >
-        {appearance === "glass" ? <Droplet size={16} /> : <Square size={16} />}
-      </button>
-      <button className="rail-btn" onClick={onNew} title="New connection (⌘N)">
+      {platform.isMac && (
+        <button
+          className="rail-btn"
+          onClick={toggleAppearance}
+          title={appearance === "glass" ? "Appearance: Glass (switch to Solid)" : "Appearance: Solid (switch to Glass)"}
+          aria-label="Toggle glass appearance"
+        >
+          {appearance === "glass" ? <Droplet size={16} /> : <Square size={16} />}
+        </button>
+      )}
+      <button className="rail-btn" onClick={onNew} title={keys("New connection (⌘N)")}>
         <Plus size={17} />
       </button>
       {menu && (

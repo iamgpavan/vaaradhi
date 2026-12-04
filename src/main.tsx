@@ -4,9 +4,11 @@ import "@fontsource-variable/inter";
 import App from "./App";
 import { applyAppearance, applyTheme, loadAppearance, loadTheme } from "./appearance";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { applyPlatformClass } from "./platform";
 import "./styles.css";
 import "./glass.css";
 
+applyPlatformClass();
 applyAppearance(loadAppearance());
 applyTheme(loadTheme());
 

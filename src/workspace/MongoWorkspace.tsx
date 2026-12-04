@@ -26,6 +26,7 @@ import { ExportAllButton, ExportStatus, useExport } from "../useExport";
 import type { Doc, FindResult, Schema, Target } from "./mongoTypes";
 import { DocsView, LayoutSwitch, type DocsEditing, type DocsLayout } from "./MongoDocsView";
 import { Aggregate, Indexes, SchemaView } from "./MongoTools";
+import { mod } from "../platform";
 
 // Loaded on first use, as in SQL connections.
 const DiagramDoc = lazy(() => import("../pg/diagram/DiagramDoc"));
@@ -356,7 +357,7 @@ export function Documents({
     // Only the visible tab saves: hidden connection tabs stay mounted.
     if (!count || !active) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey && e.key === "s") {
+      if (mod(e) && e.key === "s") {
         e.preventDefault();
         void save();
       }

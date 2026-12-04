@@ -5,6 +5,7 @@ import { columnKind, columnWidth, inferKind, MAX_COL, MIN_COL, shortType } from 
 import { api, asApiError } from "../api";
 import { ContextMenu, type MenuItem } from "../ContextMenu";
 import { copyText, toCsv, toJson, toMarkdown, toTsv } from "./copy";
+import { mod } from "../platform";
 
 export interface GridColumn {
   name: string;
@@ -155,8 +156,8 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
       ArrowLeft: () => moveTo(at.row, at.col - 1),
       PageDown: () => moveTo(at.row + page, at.col),
       PageUp: () => moveTo(at.row - page, at.col),
-      Home: () => (e.metaKey ? moveTo(0, 0) : moveTo(at.row, 0)),
-      End: () => (e.metaKey ? moveTo(rows.length - 1, columns.length - 1) : moveTo(at.row, columns.length - 1)),
+      Home: () => (mod(e) ? moveTo(0, 0) : moveTo(at.row, 0)),
+      End: () => (mod(e) ? moveTo(rows.length - 1, columns.length - 1) : moveTo(at.row, columns.length - 1)),
     };
     if (nav[e.key] && !e.altKey && !e.shiftKey) {
       e.preventDefault();
@@ -168,7 +169,7 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
       e.preventDefault();
       return onDeleteRow(selected);
     }
-    if (!(e.metaKey && e.key === "c")) return;
+    if (!(mod(e) && e.key === "c")) return;
     if (window.getSelection()?.toString()) return;
     e.preventDefault();
     if (cell && cell.row === selected) copy(rows[selected][cell.col] ?? "NULL", "cell");
