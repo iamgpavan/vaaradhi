@@ -37,14 +37,14 @@ describe("mongo edit model", () => {
 });
 
 describe("mongo editing UI", () => {
-  const mount = (readOnly = false, layout: "table" | "tree" = "table") => {
+  const mount = (readOnly = false, layout: "table" | "tree" = "table", extra: { active?: boolean; onDirtyChange?: (d: boolean) => void } = {}) => {
     const call = vi.fn(async (req: { op: string }) => {
       if (req.op === "find") return { documents: [{ _id: oid, name: "a", n: 1 }, { _id: 2, name: "b", tags: ["x"] }], total: 2, elapsedMs: 1 };
       if (req.op === "applyEdits") return { updated: 1, deleted: 0, inserted: 0, atomic: true };
       return [];
     });
     const client = { call, drafts: new Map(), cancel: vi.fn(), readOnly } as unknown as SessionClient;
-    const v = render(<Documents client={client} target={{ db: "app", collection: "loans" }} types={{}} layout={layout} />);
+    const v = render(<Documents client={client} target={{ db: "app", collection: "loans" }} types={{}} layout={layout} {...extra} />);
     const edits = () => call.mock.calls.map(([r]) => r as { op: string; edits?: unknown }).filter((r) => r.op === "applyEdits");
     return { v, edits };
   };
@@ -68,6 +68,21 @@ describe("mongo editing UI", () => {
     });
     expect(edits()).toEqual([{ op: "applyEdits", db: "app", collection: "loans", edits: [{ kind: "update", id: oid, set: { n: 7 }, unset: [], expect: { n: 1 }, missing: [] }] }]);
     expect(v.getByText(/Saved · 1 updated/)).toBeTruthy();
+  });
+
+  it("⌘S saves only in the visible tab and reports staged changes", async () => {
+    const dirty = vi.fn();
+    const { v, edits } = mount(false, "table", { active: false, onDirtyChange: dirty });
+    await waitFor(() => expect(v.container.querySelector(".dg-row")).toBeTruthy());
+    fireEvent.doubleClick(cell(v, 0, "n"));
+    const input = v.container.querySelector<HTMLInputElement>(".dg-input")!;
+    fireEvent.change(input, { target: { value: "7" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(dirty).toHaveBeenLastCalledWith(true);
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "s", metaKey: true });
+    });
+    expect(edits()).toEqual([]);
   });
 
   it("a wrong type is refused with a message instead of being staged", async () => {

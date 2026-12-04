@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Eye, FilePlus2, FileUp, Gauge, Loader2, Network, Pencil, Play, Plus, Search, SlidersHorizontal, Trash2, Undo2, X } from "lucide-react";
 import type { MenuItem } from "../ContextMenu";
@@ -54,8 +54,20 @@ type Target = { db: string; collection: string };
 /** What the main pane shows: one collection, or a server-wide view. */
 type View = { kind: "collection"; target: Target } | { kind: "overview" } | { kind: "diagram" };
 
-export function MongoWorkspace({ client }: { client: SessionClient; header?: React.ReactNode; active?: boolean }) {
-  const [view, setView] = useState<View>();
+export function MongoWorkspace({ client, active = true }: { client: SessionClient; header?: React.ReactNode; active?: boolean }) {
+  const [view, setViewNow] = useState<View>();
+  // Staged document edits in the open collection: switching away would drop them.
+  const [dirty, setDirty] = useState(false);
+  const { confirm, dialog } = useConfirm();
+  const leave = useCallback(
+    async (fn: () => void) => {
+      if (dirty && !(await confirm({ title: "Discard changes", message: "Discard unsaved document changes?", action: "Discard" }))) return;
+      setDirty(false);
+      fn();
+    },
+    [dirty, confirm],
+  );
+  const setView = (v: View) => void leave(() => setViewNow(v));
   const [treeFilter, setTreeFilter] = useState("");
   const pane = usePaneWidth(PANES.sidebar);
   const target = view?.kind === "collection" ? view.target : undefined;
@@ -94,24 +106,50 @@ export function MongoWorkspace({ client }: { client: SessionClient; header?: Rea
             <DiagramDoc client={client} onOpenTable={(db, collection) => setTarget({ db, collection })} />
           </Suspense>
         ) : target ? (
-          <CollectionView key={`${target.db}.${target.collection}`} client={client} target={target} />
+          <CollectionView key={`${target.db}.${target.collection}`} client={client} target={target} active={active} onDirtyChange={setDirty} leave={leave} />
         ) : (
           <div className="result-empty muted">Pick a collection</div>
         )}
       </section>
+      {dialog}
     </div>
   );
 }
 
-function CollectionView({ client, target }: { client: SessionClient; target: Target }) {
-  const [mode, setMode] = useState<"documents" | "aggregate" | "schema" | "indexes">("documents");
+function CollectionView({
+  client,
+  target,
+  active,
+  onDirtyChange,
+  leave,
+}: {
+  client: SessionClient;
+  target: Target;
+  active: boolean;
+  onDirtyChange: (dirty: boolean) => void;
+  /** Run `fn` after confirming that staged edits may be dropped. */
+  leave: (fn: () => void) => Promise<void>;
+}) {
+  const [mode, setModeNow] = useState<"documents" | "aggregate" | "schema" | "indexes">("documents");
+  // Leaving Documents unmounts it, and its staged edits with it.
+  const setMode = (m: typeof mode) => (m === mode ? undefined : void leave(() => setModeNow(m)));
   const [schema, setSchema] = useState<Schema>();
+  const [schemaError, setSchemaError] = useState<string>();
 
   useEffect(() => {
+    let live = true;
+    setSchemaError(undefined);
     client
       .call<Schema>({ op: "sampleSchema", ...target })
-      .then(setSchema)
-      .catch(() => setSchema({ sampled: 0, fields: [] }));
+      .then((s) => live && setSchema(s))
+      .catch((e) => {
+        if (!live) return;
+        setSchemaError(asApiError(e).message);
+        setSchema({ sampled: 0, fields: [] });
+      });
+    return () => {
+      live = false;
+    };
   }, [client, target]);
 
   // How documents are shown (find results and pipeline output), remembered for the session.
@@ -153,10 +191,10 @@ function CollectionView({ client, target }: { client: SessionClient; target: Tar
       {slot ? createPortal(header, slot) : <div className="doc-toolbar">{header}</div>}
       {mode === "documents" && (
         // Keyed per collection so its drafts (filter, sort, limit) are read for that collection, not carried over.
-        <Documents key={`${target.db}.${target.collection}`} client={client} target={target} schema={schema} types={types} layout={layout} onDocs={setShown} tools={tools} />
+        <Documents key={`${target.db}.${target.collection}`} client={client} target={target} schema={schema} types={types} layout={layout} onDocs={setShown} tools={tools} active={active} onDirtyChange={onDirtyChange} />
       )}
       {mode === "aggregate" && <Aggregate client={client} target={target} layout={layout} onDocs={setShown} tools={tools} />}
-      {mode === "schema" && <SchemaView schema={schema} />}
+      {mode === "schema" && <SchemaView schema={schema} error={schemaError} />}
       {mode === "indexes" && <Indexes client={client} target={target} />}
     </div>
   );
@@ -181,6 +219,19 @@ function DocsView({ docs, view, sort, onSort, editing, widths }: { docs: Doc[]; 
   const [selected, setSelected] = useState<number>();
   const [showRow, setShowRow] = useInspectorPref();
   const grid = useMemo(() => documentsToGrid(docs), [docs]);
+  // Stable card keys, so open/closed state stays with its document when new ones
+  // are staged at the top: `_id` where present (numbered if a pipeline repeats it).
+  const keys = useMemo(() => {
+    const seen = new Map<string, number>();
+    let fresh = 0;
+    return docs.map((d) => {
+      if (d._id === undefined) return `new:${fresh++}`;
+      const id = `id:${JSON.stringify(d._id)}`;
+      const n = seen.get(id) ?? 0;
+      seen.set(id, n + 1);
+      return n ? `${id}#${n}` : id;
+    });
+  }, [docs]);
   const name = (c: number) => grid.columns[c].name;
   const cellMenu = (r: number, c: number): MenuItem[] => {
     if (!editing) return [];
@@ -226,7 +277,7 @@ function DocsView({ docs, view, sort, onSort, editing, widths }: { docs: Doc[]; 
               const st = editing?.stateOf(i);
               return (
                 <DocCard
-                  key={i}
+                  key={keys[i]}
                   doc={d}
                   index={i}
                   mode={view === "json" ? "json" : "tree"}
@@ -291,6 +342,8 @@ export function Documents({
   layout = "table",
   onDocs,
   tools,
+  active = true,
+  onDirtyChange,
 }: {
   client: SessionClient;
   target: Target;
@@ -300,6 +353,9 @@ export function Documents({
   onDocs?: (docs: Doc[]) => void;
   /** Layout switch etc., shown at the end of the query bar. */
   tools?: ReactNode;
+  /** Whether this connection's tab is in front (hidden tabs stay mounted). */
+  active?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const at = `${target.db}.${target.collection}`;
   const [filter, setFilter] = useDraft(client, `mongo:filter:${at}`, "");
@@ -424,8 +480,16 @@ export function Documents({
     fn();
   };
 
+  const dirtyRef = useRef(onDirtyChange);
+  dirtyRef.current = onDirtyChange;
   useEffect(() => {
-    if (!count) return;
+    dirtyRef.current?.(count > 0);
+  }, [count]);
+  useEffect(() => () => dirtyRef.current?.(false), []);
+
+  useEffect(() => {
+    // Only the visible tab saves: hidden connection tabs stay mounted.
+    if (!count || !active) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey && e.key === "s") {
         e.preventDefault();
@@ -745,7 +809,8 @@ function Aggregate({ client, target, layout, onDocs, tools }: { client: SessionC
   );
 }
 
-function SchemaView({ schema }: { schema?: Schema }) {
+function SchemaView({ schema, error }: { schema?: Schema; error?: string }) {
+  if (error) return <div className="status error page-inset">Could not sample documents: {error}</div>;
   if (!schema)
     return (
       <Loading label="Sampling documents…" />
