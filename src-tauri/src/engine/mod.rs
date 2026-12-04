@@ -97,20 +97,43 @@ pub fn conn_err(context: &str, e: impl std::fmt::Display) -> AppError {
     AppError::Connection(format!("{context}: {e}"))
 }
 
-/// Defence in depth: never let a secret echo back through a driver error.
+/// Defence in depth: never let a secret echo back through a driver error. Every
+/// message-carrying variant is cleaned, and each secret is also matched in its
+/// URL-encoded form (connection strings echo it that way).
 pub fn scrub(e: AppError, s: &Secrets) -> AppError {
-    let AppError::Connection(mut msg) = e else {
-        return e;
-    };
-    for secret in [&s.db_password, &s.ssh.password, &s.ssh.key_passphrase]
-        .into_iter()
-        .flatten()
-    {
-        if !secret.is_empty() {
+    let clean = |mut msg: String| {
+        for secret in [&s.db_password, &s.ssh.password, &s.ssh.key_passphrase]
+            .into_iter()
+            .flatten()
+            .filter(|secret| !secret.is_empty())
+        {
             msg = msg.replace(secret.as_str(), "••••");
+            let encoded = url_encode(secret);
+            if encoded != secret.as_str() {
+                msg = msg.replace(&encoded, "••••");
+            }
         }
+        msg
+    };
+    match e {
+        AppError::Connection(m) => AppError::Connection(clean(m)),
+        AppError::Ssh(m) => AppError::Ssh(clean(m)),
+        AppError::Disconnected(m) => AppError::Disconnected(clean(m)),
+        e => e,
     }
-    AppError::Connection(msg)
+}
+
+/// Percent-encode everything but RFC 3986 unreserved characters, as URL
+/// userinfo encoders do.
+fn url_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            b => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 pub fn clip(mut s: String) -> String {
@@ -142,5 +165,31 @@ pub fn client_tls(mode: TlsMode) -> rustls::ClientConfig {
     match mode {
         TlsMode::VerifyFull => tls::verified(),
         _ => tls::unverified(),
+    }
+}
+
+#[cfg(test)]
+mod scrub_tests {
+    use super::*;
+    use zeroize::Zeroizing;
+
+    #[test]
+    fn scrubs_every_message_variant_and_url_encoded_secrets() {
+        let s = Secrets {
+            db_password: Some(Zeroizing::new("p@ss w/rd".into())),
+            ssh: crate::tunnel::SshSecrets {
+                password: None,
+                key_passphrase: None,
+            },
+        };
+        for e in [
+            AppError::Connection("auth failed for p@ss w/rd".into()),
+            AppError::Ssh("bad p@ss w/rd".into()),
+            AppError::Disconnected("mongodb://u:p%40ss%20w%2Frd@h closed".into()),
+        ] {
+            let msg = scrub(e, &s).to_string();
+            assert!(!msg.contains("p@ss") && !msg.contains("p%40ss"), "{msg}");
+            assert!(msg.contains("••••"), "{msg}");
+        }
     }
 }
