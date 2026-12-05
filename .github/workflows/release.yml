@@ -81,11 +81,12 @@ jobs:
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
   build:
+    name: build (${{ matrix.name }})
     needs: [supply-chain, draft]
     # `draft` is skipped on a dry run; build anyway.
     if: ${{ !cancelled() && needs.supply-chain.result == 'success' && needs.draft.result != 'failure' }}
     strategy:
-      fail-fast: true
+      fail-fast: false # a dry run should show every OS that breaks
       matrix:
         include:
           - os: macos-latest

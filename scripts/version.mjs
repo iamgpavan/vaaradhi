@@ -34,7 +34,8 @@ const sources = {
 };
 
 const arg = process.argv[2];
-const read = (p) => readFileSync(file(p), "utf8");
+// Windows checkouts may have CRLF line endings; the patterns below expect LF.
+const read = (p) => readFileSync(file(p), "utf8").replace(/\r\n/g, "\n");
 const found = Object.fromEntries(Object.entries(sources).map(([p, s]) => [p, s.get(read(p))]));
 
 if (arg === "--check") {
