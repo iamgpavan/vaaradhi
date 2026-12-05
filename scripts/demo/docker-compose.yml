@@ -1,0 +1,43 @@
+# Demo servers with made-up data, for screenshots, recordings and trying the app.
+# Ports differ from default local servers and from the security lab, and listen on
+# 127.0.0.1 only, so nothing here touches databases you already run.
+name: vaaradhi-demo
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: demo
+      POSTGRES_PASSWORD: DemoOnly-pg-2026
+      POSTGRES_DB: bookshop
+    volumes: ["./seed/postgres.sql:/docker-entrypoint-initdb.d/10-seed.sql:ro"]
+    ports: ["127.0.0.1:25432:5432"]
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: DemoOnly-my-2026
+      MYSQL_DATABASE: warehouse
+    volumes: ["./seed/mysql.sql:/docker-entrypoint-initdb.d/10-seed.sql:ro"]
+    ports: ["127.0.0.1:23306:3306"]
+
+  redis:
+    image: redis:8
+    command: ["redis-server", "--requirepass", "DemoOnly-rd-2026", "--notify-keyspace-events", "KEA"]
+    ports: ["127.0.0.1:26379:6379"]
+
+  redis-seed:
+    image: redis:8
+    depends_on: [redis]
+    volumes: ["./seed/redis.sh:/seed.sh:ro"]
+    entrypoint: ["sh", "/seed.sh"]
+    restart: "no"
+
+  mongo:
+    image: mongo:8
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: demo
+      MONGO_INITDB_ROOT_PASSWORD: DemoOnly-mg-2026
+      MONGO_INITDB_DATABASE: catalog
+    volumes: ["./seed/mongo.js:/docker-entrypoint-initdb.d/10-seed.js:ro"]
+    ports: ["127.0.0.1:27018:27017"]

@@ -1,3 +1,4 @@
+mod app_id;
 mod auth;
 mod commands;
 #[cfg(test)]
@@ -44,6 +45,7 @@ pub fn run() {
     tls::install_default_provider();
     tauri::Builder::default()
         .setup(|app| {
+            app_id::set(&app.config().identifier);
             let data_dir = app.path().app_data_dir()?;
             let store = ProfileStore::new(&data_dir)?;
             app.manage(AppState {

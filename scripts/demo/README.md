@@ -1,0 +1,39 @@
+# Demo
+
+Made-up data and an isolated app build for screenshots, recordings and trying Vaaradhi
+without touching your own connections.
+
+The demo build uses the identifier `com.vaaradhi.demo`, so it has its own data folder
+(`~/Library/Application Support/com.vaaradhi.demo`) and its own Keychain service. Your
+installed app (`com.vaaradhi.app`) and its profiles are never read.
+
+## Run
+
+```bash
+cd scripts/demo
+docker compose up -d                                              # seeded servers
+cd ../.. && npm run tauri dev -- --config src-tauri/tauri.demo.conf.json
+```
+
+## Servers
+
+| Engine | Address | User | Password | Database |
+|---|---|---|---|---|
+| PostgreSQL 17 | `127.0.0.1:25432` | `demo` | `DemoOnly-pg-2026` | `bookshop` |
+| MySQL 8.4 | `127.0.0.1:23306` | `root` | `DemoOnly-my-2026` | `warehouse` |
+| Redis 8 | `127.0.0.1:26379` | (none) | `DemoOnly-rd-2026` | 0 |
+| MongoDB 8 | `127.0.0.1:27018` | `demo` | `DemoOnly-mg-2026` | `catalog` |
+
+All data is fictional: a bookshop with 1,500 customers, 12,000 orders and 3,000
+reviews (PostgreSQL), warehouse stock (MySQL), sessions, carts, a leaderboard and an
+order event stream (Redis), and a product catalogue (MongoDB). Emails use
+`example.com`. The passwords exist only in these throwaway containers.
+
+## Reset
+
+```bash
+scripts/demo/reset.sh
+```
+
+Stops the containers, deletes their volumes, the demo data folder and the demo
+Keychain items.
