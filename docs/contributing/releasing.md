@@ -2,22 +2,24 @@
 
 ## Cut a release
 
-1. Set the version everywhere (package.json, Cargo.toml, Cargo.lock, tauri.conf.json):
+1. Move the `## [Unreleased]` entries in [`CHANGELOG.md`](https://github.com/iamgpavan/vaaradhi/blob/main/CHANGELOG.md) under a new `## [<version>] - <date>` heading, and add its compare link at the bottom. The release notes are cut from this entry.
+2. Set the version everywhere (package.json, Cargo.toml, Cargo.lock, tauri.conf.json):
    ```bash
    node scripts/version.mjs 0.1.0-beta.1
    ```
    CI fails if these ever disagree, and the release fails if the tag does not match.
-2. Commit, then tag and push:
+3. Commit, then tag and push:
    ```bash
    git tag v0.1.0-beta.1 && git push origin v0.1.0-beta.1
    ```
-3. The **Release** workflow runs cargo-deny, `npm audit` and the tests, builds a universal
-   `.dmg` and attaches it to a **draft** GitHub release, together with `SHA256SUMS` and
+4. The **Release** workflow runs cargo-deny, `npm audit` and the tests, builds the installers
+   (a universal macOS `.dmg`, Windows `.msi` and setup `.exe`, Linux `.deb`, `.rpm` and
+   `.AppImage`) and attaches them to one **draft** GitHub release, together with `SHA256SUMS` and
    CycloneDX SBOMs (`npm.cdx.json`, `rust.cdx.json`). Signed builds are verified before
    that: code signature, hardened runtime, no `get-task-allow`, Gatekeeper and the
-   notarisation ticket. On a public repository the `.dmg` also gets a build provenance
-   attestation. Review the draft, add notes, then publish.
-4. Publishing runs the **Publish** workflow: it checks `SHA256SUMS`, copies the release to
+   notarisation ticket. On a public repository every installer also gets a build provenance
+   attestation. Review the draft, paste the changelog entry as its notes, then publish.
+5. Publishing runs the **Publish** workflow: it checks `SHA256SUMS`, copies the release to
    the public [iamgpavan/vaaradhi-releases](https://github.com/iamgpavan/vaaradhi-releases)
    repo, and updates the cask in
    [iamgpavan/homebrew-vaaradhi](https://github.com/iamgpavan/homebrew-vaaradhi).

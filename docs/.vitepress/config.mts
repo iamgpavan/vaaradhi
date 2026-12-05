@@ -17,6 +17,7 @@ export default defineConfig({
       { text: "Guide", link: "/guide/install" },
       { text: "Security", link: "/security/" },
       { text: "Contributing", link: "/contributing/" },
+      { text: "Changelog", link: `${repo}/blob/main/CHANGELOG.md` },
       { text: "Download", link: `${repo}-releases/releases` },
     ],
     sidebar: {
