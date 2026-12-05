@@ -1,0 +1,38 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1280px;height:640px;overflow:hidden}
+body{font-family:-apple-system,"SF Pro Display","Helvetica Neue",sans-serif;color:#fff;
+ background:radial-gradient(900px 520px at 85% 10%,rgba(124,108,240,.38),transparent 60%),
+ radial-gradient(700px 500px at 0% 100%,rgba(56,189,248,.16),transparent 60%),#0b0b12;position:relative}
+.grid{position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);background-size:40px 40px;mask-image:radial-gradient(800px 500px at 30% 40%,#000,transparent)}
+.left{position:absolute;left:72px;top:96px;width:520px}
+.brand{display:flex;align-items:center;gap:18px}
+.brand img{width:76px;height:76px;border-radius:18px;box-shadow:0 10px 40px rgba(124,108,240,.45)}
+h1{font-size:64px;font-weight:700;letter-spacing:-1.5px}
+.te{font-size:20px;color:#a9a6c9;margin-top:4px;letter-spacing:.3px}
+.tag{font-size:30px;line-height:1.25;font-weight:600;margin-top:40px;letter-spacing:-.4px}
+.tag span{background:linear-gradient(90deg,#a89bff,#6fd3ff);-webkit-background-clip:text;color:transparent}
+.sub{font-size:18px;color:#b9b7cf;margin-top:16px;line-height:1.5}
+.pills{display:flex;flex-wrap:wrap;gap:10px;margin-top:34px;width:500px}
+.pill{font-size:15px;font-weight:600;padding:8px 14px;border-radius:999px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12)}
+.pill i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;vertical-align:1px}
+.shot{position:absolute;left:640px;top:92px;width:820px;border-radius:14px;overflow:hidden;
+ box-shadow:0 40px 90px rgba(0,0,0,.6),0 0 0 1px rgba(255,255,255,.12);transform:perspective(1600px) rotateY(-9deg) rotateX(3deg);transform-origin:left center}
+.shot img{display:block;width:100%}
+.os{position:absolute;left:72px;bottom:44px;font-size:15px;color:#8d8aa8;letter-spacing:.4px}
+</style></head><body><div class="grid"></div>
+<div class="left">
+ <div class="brand"><img src="../../../docs/public/logo.png"><div><h1>Vaaradhi</h1><div class="te">వారధి · a bridge to your databases</div></div></div>
+ <div class="tag">The database client that <span>keeps production safe.</span></div>
+ <div class="sub">Passwords in your system keychain. Production read-only.<br>No telemetry. Free and open source.</div>
+ <div class="pills">
+  <div class="pill"><i style="background:#6b9bd8"></i>PostgreSQL</div>
+  <div class="pill"><i style="background:#f0a04b"></i>MySQL / MariaDB</div>
+  <div class="pill"><i style="background:#7fc8f8"></i>SQLite</div>
+  <div class="pill"><i style="background:#ef5b5b"></i>Redis</div>
+  <div class="pill"><i style="background:#4fbf7a"></i>MongoDB</div>
+ </div>
+</div>
+<div class="shot"><img src="../../../docs/public/screenshots/postgres-query.png"></div>
+<div class="os">macOS · Windows · Linux &nbsp;·&nbsp; SSH tunnels built in</div>
+</body></html>
