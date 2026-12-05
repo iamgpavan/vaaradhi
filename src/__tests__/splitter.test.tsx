@@ -26,23 +26,23 @@ describe("pane splitter", () => {
     const view = render(<Harness />);
     const sep = view.getByRole("separator");
     const width = () => (view.getByTestId("box") as HTMLElement).style.gridTemplateColumns;
-    expect(width()).toBe("300px minmax(0, 1fr)");
+    expect(width()).toMatch(/^300px minmax\(0(px)?, 1fr\)$/);
 
     fireEvent.keyDown(sep, { key: "ArrowRight" });
-    expect(width()).toBe("316px minmax(0, 1fr)");
+    expect(width()).toMatch(/^316px minmax\(0(px)?, 1fr\)$/);
     fireEvent.keyDown(sep, { key: "ArrowRight", shiftKey: true });
     fireEvent.keyDown(sep, { key: "ArrowRight", shiftKey: true });
-    expect(width()).toBe("400px minmax(0, 1fr)"); // clamped to max
+    expect(width()).toMatch(/^400px minmax\(0(px)?, 1fr\)$/); // clamped to max
     expect(localStorage.getItem("vaaradhi.pane.test")).toBe("400");
 
     // A fresh mount starts from the remembered width.
     cleanup();
     const again = render(<Harness />);
-    expect((again.getByTestId("box") as HTMLElement).style.gridTemplateColumns).toBe("400px minmax(0, 1fr)");
+    expect((again.getByTestId("box") as HTMLElement).style.gridTemplateColumns).toMatch(/^400px minmax\(0(px)?, 1fr\)$/);
     act(() => {
       fireEvent.doubleClick(again.getByRole("separator"));
     });
-    expect((again.getByTestId("box") as HTMLElement).style.gridTemplateColumns).toBe("300px minmax(0, 1fr)");
+    expect((again.getByTestId("box") as HTMLElement).style.gridTemplateColumns).toMatch(/^300px minmax\(0(px)?, 1fr\)$/);
   });
 
   it("follows a pointer drag and commits on release", () => {
@@ -51,7 +51,7 @@ describe("pane splitter", () => {
     fireEvent.pointerDown(sep, { button: 0, clientX: 100, pointerId: 1 });
     expect(document.body.classList.contains("resizing")).toBe(true);
     fireEvent.pointerMove(sep, { clientX: 150, pointerId: 1 });
-    expect((view.getByTestId("box") as HTMLElement).style.gridTemplateColumns).toBe("350px minmax(0, 1fr)");
+    expect((view.getByTestId("box") as HTMLElement).style.gridTemplateColumns).toMatch(/^350px minmax\(0(px)?, 1fr\)$/);
     fireEvent.pointerUp(sep, { clientX: 150, pointerId: 1 });
     expect(document.body.classList.contains("resizing")).toBe(false);
     expect(localStorage.getItem("vaaradhi.pane.test")).toBe("350");

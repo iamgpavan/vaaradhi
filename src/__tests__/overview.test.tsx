@@ -55,7 +55,7 @@ describe("overview", () => {
     const bars = root.querySelectorAll<HTMLElement>(".hbars-bar");
     expect(bars).toHaveLength(2);
     expect(bars[0].style.width).toBe("100%");
-    expect(bars[1].style.width).toBe(`${(1024 / 3072) * 100}%`);
+    expect(parseFloat(bars[1].style.width)).toBeCloseTo((1024 / 3072) * 100, 3);
     expect(bars[1].querySelectorAll(".hbars-seg")).toHaveLength(1);
     expect(bars[0].querySelector(".hbars-seg")!.getAttribute("title")).toBe("public.orders · Data: 2.0 KB");
 
