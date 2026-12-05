@@ -363,7 +363,12 @@ mod tests {
     #[ignore]
     async fn live_check_reaches_github() {
         crate::tls::install_default_provider();
-        let c = check().await.unwrap();
+        let c = match check().await {
+            // Shared CI runners often exhaust GitHub's unauthenticated rate limit:
+            // the request did reach GitHub, which is all this test is for.
+            Err(AppError::Connection(m)) if m.contains("rate limit") => return,
+            other => other.unwrap(),
+        };
         assert_eq!(c.current, CURRENT);
     }
 }
