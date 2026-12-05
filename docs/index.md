@@ -31,7 +31,7 @@ features:
 ---
 
 <div class="demo">
-  <video src="/demo/vaaradhi-demo.mp4" poster="/screenshots/postgres-query.png" controls muted playsinline preload="none" width="1440" height="880"></video>
+  <video src="/demo/vaaradhi-demo.mp4" poster="/screenshots/postgres-query.png" controls playsinline preload="none" width="1440" height="880"></video>
 </div>
 
 *Vaaradhi* is Telugu (వారధి) for **bridge**. The app is in beta (v0.1). The demo above uses made-up data from the [demo servers](/contributing/#demo-servers).
