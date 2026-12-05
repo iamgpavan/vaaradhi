@@ -167,7 +167,7 @@ mod tests {
                 "-NoProfile",
                 "-Command",
                 &format!(
-                    "$c = New-Object Net.Sockets.TcpClient('127.0.0.1', {}); Start-Sleep 10",
+                    "$c = New-Object Net.Sockets.TcpClient('127.0.0.1', {}); Start-Sleep 60",
                     addr.port()
                 ),
             ])
@@ -175,7 +175,8 @@ mod tests {
             .spawn()
             .expect("powershell is available on Windows");
         let (_server, peer) =
-            tokio::time::timeout(std::time::Duration::from_secs(5), listener.accept())
+            // PowerShell can take well over 5 s to start on a cold CI runner.
+            tokio::time::timeout(std::time::Duration::from_secs(60), listener.accept())
                 .await
                 .unwrap()
                 .unwrap();

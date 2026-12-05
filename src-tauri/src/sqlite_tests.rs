@@ -539,7 +539,8 @@ async fn sqlite_exports_every_row_read_only() {
     assert_eq!(r["truncated"], true);
     let r = call(&tx, q("select n from big", false)).await.unwrap();
     assert_eq!(r["rows"].as_array().unwrap().len(), 1000);
-    std::fs::remove_file(path).unwrap();
+    // Best effort: Windows keeps the file locked until the worker closes it.
+    let _ = std::fs::remove_file(path);
 }
 
 #[tokio::test]
@@ -583,7 +584,8 @@ async fn sqlite_query_parameters_are_bound() {
 
     let err = call(&tx, run("select :a", json!([]))).await.unwrap_err();
     assert!(err.to_string().contains("no value"), "{err}");
-    std::fs::remove_file(path).unwrap();
+    // Best effort: Windows keeps the file locked until the worker closes it.
+    let _ = std::fs::remove_file(path);
 }
 
 /// Send an import op with a file; returns the reply.
@@ -699,7 +701,8 @@ async fn sqlite_import_is_all_or_nothing() {
         .await
         .unwrap_err();
     assert!(err.to_string().to_lowercase().contains("readonly"), "{err}");
-    std::fs::remove_file(path).unwrap();
+    // Best effort: Windows keeps the file locked until the worker closes it.
+    let _ = std::fs::remove_file(path);
 }
 
 #[tokio::test]
