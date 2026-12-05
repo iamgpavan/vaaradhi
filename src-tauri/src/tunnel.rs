@@ -565,11 +565,7 @@ async fn authenticate(
                 .success()
         }
         SshAuth::Agent => {
-            let mut agent = keys::agent::client::AgentClient::connect_env()
-                .await
-                .map_err(|_| {
-                    AppError::Ssh("SSH agent not available (is SSH_AUTH_SOCK set?)".into())
-                })?;
+            let mut agent = connect_agent().await?;
             let identities = agent
                 .request_identities()
                 .await
@@ -594,6 +590,47 @@ async fn authenticate(
     } else {
         Err(AppError::Ssh("SSH authentication failed".into()))
     }
+}
+
+type Agent = keys::agent::client::AgentClient<
+    Box<dyn keys::agent::client::AgentStream + Send + Unpin + 'static>,
+>;
+
+/// The user's SSH agent: `SSH_AUTH_SOCK` on Unix.
+#[cfg(unix)]
+async fn connect_agent() -> Result<Agent, AppError> {
+    keys::agent::client::AgentClient::connect_env()
+        .await
+        .map(|a| a.dynamic())
+        .map_err(|_| AppError::Ssh("SSH agent not available (is SSH_AUTH_SOCK set?)".into()))
+}
+
+/// The user's SSH agent on Windows: the pipe named by `SSH_AUTH_SOCK`, else the
+/// Windows OpenSSH agent pipe, else Pageant.
+#[cfg(windows)]
+async fn connect_agent() -> Result<Agent, AppError> {
+    use keys::agent::client::AgentClient;
+    let pipe =
+        std::env::var_os("SSH_AUTH_SOCK").unwrap_or_else(|| r"\\.\pipe\openssh-ssh-agent".into());
+    if let Ok(a) = AgentClient::connect_named_pipe(&pipe).await {
+        return Ok(a.dynamic());
+    }
+    AgentClient::connect_pageant()
+        .await
+        .map(|a| a.dynamic())
+        .map_err(|_| {
+            AppError::Ssh(
+                "SSH agent not available (start the OpenSSH Authentication Agent service or Pageant)"
+                    .into(),
+            )
+        })
+}
+
+#[cfg(not(any(unix, windows)))]
+async fn connect_agent() -> Result<Agent, AppError> {
+    Err(AppError::Ssh(
+        "SSH agent not supported on this system".into(),
+    ))
 }
 
 fn ssh_err(e: russh::Error) -> AppError {

@@ -57,6 +57,7 @@ block2 = "0.6"
 # Windows: Credential Manager, Windows Hello, loopback owner lookup, console for the CLI.
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
+windows-future = "0.3"
 windows = { version = "0.62", features = [
   "Foundation",
   "Security_Credentials_UI",

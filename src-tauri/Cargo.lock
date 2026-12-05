@@ -6711,6 +6711,7 @@ dependencies = [
  "webpki-roots",
  "window-vibrancy",
  "windows",
+ "windows-future",
  "zeroize",
 ]
 

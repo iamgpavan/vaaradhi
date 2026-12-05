@@ -81,11 +81,11 @@ pub fn available() -> bool {
 /// Windows Hello (face, fingerprint or PIN), shown in front of the app window.
 #[cfg(windows)]
 pub fn authenticate_blocking(reason: &str) -> AppResult<()> {
-    use windows::Foundation::{AsyncStatus, IAsyncOperation};
     use windows::Security::Credentials::UI::{UserConsentVerificationResult, UserConsentVerifier};
     use windows::Win32::System::WinRT::IUserConsentVerifierInterop;
     use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
     use windows::core::{HSTRING, factory};
+    use windows_future::{AsyncStatus, IAsyncOperation};
 
     if !available() {
         return Err(unavailable());
@@ -123,10 +123,10 @@ pub fn authenticate_blocking(reason: &str) -> AppResult<()> {
 /// True when Windows Hello is set up on this PC.
 #[cfg(windows)]
 pub fn available() -> bool {
-    use windows::Foundation::AsyncStatus;
     use windows::Security::Credentials::UI::{
         UserConsentVerifier, UserConsentVerifierAvailability,
     };
+    use windows_future::AsyncStatus;
     let Ok(op) = UserConsentVerifier::CheckAvailabilityAsync() else {
         return false;
     };
