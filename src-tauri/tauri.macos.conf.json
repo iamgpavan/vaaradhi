@@ -18,5 +18,11 @@
         }
       }
     ]
+  },
+  "bundle": {
+    "targets": [
+      "app",
+      "dmg"
+    ]
   }
 }
