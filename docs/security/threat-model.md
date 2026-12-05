@@ -4,7 +4,7 @@
 
 | Asset | Where it lives |
 |---|---|
-| DB / SSH passwords, key passphrases | macOS Keychain only |
+| DB / SSH passwords, key passphrases | System secret store only (macOS Keychain, Windows Credential Manager, Secret Service on Linux) |
 | SSH private keys | User's own files (e.g. `~/.ssh`); Vaaradhi stores only the path |
 | Connection metadata | `~/Library/Application Support/com.vaaradhi.app/profiles.json` (0600) |
 | Query results | Memory only; never persisted unless the user exports |

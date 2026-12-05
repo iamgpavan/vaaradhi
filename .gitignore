@@ -39,3 +39,7 @@ id_ed25519*
 # Local screenshots (may contain hostnames/data)
 /screenshots/
 .vitest/
+
+# Docs site build output
+docs/.vitepress/dist
+docs/.vitepress/cache

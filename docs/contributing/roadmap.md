@@ -40,4 +40,4 @@ Each milestone ships independently with tests; the app stays usable throughout.
 - **Capability-driven UI:** engines declare what they support; adding an engine never forks the UI.
 - **Disposable sessions:** a dead connection is replaced, never patched; writes are never auto-retried.
 - **Filters are data, not strings:** one filter model, translated per engine with bound parameters.
-- **Security first:** see [SECURITY.md](../SECURITY.md) and [THREAT_MODEL.md](THREAT_MODEL.md).
+- **Security first:** see the [security model](../security/) and the [threat model](../security/threat-model).

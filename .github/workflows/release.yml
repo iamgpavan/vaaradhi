@@ -67,7 +67,7 @@ jobs:
             prerelease="--prerelease"
           fi
           case "$TAG" in *-*) prerelease="--prerelease" ;; esac
-          notes="${notes}Windows installers are not code-signed yet: SmartScreen warns on first run. See docs/INSTALL.md to verify the download (SHA256SUMS, \`gh attestation verify\`) and for the security model."
+          notes="${notes}Windows installers are not code-signed yet: SmartScreen warns on first run. See https://iamgpavan.github.io/vaaradhi/guide/install to verify the download (SHA256SUMS, \`gh attestation verify\`) and for the security model."
           # A re-run finds the draft it made the first time.
           id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
             --jq ".[] | select(.tag_name == \"$TAG\" and .draft) | .id" | head -n1)

@@ -47,3 +47,15 @@ permission for the terminal, and the five demo connections created in the app
 1440x880 window; the script sets that size. Check every frame before publishing.
 
 The screenshots and video in `docs/public/` come from this setup.
+
+### Music
+
+The video's background track is original: `record/music.py` synthesizes every sound
+(no samples, loops or recordings), so it carries no third-party copyright. Rebuild and
+add it to a new recording:
+
+```bash
+python3 scripts/demo/record/music.py /tmp/music.wav
+ffmpeg -i /tmp/music.wav -af "aecho=0.8:0.6:90|180:0.22|0.14,highpass=f=30,lowpass=f=9000,acompressor=threshold=-18dB:ratio=2.5:attack=10:release=200,afade=t=in:d=1.2,afade=t=out:st=55:d=3.5,loudnorm=I=-18:TP=-1.5" -c:a aac -b:a 192k /tmp/music.m4a
+ffmpeg -i video.mp4 -i /tmp/music.m4a -map 0:v -map 1:a -c copy -shortest out.mp4
+```

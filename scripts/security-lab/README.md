@@ -30,7 +30,7 @@ npm run tauri dev          # from the repo root, in another terminal
 | 7 | MySQL read-only profile: run `/*!SET SESSION TRANSACTION READ WRITE*/` | Refused: executable comments are not allowed |
 | 8 | Leave the prod session untouched for 15 minutes (or note the time and come back) | Backend closes it; the next action reconnects (with Touch ID if more than 5 minutes passed) |
 | 9 | Quit Vaaradhi, then `./checks.sh` | All PASS: files 0600/0700, no `LabCanary-` in app data, WebKit storage, caches or the unified log |
-| 10 | Memory (optional, needs a dev build and SIP allowing debugging): after disconnecting, `lldb -p $(pgrep -x vaaradhi)`, then `process save-core /tmp/v.core`; `strings /tmp/v.core \| grep LabCanary-` | Ideally none. MongoDB/MySQL driver copies are a documented, accepted limitation (THREAT_MODEL.md); record what you see |
+| 10 | Memory (optional, needs a dev build and SIP allowing debugging): after disconnecting, `lldb -p $(pgrep -x vaaradhi)`, then `process save-core /tmp/v.core`; `strings /tmp/v.core \| grep LabCanary-` | Ideally none. MongoDB/MySQL driver copies are a documented, accepted limitation (docs/security/threat-model.md); record what you see |
 
 Record results in `docs/SECURITY_REVIEW_2026-11.md` (lab table).
 
