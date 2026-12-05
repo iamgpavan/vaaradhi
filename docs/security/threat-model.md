@@ -11,6 +11,8 @@
 
 ## Threats and mitigations
 
+"Touch ID" below stands for the owner check on each system: Touch ID or the login password on macOS, Windows Hello on Windows, the user's password through polkit on Linux. "Keychain" stands for the system secret store: the macOS Keychain, Windows Credential Manager, or the Secret Service on Linux. Where no owner check is available, production connections are refused.
+
 | Threat | Mitigation |
 |---|---|
 | Malicious content in query results (XSS into webview) | React escaping, no `dangerouslySetInnerHTML`, strict CSP, no remote origins |
@@ -26,7 +28,7 @@
 | SQL injection via table filters | Values are bound parameters; columns validated against the catalog and quoted; table browsing always runs in `BEGIN READ ONLY` |
 | Injection or wrong-row writes via grid edits (`applyEdits`) | The UI sends column names and text values, never SQL. Columns are validated against the catalog and quoted; values are bound (cast to the column type on Postgres), NULL is the only literal. Rows are addressed only by the full primary key read from the catalog (tables without one cannot be edited). A batch runs in one transaction and every update/delete must match exactly one row, or nothing is saved. Read-only and locked production sessions are refused in the backend; saves are never retried automatically after a reconnect. The UI blocks values clipped for display and binary columns, which would not round-trip |
 | Session state set from a query tab (Postgres `search_path`) | Schema names must exist in `pg_namespace`, are quoted, and passed as one bound value to `set_config`; nothing else about the session can be changed this way |
-| Raw `WHERE` / ad-hoc SQL on read-only connections | Single prepared statement (no smuggled statements) inside a read-only transaction; writes are rejected by Postgres. Side-effecting functions that are not writes (e.g. `pg_terminate_backend`) are limited only by the DB user's privileges — use least-privilege users for prod |
+| Raw `WHERE` / ad-hoc SQL on read-only connections | Single prepared statement (no smuggled statements) inside a read-only transaction; writes are rejected by Postgres. Side-effecting functions that are not writes (e.g. `pg_terminate_backend`) are limited only by the DB user's privileges, so use least-privilege users for production |
 | Writes through Mongo aggregation | `$out` / `$merge` rejected anywhere in the pipeline (including nested `$facet` / `$lookup`) before it is sent |
 | Mongo document edits (`applyEdits`) | Writable sessions only (read-only and locked production sessions are refused in the backend). No free-form commands: the UI sends an `_id`, top-level field paths and extended-JSON values; paths with `$` segments, empty segments or `_id` are refused. Updates compare-and-set on the loaded values of the changed fields, so concurrent changes are reported, not overwritten. Batches are one transaction on replica sets / Atlas / sharded clusters; on standalone servers they stop at the first failure and report what was saved. Never retried automatically after a reconnect |
 | Redis edits from the key view (`redisEdit`) | Writable sessions only (read-only and locked production sessions are refused in the backend). Structured actions on one key; values are sent as bulk strings, never as command text. Each change is `WATCH`, an exact-bytes check of the value the user saw, then `MULTI … EXEC`, so concurrent changes and values the UI only showed shortened or as lossy text are never overwritten. Rename never replaces an existing key (`RENAMENX`); create refuses existing keys; deletes and renames ask first. Never retried automatically after a reconnect |
@@ -41,9 +43,11 @@
 | Accidental write / DROP on production | Prod forced read-only. "Unlock writes" is per session: a fresh Touch ID / password check (never reused) opens a separate writable session that the backend closes after 15 minutes, after which the UI reconnects read-only. Unlock prompts are limited to 5 per minute; the destructive-statement guard still applies while unlocked |
 | Malicious dependency | Lockfiles, cargo/npm audit in CI and as a gate before release signing, Dependabot, minimal dependency set |
 | Shipped protections loosened by a later change (Web Inspector in release, weaker CSP, new webview permissions) | `release_guard.rs` pins them: no `devtools` feature (release builds have no Web Inspector), the exact release CSP with no `unsafe-*`, wildcards, `blob:` or remote origins, `freezePrototype` on, no global `__TAURI__`, no asset protocol or remote IPC, hardened runtime on, one capability file with exactly two window permissions. CI and the release workflow run these tests before building, so a change fails until the guard is updated in the same review |
-| Another local user reads profiles | 0700 dir / 0600 file permissions |
-| Stolen laptop / someone at an unlocked Mac | FileVault + Keychain lock; production secrets are read only after Touch ID (or the login password), reused for 5 minutes; production sessions close after 15 idle minutes in the backend |
+| Another local user reads profiles | 0700 dir / 0600 file permissions on macOS and Linux; on Windows the data folder sits under `%APPDATA%`, whose inherited ACL admits only the user, SYSTEM and Administrators |
+| Stolen laptop / someone at an unlocked computer | Disk encryption (FileVault, BitLocker, LUKS) and the secret store's own lock; production secrets are read only after Touch ID (or the login password), reused for 5 minutes; production sessions close after 15 idle minutes in the backend |
 
 ## Out of scope
 
-- An attacker with code execution as the same macOS user (they can read the Keychain via prompts and the user's SSH keys).
+- An attacker with code execution as the same user. They can read the user's SSH keys, and the secret store: through prompts on macOS, and without a prompt on Windows Credential Manager and an unlocked Secret Service collection on Linux.
+- An administrator or root on the same computer.
+- The Linux AppImage cannot install the polkit policy, so it refuses production connections unless the policy is already installed; that is a missing feature, not a bypass.
