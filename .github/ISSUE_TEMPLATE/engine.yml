@@ -1,0 +1,21 @@
+name: New database engine
+description: Propose support for another database.
+labels: [engine]
+body:
+  - type: input
+    id: engine
+    attributes:
+      label: Database
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it belongs in Vaaradhi
+    validations:
+      required: true
+  - type: textarea
+    id: driver
+    attributes:
+      label: Rust driver and read-only mechanism
+      description: Which crate would talk to it, and how can the engine enforce read-only connections? See [adding a database](https://iamgpavan.github.io/vaaradhi/contributing/adding-a-database).

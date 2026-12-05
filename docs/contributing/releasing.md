@@ -18,8 +18,11 @@
    CycloneDX SBOMs (`npm.cdx.json`, `rust.cdx.json`). Signed builds are verified before
    that: code signature, hardened runtime, no `get-task-allow`, Gatekeeper and the
    notarisation ticket. On a public repository every installer also gets a build provenance
-   attestation. Review the draft, paste the changelog entry as its notes, then publish.
-5. Publishing runs the **Publish** workflow: it checks `SHA256SUMS`, copies the release to
+   attestation. The draft job waits for the maintainer's approval in the `release`
+   environment, which admits only `v*` tags. Review the draft, paste the changelog entry
+   as its notes, then publish.
+5. Publishing runs the **Publish** workflow, again after the maintainer approves the
+   `release` environment: it checks `SHA256SUMS`, copies the release to
    the public [iamgpavan/vaaradhi-releases](https://github.com/iamgpavan/vaaradhi-releases)
    repo, and updates the cask in
    [iamgpavan/homebrew-vaaradhi](https://github.com/iamgpavan/homebrew-vaaradhi).
