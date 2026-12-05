@@ -61,7 +61,7 @@ fn tcp_owner(local: SocketAddrV4, remote: SocketAddrV4) -> Option<u32> {
             GetExtendedTcpTable(
                 Some(buf.as_mut_ptr().cast()),
                 &mut size,
-                false.into(),
+                false,
                 AF_INET.0 as u32,
                 TCP_TABLE_OWNER_PID_CONNECTIONS,
                 0,
