@@ -4,6 +4,8 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 ## [Unreleased]
 
+## [0.1.0-beta.8] - 2026-12-05
+
 ### Added
 
 - **Windows and Linux.** Releases include Windows installers (`.msi` and setup `.exe`) and Linux packages (`.deb`, `.rpm`, `.AppImage`) beside the macOS `.dmg`. Passwords use Windows Credential Manager or the Secret Service, and production connections ask for Windows Hello or, on Linux, your password through polkit.
@@ -14,6 +16,12 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 - **Source is public** under the Apache License 2.0, and the documentation is under the same license.
 - **The secret store service name follows the app identifier**, so builds with another identifier keep separate passwords. The installed app keeps `com.vaaradhi.app`; nothing changes for existing profiles.
+- **Dependencies:** Tauri 2.13, Vite 8.4.1 and other minor updates.
+
+### Security
+
+- **Releases are built in public CI** and carry a build provenance attestation you can check with `gh attestation verify`. Building and publishing a release each need the maintainer's approval, and published releases are immutable.
+- **CodeQL and OpenSSF Scorecard** scan the source and the repository's practices.
 
 ## [0.1.0-beta.7] - 2026-12-04
 
@@ -117,7 +125,8 @@ The first beta, for macOS.
 - Redis key tree, server information and slow log; MongoDB table and tree views, an aggregation builder and schema sampling.
 - Passwords in the macOS Keychain, read-only production connections with an idle disconnect, and confirmation for destructive statements.
 
-[Unreleased]: https://github.com/iamgpavan/vaaradhi/compare/v0.1.0-beta.7...HEAD
+[Unreleased]: https://github.com/iamgpavan/vaaradhi/compare/v0.1.0-beta.8...HEAD
+[0.1.0-beta.8]: https://github.com/iamgpavan/vaaradhi/compare/v0.1.0-beta.7...v0.1.0-beta.8
 [0.1.0-beta.7]: https://github.com/iamgpavan/vaaradhi/compare/v0.1.0-beta.6...v0.1.0-beta.7
 [0.1.0-beta.6]: https://github.com/iamgpavan/vaaradhi/compare/v0.1.0-beta.5...v0.1.0-beta.6
 [0.1.0-beta.5]: https://github.com/iamgpavan/vaaradhi/compare/v0.1.0-beta.4...v0.1.0-beta.5
