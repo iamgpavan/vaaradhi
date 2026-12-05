@@ -37,3 +37,13 @@ scripts/demo/reset.sh
 
 Stops the containers, deletes their volumes, the demo data folder and the demo
 Keychain items.
+
+## Record
+
+`record/record.sh` drives the demo window with `cliclick` and AppleScript and records
+only that window's region with `ffmpeg`. It needs Screen Recording and Accessibility
+permission for the terminal, and the five demo connections created in the app
+(Bookshop, Bookshop live, Warehouse, Catalog, Cache). Click positions assume a
+1440x880 window; the script sets that size. Check every frame before publishing.
+
+The screenshots and video in `docs/public/` come from this setup.
