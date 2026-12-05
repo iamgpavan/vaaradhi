@@ -5,6 +5,8 @@
 <p align="center">
   <a href="https://github.com/iamgpavan/vaaradhi-releases/releases"><img src="https://img.shields.io/github/v/release/iamgpavan/vaaradhi-releases?include_prereleases&label=release&color=7c6cf0" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-555" alt="Platforms: macOS, Windows, Linux">
+  <a href="https://github.com/iamgpavan/vaaradhi/actions/workflows/ci.yml"><img src="https://github.com/iamgpavan/vaaradhi/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/iamgpavan/vaaradhi"><img src="https://api.scorecard.dev/projects/github.com/iamgpavan/vaaradhi/badge" alt="OpenSSF Scorecard"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
 </p>
 
