@@ -8,7 +8,7 @@
 - Production connections locked read-only
 - No telemetry (update checks only if you turn them on)
 
-> Status: beta (v0.1). macOS 12+. Docs: <https://iamgpavan.github.io/vaaradhi-releases/> · Install: [docs/INSTALL.md](docs/INSTALL.md) · Releasing: [docs/RELEASING.md](docs/RELEASING.md)
+> Status: beta (v0.1). macOS 12+. Docs: <https://iamgpavan.github.io/vaaradhi/> · Install: [docs/guide/install.md](docs/guide/install.md) · Releasing: [docs/RELEASING.md](docs/RELEASING.md)
 
 ## Develop
 
@@ -27,11 +27,11 @@ npm run build
 cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · Adding an engine: [docs/ADDING_A_DATABASE.md](docs/ADDING_A_DATABASE.md)
+Architecture: [docs/contributing/architecture.md](docs/contributing/architecture.md) · Adding an engine: [docs/contributing/adding-a-database.md](docs/contributing/adding-a-database.md)
 
 ## Roadmap
 
-See [docs/ROADMAP.md](docs/ROADMAP.md).
+See [docs/contributing/roadmap.md](docs/contributing/roadmap.md).
 
 ## Security
 

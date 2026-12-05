@@ -1,6 +1,6 @@
 # Adding a database engine
 
-Read [ARCHITECTURE.md](ARCHITECTURE.md) first. Touch points, in order:
+Read the [architecture](./architecture) first. Touch points, in order:
 
 ## Backend (`src-tauri/src`)
 

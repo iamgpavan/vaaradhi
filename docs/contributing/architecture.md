@@ -66,4 +66,4 @@ statements stopped on writable connections, the session stays usable after error
   edits to the session, small interfaces.
 - YAGNI: no plugin system, no dependency-injection framework, no abstractions with
   a single caller. Add them when a second real use appears.
-- Security first: see [SECURITY.md](../SECURITY.md) and [THREAT_MODEL.md](THREAT_MODEL.md).
+- Security first: see the [security model](../security/) and the [threat model](../security/threat-model).

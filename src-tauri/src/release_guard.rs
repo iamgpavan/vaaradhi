@@ -128,7 +128,7 @@ fn window_permissions_are_pinned() {
             "core:window:allow-start-dragging",
             "core:window:allow-set-theme"
         ]),
-        "new webview permissions need a reason in THREAT_MODEL.md and an update here"
+        "new webview permissions need a reason in docs/security/threat-model.md and an update here"
     );
     assert!(
         cap.get("remote").is_none(),
