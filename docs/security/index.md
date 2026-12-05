@@ -16,4 +16,4 @@ Vaaradhi connects to databases that hold sensitive data, so security takes prior
 
 ## Report a vulnerability
 
-Don't open a public issue. Report it privately through GitHub's **Report a vulnerability** on the [Security tab](https://github.com/iamgpavan/vaaradhi/security) of the source repository. The policy, including response times, is in [SECURITY.md](https://github.com/iamgpavan/vaaradhi/blob/main/SECURITY.md).
+Don't open a public issue. Report it privately through GitHub's **Report a vulnerability** on the [Security tab](https://github.com/iamgpavan/vaaradhi/security) of the source repository. The policy, including response times and scope, is in [SECURITY.md](https://github.com/iamgpavan/vaaradhi/blob/main/SECURITY.md).
