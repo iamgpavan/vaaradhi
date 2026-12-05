@@ -19,6 +19,8 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    # Waits for the maintainer's approval; the environment admits only v* tags.
+    environment: release
     env:
       TAG: ${{ github.event.release.tag_name }}
       TITLE: ${{ github.event.release.name }}

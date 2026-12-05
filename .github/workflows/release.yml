@@ -40,6 +40,8 @@ jobs:
     needs: supply-chain
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
+    # Waits for the maintainer's approval; the environment admits only v* tags.
+    environment: release
     permissions:
       contents: write
     outputs:
