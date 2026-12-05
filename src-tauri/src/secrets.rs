@@ -11,8 +11,6 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::error::AppResult;
 
-const SERVICE: &str = "com.vaaradhi.app";
-
 #[derive(Clone, Copy)]
 pub enum SecretKind {
     DbPassword,
@@ -43,7 +41,10 @@ pub struct SecretsInput {
 }
 
 fn entry(profile: Uuid, kind: SecretKind) -> AppResult<Entry> {
-    Ok(Entry::new(SERVICE, &format!("{profile}:{}", kind.label()))?)
+    Ok(Entry::new(
+        crate::app_id::keychain_service(),
+        &format!("{profile}:{}", kind.label()),
+    )?)
 }
 
 fn put(profile: Uuid, kind: SecretKind, value: &Option<String>) -> AppResult<()> {

@@ -37,5 +37,5 @@ id_rsa*
 id_ed25519*
 
 # Local screenshots (may contain hostnames/data)
-screenshots/
+/screenshots/
 .vitest/

@@ -14,7 +14,6 @@ use zeroize::Zeroizing;
 
 use crate::error::{AppError, AppResult};
 
-const SERVICE: &str = "com.vaaradhi.app";
 const KEY_ACCOUNT: &str = "vault-key";
 const NONCE_LEN: usize = 12;
 
@@ -26,7 +25,7 @@ pub struct Vault {
 
 /// Fetch the vault key from the Keychain, creating it on first use.
 pub fn keychain_key() -> AppResult<Zeroizing<[u8; 32]>> {
-    let entry = keyring::Entry::new(SERVICE, KEY_ACCOUNT)?;
+    let entry = keyring::Entry::new(crate::app_id::keychain_service(), KEY_ACCOUNT)?;
     let hex = match entry.get_password() {
         Ok(h) => Zeroizing::new(h),
         Err(keyring::Error::NoEntry) => {
