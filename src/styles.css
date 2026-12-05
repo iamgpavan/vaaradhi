@@ -132,6 +132,9 @@
 }
 html, body, #root { height: 100%; margin: 0; }
 body { background: transparent; color: var(--text); user-select: none; cursor: default; overflow: hidden; }
+/* Windows and Linux: an opaque window with the system title bar (no blur behind it). */
+:root:is(.platform-windows, .platform-linux) body { background: var(--bg); }
+:root:is(.platform-windows, .platform-linux) { --sidebar: var(--bg-subtle); }
 input, select, textarea, code, .mono { user-select: text; }
 button { font: inherit; color: inherit; cursor: default; }
 .muted { color: var(--muted); }

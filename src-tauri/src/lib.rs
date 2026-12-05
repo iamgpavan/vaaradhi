@@ -7,6 +7,7 @@ mod error;
 mod export;
 mod history;
 mod peer;
+mod private_fs;
 mod probe;
 mod profiles;
 #[cfg(test)]
@@ -104,6 +105,7 @@ pub fn run() {
             commands::import_rows,
             commands::app_version,
             commands::check_update,
+            commands::platform_info,
             commands::open_release,
         ])
         .run(tauri::generate_context!())

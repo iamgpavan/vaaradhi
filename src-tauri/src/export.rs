@@ -4,9 +4,8 @@
 //! to safe characters, only known export extensions are accepted, and existing files
 //! are never overwritten.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use crate::error::{AppError, AppResult};
@@ -58,10 +57,9 @@ pub fn create(dir: &Path, name: &str) -> AppResult<(File, PathBuf)> {
         };
         let path = dir.join(file);
         // Owner-only: exports may hold production data.
-        match OpenOptions::new()
+        match crate::private_fs::owner_only()
             .write(true)
             .create_new(true)
-            .mode(0o600)
             .open(&path)
         {
             Ok(f) => return Ok((f, path)),
@@ -114,11 +112,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("vaaradhi-export-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&dir).unwrap();
         let a = save(&dir, "d.svg", b"one").unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&a).unwrap().permissions().mode();
-            assert_eq!(mode & 0o777, 0o600);
-        }
+        #[cfg(unix)]
+        assert_eq!(crate::private_fs::mode(&a), 0o600);
         let b = save(&dir, "d.svg", b"two").unwrap();
         assert_eq!(a.file_name().unwrap(), "d.svg");
         assert_eq!(b.file_name().unwrap(), "d (2).svg");

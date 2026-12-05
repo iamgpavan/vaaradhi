@@ -17,7 +17,12 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_BYTES: usize = 512 << 10;
 /// Release pages the app may open.
 const RELEASES_URL: &str = "https://github.com/iamgpavan/vaaradhi-releases/releases/tag/";
+#[cfg(target_os = "macos")]
 pub const UPGRADE_COMMAND: &str = "brew upgrade --cask vaaradhi";
+#[cfg(windows)]
+pub const UPGRADE_COMMAND: &str = "winget upgrade Vaaradhi.Vaaradhi";
+#[cfg(not(any(target_os = "macos", windows)))]
+pub const UPGRADE_COMMAND: &str = "brew upgrade vaaradhi";
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -358,7 +363,12 @@ mod tests {
     #[ignore]
     async fn live_check_reaches_github() {
         crate::tls::install_default_provider();
-        let c = check().await.unwrap();
+        let c = match check().await {
+            // Shared CI runners often exhaust GitHub's unauthenticated rate limit:
+            // the request did reach GitHub, which is all this test is for.
+            Err(AppError::Connection(m)) if m.contains("rate limit") => return,
+            other => other.unwrap(),
+        };
         assert_eq!(c.current, CURRENT);
     }
 }

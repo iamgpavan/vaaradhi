@@ -22,6 +22,7 @@ import {
   type FilterRow,
   type FilterState,
 } from "./filters";
+import { keys } from "../platform";
 
 export type { AppliedFilters, FilterOp, FilterRow, FilterState } from "./filters";
 
@@ -263,7 +264,7 @@ export function FilterBar({ columns, onApply, allowRaw = true, state, onStateCha
                 onEscape={() => setOpen(false)}
                 schema={[]}
                 columns={columns}
-                placeholder="created_at > now() - interval '1 day'   (⌘↵ to apply, ⌃Space for columns)"
+                placeholder={keys("created_at > now() - interval '1 day'   (⌘↵ to apply, ⌃Space for columns)")}
               />
             </div>
           )}

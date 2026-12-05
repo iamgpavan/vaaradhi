@@ -1,0 +1,22 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": ["deb", "rpm", "appimage"],
+    "linux": {
+      "deb": {
+        "depends": ["libdbus-1-3"],
+        "recommends": ["polkitd | policykit-1"],
+        "files": {
+          "/usr/share/polkit-1/actions/com.vaaradhi.app.policy": "linux/com.vaaradhi.app.policy"
+        }
+      },
+      "rpm": {
+        "depends": ["dbus-libs"],
+        "recommends": ["polkit"],
+        "files": {
+          "/usr/share/polkit-1/actions/com.vaaradhi.app.policy": "linux/com.vaaradhi.app.policy"
+        }
+      }
+    }
+  }
+}

@@ -27,11 +27,76 @@ pub fn is_own_connection(peer: SocketAddr, listener: SocketAddr) -> bool {
         })
 }
 
-/// Without a way to attribute loopback sockets, refuse nothing (non-unix builds
-/// are not a supported target yet).
-#[cfg(not(unix))]
+/// Windows has no `/dev/fd`: the TCP table names the owning process of each
+/// connection. The accepted peer's row (local = peer, remote = listener) must
+/// belong to this process.
+#[cfg(windows)]
+pub fn is_own_connection(peer: SocketAddr, listener: SocketAddr) -> bool {
+    let (SocketAddr::V4(peer), SocketAddr::V4(listener)) = (peer, listener) else {
+        return false;
+    };
+    tcp_owner(peer, listener) == Some(std::process::id())
+}
+
+/// The pid owning the IPv4 TCP connection `local` -> `remote`, if listed.
+#[cfg(windows)]
+fn tcp_owner(local: SocketAddrV4, remote: SocketAddrV4) -> Option<u32> {
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID,
+        TCP_TABLE_OWNER_PID_CONNECTIONS,
+    };
+    use windows::Win32::Networking::WinSock::AF_INET;
+
+    const NO_ERROR: u32 = 0;
+    const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+    let addr = |a: u32, p: u32| SocketAddrV4::new(u32::from_be(a).into(), u16::from_be(p as u16));
+    // The table can grow between the size query and the read: retry a few times.
+    let mut size = 0u32;
+    for _ in 0..4 {
+        // u32 elements keep the buffer aligned for the table header and rows.
+        let mut buf = vec![0u32; (size as usize).div_ceil(4).max(1)];
+        // SAFETY: `buf` holds at least `size` writable bytes; the call writes at
+        // most that many and updates `size` when it needs more.
+        let rc = unsafe {
+            GetExtendedTcpTable(
+                Some(buf.as_mut_ptr().cast()),
+                &mut size,
+                false,
+                AF_INET.0 as u32,
+                TCP_TABLE_OWNER_PID_CONNECTIONS,
+                0,
+            )
+        };
+        match rc {
+            NO_ERROR => {
+                // SAFETY: on success the buffer starts with a MIB_TCPTABLE_OWNER_PID
+                // followed by `dwNumEntries` rows, all within `size` bytes.
+                let rows = unsafe {
+                    let table = &*buf.as_ptr().cast::<MIB_TCPTABLE_OWNER_PID>();
+                    std::slice::from_raw_parts(
+                        table.table.as_ptr().cast::<MIB_TCPROW_OWNER_PID>(),
+                        table.dwNumEntries as usize,
+                    )
+                };
+                return rows
+                    .iter()
+                    .find(|r| {
+                        addr(r.dwLocalAddr, r.dwLocalPort) == local
+                            && addr(r.dwRemoteAddr, r.dwRemotePort) == remote
+                    })
+                    .map(|r| r.dwOwningPid);
+            }
+            ERROR_INSUFFICIENT_BUFFER => continue,
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// No way to attribute loopback sockets: refuse every connection.
+#[cfg(not(any(unix, windows)))]
 pub fn is_own_connection(_peer: SocketAddr, _listener: SocketAddr) -> bool {
-    true
+    false
 }
 
 #[cfg(unix)]
@@ -56,7 +121,7 @@ fn sock_addr(fd: libc::c_int, f: AddrFn) -> Option<SocketAddrV4> {
     ))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::*;
 
@@ -89,14 +154,29 @@ mod tests {
             .await
             .unwrap();
         let addr = listener.local_addr().unwrap();
+        #[cfg(unix)]
         let mut child = std::process::Command::new("nc")
             .args(["127.0.0.1", &addr.port().to_string()])
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .spawn()
-            .expect("nc is available on macOS");
+            .expect("nc is available on macOS and the Linux CI image");
+        #[cfg(windows)]
+        let mut child = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!(
+                    "$c = New-Object Net.Sockets.TcpClient('127.0.0.1', {}); Start-Sleep 60",
+                    addr.port()
+                ),
+            ])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("powershell is available on Windows");
         let (_server, peer) =
-            tokio::time::timeout(std::time::Duration::from_secs(5), listener.accept())
+            // PowerShell can take well over 5 s to start on a cold CI runner.
+            tokio::time::timeout(std::time::Duration::from_secs(60), listener.accept())
                 .await
                 .unwrap()
                 .unwrap();

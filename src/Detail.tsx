@@ -6,6 +6,8 @@ import { useConnectionTest } from "./useConnectionTest";
 import { EngineIcon, EnvBadge } from "./ui";
 import { ENGINE_LABEL, type Profile } from "./types";
 import { isMongoUri } from "./mongoUri";
+import { platform } from "./platform";
+import { useAuthAvailable } from "./useAuthAvailable";
 
 const TLS_LABEL = { "verify-full": "Verified", require: "Encrypted, unverified", disable: "Off" } as const;
 const SSH_AUTH_LABEL = { agent: "SSH agent", key: "Key file", password: "Password" } as const;
@@ -30,6 +32,8 @@ export function Detail({ profile: p, onEdit, onConnected, autoConnect, onAutoCon
   const runTest = () => test.run(p);
   const [connecting, setConnecting] = useState(() => !!p.id && inFlight.has(p.id));
   const [connectError, setConnectError] = useState<ApiError>();
+  // Production needs the owner check; without one the backend refuses, so say why up front.
+  const prodBlocked = useAuthAvailable(p.environment === "prod") === false;
 
   const connect = async () => {
     // One session per request: repeated Enter, double-clicks or Connect presses while connecting are ignored.
@@ -81,11 +85,16 @@ export function Detail({ profile: p, onEdit, onConnected, autoConnect, onAutoCon
         <button className="btn" onClick={runTest} disabled={test.state.kind === "running"}>
           <Plug size={13} /> Test
         </button>
-        <button className={`btn primary ${connecting ? "busy" : ""}`} onClick={connect} disabled={connecting}>
+        <button className={`btn primary ${connecting ? "busy" : ""}`} onClick={connect} disabled={connecting || prodBlocked}>
           {connecting ? <Loader2 size={13} className="spin" /> : <Power size={13} />} {connecting ? "Connecting…" : "Connect"}
         </button>
       </header>
 
+      {prodBlocked && (
+        <p className="muted prod-blocked">
+          <Lock size={13} aria-hidden /> Production connections need {platform.authName}, which is not available on this system.
+        </p>
+      )}
       {connectError ? (
         <TestStatus state={{ kind: "error", error: connectError }} onRetry={connect} />
       ) : (

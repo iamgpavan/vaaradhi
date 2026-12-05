@@ -973,14 +973,33 @@ pub async fn check_update() -> AppResult<crate::update::Check> {
     crate::update::check().await
 }
 
+/// Which secret store and owner check this system uses, and whether the check
+/// can run (production connections are refused when it cannot).
+#[tauri::command]
+pub async fn platform_info() -> AppResult<crate::auth::PlatformInfo> {
+    tauri::async_runtime::spawn_blocking(crate::auth::platform_info)
+        .await
+        .map_err(|_| AppError::Invalid("platform check failed"))
+}
+
 /// Open a release page in the browser. Only pages in the downloads repo.
 #[tauri::command]
 pub fn open_release(url: String) -> AppResult<()> {
     if !crate::update::is_release_url(&url) {
         return Err(AppError::Invalid("not a Vaaradhi release page"));
     }
-    std::process::Command::new("/usr/bin/open")
-        .arg(&url)
+    // `url` is a checked https release link, so it cannot be read as a flag or path.
+    #[cfg(target_os = "macos")]
+    let mut cmd = std::process::Command::new("/usr/bin/open");
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = std::process::Command::new("rundll32.exe");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    };
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let mut cmd = std::process::Command::new("xdg-open");
+    cmd.arg(&url)
         .status()
         .map_err(|e| AppError::Connection(format!("could not open the browser: {e}")))?;
     Ok(())
@@ -1100,6 +1119,47 @@ mod idle_tests {
             unlocks: Mutex::new(RateLimit::for_unlocks()),
             staged: Mutex::new(HashMap::new()),
         }
+    }
+
+    #[tokio::test]
+    async fn non_production_needs_no_owner_check() {
+        let state = state();
+        require_owner(&state, false).await.unwrap();
+        // Nothing was checked, so nothing is remembered as passed.
+        assert!(
+            !lock(&state.auth)
+                .unwrap()
+                .fresh(Instant::now(), crate::auth::REUSE)
+        );
+    }
+
+    /// Windows and Linux CI have no Windows Hello / polkit policy: production must
+    /// be refused, and the refusal must not count as a pass for later calls.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test]
+    async fn production_refused_without_owner_check() {
+        if crate::auth::available() {
+            eprintln!("owner check available here: skipping the refusal test");
+            return;
+        }
+        let state = state();
+        for _ in 0..2 {
+            let err = require_owner(&state, true).await.unwrap_err();
+            assert!(err.to_string().contains("not available"), "{err}");
+        }
+        assert!(
+            !lock(&state.auth)
+                .unwrap()
+                .fresh(Instant::now(), crate::auth::REUSE)
+        );
+    }
+
+    /// Only a pass recorded within the reuse window skips the prompt.
+    #[tokio::test]
+    async fn recent_pass_is_reused_for_production() {
+        let state = state();
+        lock(&state.auth).unwrap().passed(Instant::now());
+        require_owner(&state, true).await.unwrap();
     }
 
     fn add(state: &AppState, prod: bool, last_used: Instant) -> Uuid {

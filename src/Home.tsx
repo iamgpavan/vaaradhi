@@ -6,6 +6,7 @@ import { PANES, usePaneWidth } from "./pane";
 import type { SessionInfo } from "./api";
 import { EngineIcon, EnvBadge, Kbd } from "./ui";
 import type { Environment, Profile } from "./types";
+import { mod, platform } from "./platform";
 
 const ENV_RANK: Record<Environment, number> = { prod: 0, stage: 1, uat: 2, dev: 3, local: 4 };
 
@@ -34,7 +35,7 @@ export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, 
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey && e.key === "k") {
+      if (mod(e) && e.key === "k") {
         e.preventDefault();
         searchRef.current?.focus();
       }
@@ -87,7 +88,7 @@ export function Home({ profiles, connected, onConnected, onOpen, onEdit, onNew, 
           <Plus size={15} /> New connection
         </button>
         <p className="empty-foot muted">
-          <ShieldCheck size={13} /> Secrets in Keychain · Host keys verified · No telemetry
+          <ShieldCheck size={13} /> Secrets in {platform.secretStore} · Host keys verified · No telemetry
         </p>
       </div>
     );

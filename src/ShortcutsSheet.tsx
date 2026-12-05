@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Keyboard, X } from "lucide-react";
 import { Kbd } from "./ui";
+import { keys } from "./platform";
 
 /** Every keyboard shortcut, in one place: the ⌘/ sheet reads this list. */
 export const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
@@ -88,7 +89,7 @@ export function ShortcutsSheet({ onClose }: { onClose: () => void }) {
                     <dt>
                       <Kbd>{k}</Kbd>
                     </dt>
-                    <dd>{what}</dd>
+                    <dd>{keys(what)}</dd>
                   </div>
                 ))}
               </dl>

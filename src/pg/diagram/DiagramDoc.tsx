@@ -7,6 +7,7 @@ import { ENGINES } from "../../types";
 import { Canvas } from "./Canvas";
 import { diagramSvg, saveExport, svgToPng } from "./export";
 import { LARGE, MAX_COLUMNS, buildGraph, layout, tableId, type Box, type Layout, type Link, type SchemaGraph } from "./graph";
+import { keys } from "../../platform";
 
 /** One table. Columns only when zoomed in enough to read them. */
 function renderBox(box: Box, detail: boolean) {
@@ -221,7 +222,7 @@ export default function DiagramDoc({ client, onOpenTable }: Props) {
       {laid && (
         <div className="diagram-hint muted small">
           {built?.links.some((l) => l.edge.inferred) && "Dashed links are guessed from field names and confirmed against sampled documents · "}
-          Click to highlight links · double-click to open · ⌘ + scroll or pinch to zoom
+          {keys("Click to highlight links · double-click to open · ⌘ + scroll or pinch to zoom")}
         </div>
       )}
     </div>

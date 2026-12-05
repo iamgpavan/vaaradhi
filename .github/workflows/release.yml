@@ -1,22 +1,31 @@
 name: Release
 
-# Push a tag like v0.1.0-beta.1 to build a universal macOS .dmg into a DRAFT release.
-# Signing + notarisation run automatically when the Apple secrets below exist and are
-# verified before anything is published. Without them the build is unsigned, and the
-# release is named "(UNSIGNED)" and marked prerelease so it can't pass for production.
+# Push a tag like v0.1.0-beta.1 to build every installer into one DRAFT release:
+#   macOS   universal .dmg (+ .app.tar.gz)
+#   Windows .msi and NSIS setup .exe
+#   Linux   .deb, .rpm and .AppImage
+# macOS signing + notarisation run when the Apple secrets below exist and are verified
+# before anything is published. Without them the release is named "(UNSIGNED)" and
+# marked prerelease so it can't pass for production. Windows builds are not
+# Authenticode-signed yet (SmartScreen warns on first run).
+#
+# Run it by hand (Actions > Release > Run workflow) for a dry run: every installer is
+# built and kept as a workflow artifact, and no release or tag is touched.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch: {}
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  IS_RELEASE: ${{ github.ref_type == 'tag' }}
 
 jobs:
   # Never sign or publish a build with a known-vulnerable dependency.
   supply-chain:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,15 +35,81 @@ jobs:
           manifest-path: src-tauri/Cargo.toml
           command: check advisories licenses bans sources
 
-  macos:
+  # One draft for all three builds to upload into, so they never race to create it.
+  draft:
     needs: supply-chain
-    runs-on: macos-latest
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
     permissions:
-      contents: write # create the draft release, upload assets
-      id-token: write # build provenance attestation
-      attestations: write
-    env:
-      BUNDLE: src-tauri/target/universal-apple-darwin/release/bundle
+      contents: write
+    outputs:
+      id: ${{ steps.create.outputs.id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tag matches the app version
+        run: node scripts/version.mjs --check
+      - name: Create the draft release
+        id: create
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          title="Vaaradhi $TAG"
+          notes=""
+          prerelease=""
+          if [ -z "$APPLE_CERTIFICATE" ]; then
+            title="$title (UNSIGNED)"
+            notes="UNSIGNED BUILD: not notarised, for testing only. "
+            prerelease="--prerelease"
+          fi
+          case "$TAG" in *-*) prerelease="--prerelease" ;; esac
+          notes="${notes}Windows installers are not code-signed yet: SmartScreen warns on first run. See docs/INSTALL.md to verify the download (SHA256SUMS, \`gh attestation verify\`) and for the security model."
+          # A re-run finds the draft it made the first time.
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
+            --jq ".[] | select(.tag_name == \"$TAG\" and .draft) | .id" | head -n1)
+          if [ -z "$id" ]; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft $prerelease \
+              --verify-tag --title "$title" --notes "$notes"
+            id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
+              --jq ".[] | select(.tag_name == \"$TAG\" and .draft) | .id" | head -n1)
+          fi
+          test -n "$id"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build (${{ matrix.name }})
+    needs: [supply-chain, draft]
+    # `draft` is skipped on a dry run; build anyway.
+    if: ${{ !cancelled() && needs.supply-chain.result == 'success' && needs.draft.result != 'failure' }}
+    strategy:
+      fail-fast: false # a dry run should show every OS that breaks
+      matrix:
+        include:
+          - os: macos-latest
+            name: macos
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+            args: --target universal-apple-darwin
+            bundle: src-tauri/target/universal-apple-darwin/release/bundle
+          - os: windows-latest
+            name: windows
+            rust-targets: ""
+            args: ""
+            bundle: src-tauri/target/release/bundle
+          - os: ubuntu-22.04
+            name: linux
+            rust-targets: ""
+            args: ""
+            bundle: src-tauri/target/release/bundle
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write # upload assets to the draft
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,18 +121,27 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: stable
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - name: Tag matches the app version
+          targets: ${{ matrix.rust-targets }}
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev libayatana-appindicator3-dev libdbus-1-dev pkg-config patchelf rpm
+      - name: App version is consistent
         run: node scripts/version.mjs --check
       - run: npm ci
-      - run: npm audit --audit-level=high
-      - run: npm test
+      - if: runner.os == 'macOS'
+        run: npm audit --audit-level=high
+      - if: runner.os == 'macOS'
+        run: npm test
       - name: Rust tests
         working-directory: src-tauri
         run: cargo test --locked
+
       # Unset secrets arrive as empty strings, which the bundler treats as "sign with an
       # empty certificate". Export the Apple variables only when they are really set.
       - name: Enable signing when Apple secrets exist
+        if: runner.os == 'macOS'
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -80,22 +164,29 @@ jobs:
             echo "SIGNED=false" >> "$GITHUB_ENV"
             echo "No Apple secrets: building unsigned."
           fi
+
+      # MSI versions must be numeric: 0.1.0-beta.8 is written as 0.1.0.8.
+      - name: MSI version
+        if: runner.os == 'Windows'
+        run: |
+          set -euo pipefail
+          v=$(node scripts/version.mjs --wix)
+          printf '{"bundle":{"windows":{"wix":{"version":"%s"}}}}\n' "$v" > "$RUNNER_TEMP/wix.json"
+          echo "EXTRA_ARGS=--config $(cygpath -m "$RUNNER_TEMP/wix.json")" >> "$GITHUB_ENV"
+
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: Vaaradhi ${{ github.ref_name }}${{ env.SIGNED != 'true' && ' (UNSIGNED)' || '' }}
-          releaseBody: >-
-            ${{ env.SIGNED != 'true' && 'UNSIGNED BUILD: not notarised, for testing only. ' || '' }}See docs/INSTALL.md
-            to verify the download (SHA256SUMS, `gh attestation verify`) and for the security model.
-          releaseDraft: true
-          prerelease: ${{ contains(github.ref_name, '-') || env.SIGNED != 'true' }}
-          args: --target universal-apple-darwin
+          # Empty on a dry run: build only, upload nothing.
+          releaseId: ${{ needs.draft.outputs.id }}
+          args: ${{ matrix.args }} ${{ env.EXTRA_ARGS }}
 
       # Fail the release if signing or notarisation silently did not happen.
       - name: Verify signature, hardened runtime and notarisation
-        if: env.SIGNED == 'true'
+        if: runner.os == 'macOS' && env.SIGNED == 'true'
+        env:
+          BUNDLE: ${{ matrix.bundle }}
         run: |
           set -euo pipefail
           APP=$(ls -d "$BUNDLE"/macos/*.app)
@@ -110,12 +201,78 @@ jobs:
           spctl -a -t exec -vv "$APP"
           xcrun stapler validate "$APP"
 
-      - name: Checksums and SBOMs
+      # The Linux packages must carry the polkit action, or production stays refused.
+      - name: Linux packages install the polkit policy
+        if: runner.os == 'Linux'
+        env:
+          BUNDLE: ${{ matrix.bundle }}
+        run: |
+          set -euo pipefail
+          dpkg-deb -c "$BUNDLE"/deb/*.deb | grep -q 'usr/share/polkit-1/actions/com.vaaradhi.app.policy'
+          rpm -qlp "$BUNDLE"/rpm/*.rpm | grep -q '^/usr/share/polkit-1/actions/com.vaaradhi.app.policy$'
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installers-${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            ${{ matrix.bundle }}/dmg/*.dmg
+            ${{ matrix.bundle }}/msi/*.msi
+            ${{ matrix.bundle }}/nsis/*.exe
+            ${{ matrix.bundle }}/deb/*.deb
+            ${{ matrix.bundle }}/rpm/*.rpm
+            ${{ matrix.bundle }}/appimage/*.AppImage
+
+  # Checksums, SBOMs and provenance over everything the builds produced.
+  checksums:
+    needs: [draft, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # upload to the draft
+      id-token: write # build provenance attestation
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+
+      # A release sums the files exactly as uploaded to it; a dry run sums the artifacts.
+      - name: Collect installers from the draft release
+        if: env.IS_RELEASE == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           mkdir -p dist-release
-          cp "$BUNDLE"/dmg/*.dmg dist-release/
-          (cd dist-release && shasum -a 256 -- *.dmg > SHA256SUMS)
+          gh release download "${{ github.ref_name }}" --repo "$GITHUB_REPOSITORY" --dir dist-release \
+            --pattern '*.dmg' --pattern '*.app.tar.gz' --pattern '*.msi' --pattern '*.exe' \
+            --pattern '*.deb' --pattern '*.rpm' --pattern '*.AppImage'
+      - name: Collect installers from the build artifacts
+        if: env.IS_RELEASE != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: installers-*
+          path: dist-release
+          merge-multiple: true
+
+      - name: Checksums and SBOMs
+        run: |
+          set -euo pipefail
+          cd dist-release
+          for ext in dmg msi exe deb rpm AppImage; do
+            ls -- *."$ext" >/dev/null || { echo "no .$ext installer"; exit 1; }
+          done
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+          cd ..
           npm sbom --sbom-format cyclonedx --omit dev > dist-release/npm.cdx.json
           cargo install cargo-cyclonedx --locked --quiet
           (cd src-tauri && cargo cyclonedx --format json)
@@ -125,9 +282,18 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         if: ${{ !github.event.repository.private }}
         with:
-          subject-path: dist-release/*.dmg
+          subject-checksums: dist-release/SHA256SUMS
 
       - name: Attach checksums and SBOMs to the draft release
+        if: env.IS_RELEASE == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.ref_name }}" dist-release/SHA256SUMS dist-release/*.cdx.json --clobber
+        run: gh release upload "${{ github.ref_name }}" --repo "$GITHUB_REPOSITORY" dist-release/SHA256SUMS dist-release/*.cdx.json --clobber
+      - name: Keep checksums and SBOMs (dry run)
+        if: env.IS_RELEASE != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checksums-and-sboms
+          path: |
+            dist-release/SHA256SUMS
+            dist-release/*.cdx.json

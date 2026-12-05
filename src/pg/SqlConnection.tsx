@@ -20,6 +20,7 @@ import { QuickOpen } from "./QuickOpen";
 import { selectStar } from "./sql";
 import { MAX_DOCS, loadDocs, loadExpanded, loadPinned, remembered, saveDocs, saveExpanded, savePinned } from "./connectionStore";
 import { TabStrip, tabFocus } from "../TabStrip";
+import { keys, mod } from "../platform";
 
 /** Inline style that sets a tab's color token. */
 const swatch = (c: TabColor) => ({ "--tc": `var(--tc-${c})` }) as React.CSSProperties;
@@ -320,13 +321,13 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
     if (!visible) return;
     const onKey = (e: KeyboardEvent) => {
       const i = docs.findIndex((d) => d.id === active);
-      if (e.metaKey && e.key === "p") {
+      if (mod(e) && e.key === "p") {
         e.preventDefault();
         setQuickOpen(true);
-      } else if (e.metaKey && e.key === "t") {
+      } else if (mod(e) && e.key === "t") {
         e.preventDefault();
         newQuery();
-      } else if (e.metaKey && e.key === "w") {
+      } else if (mod(e) && e.key === "w") {
         e.preventDefault();
         if (active) void requestClose(active);
       } else if (e.ctrlKey && e.key === "Tab" && docs.length > 1) {
@@ -525,8 +526,8 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
         <div className="ws-filter">
           <Search size={12} />
           <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter tables" spellCheck={false} />
-          <button className="ws-filter-hint" onClick={() => setQuickOpen(true)} title="Open any table (⌘P)">
-            ⌘P
+          <button className="ws-filter-hint" onClick={() => setQuickOpen(true)} title={keys("Open any table (⌘P)")}>
+            {keys("⌘P")}
           </button>
         </div>
         {(multiDb || baseClient) && (
@@ -573,7 +574,7 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
           onActivate={activate}
           tools={
             <>
-          <button className="tab-new" onClick={() => newQuery()} title={`New query on ${dbLabel(focusDb)} (⌘T)`} aria-label="New query">
+          <button className="tab-new" onClick={() => newQuery()} title={keys(`New query on ${dbLabel(focusDb)} (⌘T)`)} aria-label="New query">
             <Plus size={13} />
           </button>
           {caps.overview && (
@@ -634,7 +635,7 @@ export function SqlConnection({ profileId, initial, visible, makeClient, onSumma
 
         {docs.length === 0 && (
           <div className="result-empty muted">
-            Pick a table on the left, or press ⌘T for a new query.
+            Pick a table on the left, or press {keys("⌘T")} for a new query.
           </div>
         )}
 

@@ -3,6 +3,7 @@ import { Bookmark, ChevronDown, ChevronRight, FolderInput, Pencil, Plus, Sparkle
 import { api, type SavedQuery } from "../api";
 import type { Engine } from "../types";
 import { SNIPPETS } from "./snippets";
+import { keys } from "../platform";
 
 interface Props {
   saved: SavedQuery[];
@@ -80,7 +81,7 @@ export function SavedPanel({ saved, engine, onOpen, onInsert, onChanged }: Props
         ))}
       </datalist>
       {error && <div className="status error small">{error}</div>}
-      {saved.length === 0 && <div className="result-empty muted">No saved queries. Press ⌘S in the editor to save one.</div>}
+      {saved.length === 0 && <div className="result-empty muted">No saved queries. Press {keys("⌘S")} in the editor to save one.</div>}
       {order.map((folder) => {
         const items = groups.get(folder)!;
         const key = `folder:${folder}`;

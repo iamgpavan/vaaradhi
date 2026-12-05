@@ -4,6 +4,7 @@ import { asApiError } from "../api";
 import type { SessionClient } from "../session";
 import { databaseLabel } from "../types";
 import { Kbd } from "../ui";
+import { keys, mod } from "../platform";
 
 export interface DbEntry {
   name: string;
@@ -49,7 +50,7 @@ export function DatabasePicker({ client, current, active, onSwitched, onOpenInNe
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey && e.key === "k") {
+      if (mod(e) && e.key === "k") {
         e.preventDefault();
         e.stopPropagation();
         setOpen(true);
@@ -106,7 +107,7 @@ export function DatabasePicker({ client, current, active, onSwitched, onOpenInNe
   return (
     <>
       {!hideButton && (
-        <button className={buttonClass} style={buttonStyle} onClick={() => setOpen(true)} title={buttonTitle ?? "Switch database (⌘K)"}>
+        <button className={buttonClass} style={buttonStyle} onClick={() => setOpen(true)} title={buttonTitle ?? keys("Switch database (⌘K)")}>
           <Database size={12} />
           <span>{label}</span>
           <ChevronDown size={12} />
@@ -133,7 +134,7 @@ export function DatabasePicker({ client, current, active, onSwitched, onOpenInNe
                     e.preventDefault();
                     setCursor((c) => Math.max(c - 1, 0));
                   } else if (e.key === "Enter" && shown[cursor]) {
-                    if (e.altKey || e.metaKey) openInTab(shown[cursor].name);
+                    if (e.altKey || mod(e)) openInTab(shown[cursor].name);
                     else pick(shown[cursor].name);
                   }
                 }}
@@ -163,7 +164,7 @@ export function DatabasePicker({ client, current, active, onSwitched, onOpenInNe
                   <span
                     role="button"
                     className="palette-newtab"
-                    title="Open in new tab (⌥↵)"
+                    title={keys("Open in new tab (⌥↵)")}
                     onClick={(e) => {
                       e.stopPropagation();
                       openInTab(d.name);

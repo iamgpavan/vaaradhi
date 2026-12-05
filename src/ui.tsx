@@ -3,6 +3,7 @@ import { Database, DatabaseZap, FileBox, Layers, Loader2, Lock, LockOpen, Rotate
 import { asApiError } from "./api";
 import type { SessionClient } from "./session";
 import type { Engine, Environment } from "./types";
+import { keys, platform } from "./platform";
 
 const ENGINE_ICON = { postgres: Database, mysql: DatabaseZap, sqlite: FileBox, redis: Zap, mongo: Layers } as const;
 
@@ -20,8 +21,9 @@ export function EnvBadge({ env }: { env: Environment }) {
   return <span className={`env-badge env-${env}`}>{env}</span>;
 }
 
+/** A shortcut, written the macOS way ("⌘K"); shown as "Ctrl+K" on Windows and Linux. */
 export function Kbd({ children }: { children: React.ReactNode }) {
-  return <kbd className="kbd">{children}</kbd>;
+  return <kbd className="kbd">{typeof children === "string" ? keys(children) : children}</kbd>;
 }
 
 /** Read-only marker. `pill` in headers; inline elsewhere (toolbars, status lines). */
@@ -79,7 +81,7 @@ export function WriteLock({ client, children }: { client: SessionClient; childre
     <span className="write-lock">
       <ReadOnlyTag>{children}</ReadOnlyTag>
       {client.prod && (
-        <button className="btn ghost sm" onClick={unlock} disabled={busy} title="Confirm with Touch ID, then allow writes on this session for 15 minutes">
+        <button className="btn ghost sm" onClick={unlock} disabled={busy} title={`Confirm with ${platform.authName}, then allow writes on this session for 15 minutes`}>
           <LockOpen size={12} aria-hidden /> Unlock writes
         </button>
       )}
