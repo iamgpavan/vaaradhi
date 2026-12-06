@@ -1,211 +1,248 @@
+<h1 align="center">Vaaradhi</h1>
+
 <p align="center">
-  <a href="https://iamgpavan.github.io/vaaradhi/"><img src="docs/public/banner.png" alt="Vaaradhi: the database client that keeps production safe. PostgreSQL, MySQL / MariaDB, SQLite, Redis and MongoDB on macOS, Windows and Linux." width="100%"></a>
+  <a href="docs/public/demo/vaaradhi-demo.mp4"><img src="docs/public/demo/vaaradhi-demo.gif" alt="Vaaradhi demo: a schema diagram, a SQL query, a live Redis stream and MongoDB documents" width="820"></a>
+</p>
+
+<h3 align="center">The database client that keeps production safe.</h3>
+
+<p align="center">
+  PostgreSQL, MySQL / MariaDB, SQLite, Redis and MongoDB in one desktop app.<br/>
+  Passwords stay in your system keychain. Production stays read-only until you unlock it.
 </p>
 
 <p align="center">
-  <a href="https://github.com/iamgpavan/vaaradhi-releases/releases"><img src="https://img.shields.io/github/v/release/iamgpavan/vaaradhi-releases?include_prereleases&label=release&color=7c6cf0" alt="Latest release"></a>
-  <img src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-555" alt="Platforms: macOS, Windows, Linux">
-  <a href="https://github.com/iamgpavan/vaaradhi/actions/workflows/ci.yml"><img src="https://github.com/iamgpavan/vaaradhi/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://scorecard.dev/viewer/?uri=github.com/iamgpavan/vaaradhi"><img src="https://api.scorecard.dev/projects/github.com/iamgpavan/vaaradhi/badge" alt="OpenSSF Scorecard"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/Download_for_macOS,_Windows_or_Linux-%E2%86%92-7c6cf0?style=for-the-badge" alt="Download for macOS, Windows or Linux" height="40"></a>
 </p>
 
 <p align="center">
-  <b><a href="#install">Download</a></b> &nbsp;·&nbsp;
-  <b><a href="https://iamgpavan.github.io/vaaradhi/">Documentation</a></b> &nbsp;·&nbsp;
-  <b><a href="https://iamgpavan.github.io/vaaradhi/security/">Security model</a></b> &nbsp;·&nbsp;
-  <b><a href="CHANGELOG.md">Changelog</a></b>
+  <sub>Free and open source · No account · No telemetry · No connection limit · Runs on your computer</sub>
 </p>
 
-<br>
-
-<table>
-  <tr>
-    <td width="33%" valign="top">
-      <h3>🔐 Passwords stay in the keychain</h3>
-      <p>Stored only in the macOS Keychain, Windows Credential Manager or the Linux Secret Service. The UI can save a password but never read it back.</p>
-    </td>
-    <td width="33%" valign="top">
-      <h3>🛡️ Production is read-only</h3>
-      <p>Connections tagged <code>prod</code> are read-only in the back end, ask for Touch ID, Windows Hello or your password, and close after 15 idle minutes.</p>
-    </td>
-    <td width="33%" valign="top">
-      <h3>🙈 No telemetry</h3>
-      <p>Nothing leaves your computer except connections to your own servers. Query history is encrypted, and production queries never reach it.</p>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <a href="https://github.com/iamgpavan/vaaradhi-releases/releases"><img src="https://img.shields.io/github/v/release/iamgpavan/vaaradhi-releases?include_prereleases&label=release&color=7c6cf0&style=flat-square" alt="Latest release"></a>
+  <a href="https://github.com/iamgpavan/vaaradhi-releases/releases"><img src="https://img.shields.io/github/downloads/iamgpavan/vaaradhi-releases/total?color=7c6cf0&style=flat-square" alt="Downloads"></a>
+  <a href="https://github.com/iamgpavan/vaaradhi/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/iamgpavan/vaaradhi/ci.yml?branch=main&label=CI&style=flat-square" alt="CI"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/iamgpavan/vaaradhi"><img src="https://img.shields.io/ossf-scorecard/github.com/iamgpavan/vaaradhi?label=OpenSSF%20Scorecard&style=flat-square" alt="OpenSSF Scorecard"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-2AA845?style=flat-square" alt="License: Apache-2.0"></a>
+  <a href="https://iamgpavan.github.io/vaaradhi/"><img src="https://img.shields.io/badge/docs-online-2AA845?style=flat-square" alt="Documentation"></a>
+</p>
 
 <p align="center">
-  <a href="#see-it-in-action">Demo</a> ·
-  <a href="#why-vaaradhi">Why</a> ·
-  <a href="#one-window-five-databases">Databases</a> ·
-  <a href="#production-safety">Production safety</a> ·
-  <a href="#privacy-and-security">Privacy</a> ·
+  <a href="#at-a-glance">At a glance</a> ·
+  <a href="#production-stays-safe">Production safety</a> ·
+  <a href="#sql-databases">SQL</a> ·
+  <a href="#redis">Redis</a> ·
+  <a href="#mongodb">MongoDB</a> ·
+  <a href="#every-connection">Every connection</a> ·
+  <a href="#your-data-stays-yours">Privacy</a> ·
   <a href="#install">Install</a> ·
-  <a href="#keyboard-first">Shortcuts</a> ·
-  <a href="#how-it-works">Architecture</a> ·
-  <a href="#roadmap">Roadmap</a> ·
+  <a href="#keyboard">Keyboard</a> ·
   <a href="#faq">FAQ</a>
 </p>
 
-## See it in action
+---
+
+## At a glance
+
+| | |
+|---|---|
+| **Databases** | PostgreSQL · MySQL / MariaDB · SQLite · Redis · MongoDB |
+| **Systems** | macOS 12 or later (Apple Silicon and Intel) · Windows (64-bit) · Linux (64-bit, Ubuntu 22.04 or newer) |
+| **Reach your servers** | Direct, or through an SSH bastion with an SSH agent, a key file (OpenSSH or PuTTY `.ppk`) or a password. TLS checks the certificate and host name by default. |
+| **Passwords** | macOS Keychain, Windows Credential Manager or the Linux Secret Service. Never in a file. |
+| **Production** | Read-only, owner check on open (Touch ID, Windows Hello or your password), closes after 15 idle minutes. |
+| **Price** | Free. No paid tier, no account, no limit on connections or tabs. |
+| **Network** | Only your own servers. An optional daily update check stays off until you agree to it. |
+| **Status** | Beta (0.1). Installers are not code-signed yet; every release ships checksums and build provenance. |
+
+Want to try it without touching a real database? The [demo setup](scripts/demo/README.md) starts PostgreSQL, MySQL, Redis and MongoDB with made-up data.
+
+---
+
+## Production stays safe
 
 <p align="center">
-  <img src="docs/public/demo/vaaradhi-demo.gif" alt="Demo: a schema diagram, a query, a Redis stream and MongoDB documents" width="100%">
-  <br><sub>Made-up data from the <a href="scripts/demo/README.md">demo setup</a>. <a href="docs/public/demo/vaaradhi-demo.mp4">Watch the full video with sound</a>.</sub>
+  <img src="docs/public/screenshots/connection-prod.png" alt="A connection tagged prod" width="820">
 </p>
 
-## Why Vaaradhi
+Every connection carries an environment tag: `local`, `dev`, `uat`, `stage` or `prod`. The tag colours the connection everywhere in the app, and `prod` changes how it behaves. These rules are enforced below the interface, so a bug in a screen cannot switch them off.
 
-Database clients hold the keys to your most sensitive systems, yet most of them keep passwords in config files, run every statement you type, and send usage data home. Vaaradhi starts from the opposite end:
-
-- **A desktop app that is safe to leave open.** Production sessions close on their own after 15 idle minutes, and reopening one asks for your fingerprint, face or password.
-- **A wrong-tab `DELETE` should not reach production.** Production is read-only in the back end, not just greyed out in the UI, and writes need a deliberate, time-limited unlock.
-- **Your queries are your business.** No telemetry, no account, no cloud sync. History stays on your computer, encrypted.
-- **One tool instead of five.** SQL, Redis and MongoDB share one window, one set of shortcuts and one SSH tunnel per server.
-- **Open source and auditable.** Apache-2.0, with releases built in public CI and shipped with checksums, SBOMs and build provenance you can verify.
-
-*Vaaradhi* (వారధి) is Telugu for **bridge**: a bridge between you and your data that doesn't let anything fall off the side.
-
-## One window, five databases
-
-### PostgreSQL, MySQL / MariaDB and SQLite
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/public/screenshots/postgres-table.png" alt="Table browsing"></td>
-    <td width="50%"><img src="docs/public/screenshots/postgres-explain.png" alt="EXPLAIN plan"></td>
-  </tr>
-</table>
-
-- **Browse tables** in a virtualised grid with server-side sorting, paging and a filter bar that builds a parameterised `WHERE` for you. Structure view and a row details panel included.
-- **Write queries** in an editor with syntax highlighting, schema autocomplete, formatting (⌘⇧F), query parameters (`:name`, `$1`, `?`), several result sets per run, `EXPLAIN` / `EXPLAIN ANALYZE`, and cancel (⌘.).
-- **Keep your work:** encrypted history for 30 days, saved queries in folders, built-in snippets, and pinned results to compare before and after a change.
-- **Edit data safely:** change cells, set NULL, add, duplicate or delete rows. Nothing is sent until you save, and you can review the exact SQL first. All changes run in one transaction.
-- **Move data:** copy as TSV, CSV, JSON or Markdown; import CSV or JSON with a column mapping; stream whole results to CSV or JSON (up to 10 million rows).
-- **See the schema:** ER diagrams laid out automatically, with focus on one table and its neighbours, exported as SVG or PNG.
-- **Navigate fast:** every database on the server in one sidebar, ⌘K to jump to a database, ⌘P to open a table, colour-coded tabs per database.
-
-### Redis
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/public/screenshots/redis-sorted-set.png" alt="Redis sorted set"></td>
-    <td width="50%"><img src="docs/public/screenshots/redis-stream.png" alt="Redis stream"></td>
-  </tr>
-</table>
-
-- **Key tree** grouped by `:` namespaces, loaded with `SCAN` so a large keyspace never blocks the server.
-- **Every type has its own view:** strings, hashes, lists, sets, sorted sets and streams, each paged with "Load more".
-- **Edit in place** with compare-and-set (`WATCH` / `MULTI`), so you never overwrite a value that changed since you loaded it. Rename never replaces an existing key.
-- **Live views:** follow a stream as entries arrive, subscribe to Pub/Sub channels and patterns, or watch keys change.
-- **Console** for any command, with blocking or connection-breaking commands (`KEYS`, `MONITOR`, `SELECT`) refused and dangerous ones (`FLUSHALL`, `CONFIG`, `SHUTDOWN` and more) confirmed first.
-- **Server insight:** memory, eviction policy, hit ratio, clients, biggest keys and the slow log with its real threshold.
-
-### MongoDB
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/public/screenshots/mongo-table.png" alt="MongoDB table view"></td>
-    <td width="50%"><img src="docs/public/screenshots/mongo-json.png" alt="MongoDB JSON view"></td>
-  </tr>
-</table>
-
-- **Three views of the same documents:** a table for scanning, Extended JSON for reading, and a tree for deeply nested data.
-- **Query bar** with filter, sort and projection in shell syntax, plus an **aggregation builder** where every stage can be toggled and previewed. `$out` and `$merge` are refused, so an aggregation never writes.
-- **Schema sampling** shows each field's types and how often it is present; indexes are listed per collection.
-- **Edit documents** in place or in a JSON or mongosh-syntax editor, with compare-and-set on the loaded values and a transaction where the server supports one.
-- **Connection strings:** paste `mongodb://` or `mongodb+srv://` and the password moves to the keychain automatically.
-
-### Every engine
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/public/screenshots/postgres-overview.png" alt="PostgreSQL overview"></td>
-    <td width="50%"><img src="docs/public/screenshots/mysql-overview.png" alt="MySQL overview"></td>
-  </tr>
-</table>
-
-- **Overview tab:** version, uptime, size, connections, largest tables or collections, active queries (stoppable on writable connections) and hints about unused or duplicate indexes. A snapshot on demand, never a background poller.
-- **SSH tunnels** through a bastion with an SSH agent, a key file (OpenSSH or PuTTY `.ppk`) or a password. Host keys are checked against `~/.ssh/known_hosts` and Vaaradhi's own encrypted store.
-- **TLS** verifies the certificate and host name by default, even through a tunnel.
-- **Resilient:** dropped connections reopen on next use, and running queries can always be cancelled.
-- **Comfortable:** light and dark themes, a glass or solid look, and a home screen with groups and favourites.
-
-## Production safety
-
-Tag a connection `prod` and Vaaradhi changes how it behaves. Every rule below is enforced in the Rust back end, so a bug or a compromised web view in the UI cannot switch it off.
+- **An owner check to open it.** Touch ID, Windows Hello, or your password on Linux. No check available means no production connection.
+- **Read-only by default.** Each engine's own mechanism, not a greyed-out button: read-only transactions on PostgreSQL and MySQL, a read-only file on SQLite, a command allowlist on Redis, no write operations on MongoDB.
+- **Writes on purpose.** Click **Unlock writes**, pass the owner check again, and the session accepts writes for 15 minutes, with a countdown.
+- **Closes when you walk away.** A production session closes after 15 idle minutes, even with the app left open.
+- **Nothing written to disk.** Production queries live in memory only and never reach the history file.
 
 ```mermaid
 flowchart LR
     A[Open a prod connection] --> B{Touch ID / Windows Hello / password}
     B -- refused --> X[Not opened]
     B -- passed --> C[Read-only session]
-    C -- 15 min idle --> D[Closed by the back end]
-    C -- Unlock writes --> E{Owner check again, every time}
+    C -- 15 min idle --> D[Closed]
+    C -- Unlock writes --> E{Owner check again}
     E -- passed --> F[Writable for 15 minutes]
     F -- time up --> C
 ```
 
-| Rule | What it means |
+**Destructive statements ask first, on every writable connection.** `DROP`, `TRUNCATE`, `ALTER`, `GRANT`, `REVOKE`, `UPDATE` or `DELETE` without `WHERE`, `FLUSHALL`, `FLUSHDB`, `CONFIG`, `SHUTDOWN` and similar need a confirmation. The check understands each engine's quoting and comments, so `select 'DROP TABLE x'` is not flagged.
+
+---
+
+## SQL databases
+
+PostgreSQL, MySQL / MariaDB and SQLite share one workspace: a schema tree on the left, and tabs for tables, queries, diagrams and the server overview.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/public/screenshots/postgres-table.png" alt="Browsing a PostgreSQL table"></td>
+    <td width="50%"><img src="docs/public/screenshots/postgres-query.png" alt="A query and its results"></td>
+  </tr>
+</table>
+
+| | |
 |---|---|
-| **Owner check** | Opening a production connection needs Touch ID, Windows Hello or your password (polkit on Linux). No check available means no production connection. |
-| **Read-only** | Enforced by each engine's own mechanism: `BEGIN READ ONLY` on PostgreSQL, read-only transactions and an allowlist on MySQL, a read-only file on SQLite, a command allowlist on Redis, no write operations on MongoDB. |
-| **Unlock writes** | A deliberate button, a fresh owner check every time, and a 15-minute window with a countdown. |
-| **Idle close** | Production sessions close after 15 minutes without use, even if the app is left open. |
-| **No disk history** | Production queries are kept in memory only, never in the history file. |
-| **Destructive statements** | On every writable connection, `DROP`, `TRUNCATE`, `ALTER`, `GRANT`, `REVOKE`, `UPDATE` / `DELETE` without `WHERE`, `FLUSHALL`, `FLUSHDB` and similar ask for confirmation. The check understands quoting and comments, so `select 'DROP TABLE x'` is not flagged. |
+| **Browse** | Rows load a page at a time and sort on the server. A filter bar builds a parameterised `WHERE` per column. Structure view shows columns, types, defaults, constraints, indexes and referencing tables. ⌘I opens a row in a side panel. |
+| **Query** | Syntax highlighting, completion of tables and columns, formatting (⌘⇧F), parameters (`:name`, `$1`, `?`), one result per statement, `EXPLAIN` and `EXPLAIN ANALYZE`, cancel with ⌘. |
+| **Keep your work** | Encrypted history for 30 days, saved queries in folders, built-in snippets, and pinned results to compare before and after a change. |
+| **Edit** | Change cells, set NULL, add, duplicate or delete rows. Nothing is sent until you save. **Review SQL** shows the exact statements, and **Save** runs them in one transaction. |
+| **Move data** | Copy as TSV, CSV, JSON or Markdown. Import CSV (comma, semicolon, tab or pipe) or JSON with a column mapping. **Export all** streams a table or result to CSV or JSON, up to 10 million rows or 2 GiB. |
+| **See the schema** | ER diagrams laid out for you. Click a table to focus on it and its neighbours, then export as SVG or PNG. |
+| **Move fast** | Every database on the server in one sidebar. ⌘K jumps to a database, ⌘P opens a table, and tabs are colour-coded per database. |
 
-## Privacy and security
+<table>
+  <tr>
+    <td width="50%"><img src="docs/public/screenshots/postgres-edit-review.png" alt="Reviewing staged edits as SQL before saving"></td>
+    <td width="50%"><img src="docs/public/screenshots/postgres-diagram.png" alt="Schema diagram"></td>
+  </tr>
+</table>
 
-| What | How it's protected |
+A single query result holds up to 50,000 rows; **Export all** handles anything larger.
+
+---
+
+## Redis
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/public/screenshots/redis-sorted-set.png" alt="A Redis sorted set"></td>
+    <td width="50%"><img src="docs/public/screenshots/redis-live-tail.png" alt="Live tail of a Redis stream"></td>
+  </tr>
+</table>
+
+| | |
 |---|---|
-| Database and SSH passwords | Only in the macOS Keychain, Windows Credential Manager or the Linux Secret Service. No IPC command returns a secret; the back end reads them just before connecting and holds them in buffers wiped after use. |
-| Connection profiles | A `profiles.json` readable only by you, holding hosts, ports and users, never passwords. |
-| Query history and saved queries | Encrypted with AES-256-GCM, key in the system keychain, kept 30 days. |
-| Trusted SSH host keys | Encrypted store; your `~/.ssh/known_hosts` is read, never written. A changed key is refused until you verify both fingerprints. |
-| Stored passwords and changed servers | A saved password is only sent to the exact server it was saved for. Change the host, port, user, TLS mode or tunnel, and you must type it again. |
-| The app itself | Strict Content Security Policy, no remote code, a minimal permission set pinned by tests, no telemetry. The only optional network call is a daily update check that is off until you agree. |
-| Supply chain | Locked dependencies, CI actions pinned to commits, `cargo-deny` and `npm audit` before every release, CodeQL and OpenSSF Scorecard, and immutable releases with `SHA256SUMS`, SBOMs and build provenance. |
+| **Key tree** | Keys grouped by `:` namespaces, loaded with `SCAN`, never `KEYS`, so a large keyspace never blocks the server. Type and TTL on every key. |
+| **Every type** | Strings, hashes, lists, sets, sorted sets and streams, each with its own view and "Load more" paging. |
+| **Safe edits** | Edit in place, add members, change or remove the expiry. Compare-and-set means you never overwrite a value that changed since you loaded it. Rename never replaces an existing key. |
+| **Live views** | Follow a stream as entries arrive, subscribe to Pub/Sub channels and patterns, or watch keys change (needs `notify-keyspace-events` on the server). |
+| **Console** | Run any command. Blocking or connection-breaking commands (`KEYS`, `MONITOR`, `SELECT`) are refused; dangerous ones ask first. |
+| **Server insight** | Memory, eviction policy, hit ratio, clients, keyspace, biggest keys and the slow log with its real threshold. |
 
-Read the full [security model](https://iamgpavan.github.io/vaaradhi/security/) and [threat model](https://iamgpavan.github.io/vaaradhi/security/threat-model). Found a vulnerability? Please report it privately, see [SECURITY.md](SECURITY.md).
+---
+
+## MongoDB
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/public/screenshots/mongo-table.png" alt="MongoDB documents in table view"></td>
+    <td width="50%"><img src="docs/public/screenshots/mongo-tree.png" alt="MongoDB documents in tree view"></td>
+  </tr>
+</table>
+
+| | |
+|---|---|
+| **Three views** | A table for scanning (nested fields become columns), Extended JSON for reading, and a tree for deeply nested documents and arrays. |
+| **Query** | Filter, sort and projection in shell syntax, run on the server. |
+| **Aggregate** | Build a pipeline stage by stage, toggle stages on and off, and preview each one. `$out` and `$merge` are refused, so an aggregation never writes. |
+| **Understand a collection** | Sample it to see each field's types and how often it is present. Indexes listed per collection. A diagram infers links between collections from fields that hold another collection's `_id`. |
+| **Edit** | In place, or in a JSON or mongosh-syntax editor. Insert, duplicate and delete documents, with compare-and-set on the loaded values and a transaction where the server supports one. |
+| **Move data** | Import a JSON file into a collection; **Export all** streams a collection to JSON. |
+| **Connection strings** | Paste `mongodb://` or `mongodb+srv://`. The user goes to its field and the password moves to the keychain. |
+
+---
+
+## Every connection
+
+<p align="center">
+  <img src="docs/public/screenshots/postgres-overview.png" alt="PostgreSQL overview tab" width="820">
+</p>
+
+**An overview tab for every server.** A snapshot taken when you open or refresh it, never a background poller.
+
+| | |
+|---|---|
+| **PostgreSQL** | Version, uptime, connections, cache hit ratio, database size, largest tables, active queries, index hints |
+| **MySQL / MariaDB** | Version, uptime, connections, buffer pool hit ratio, largest tables, active queries, index hints |
+| **SQLite** | Version, file size, free space, journal mode, largest tables, index hints |
+| **Redis** | Version, mode, uptime, memory, eviction policy, hit ratio, clients, keyspace, namespaces, biggest keys, slow commands |
+| **MongoDB** | Version, role, uptime, connections, storage engine, cache used, databases, largest collections, active operations, index hints |
+
+Index hints point at indexes that look unused or duplicated. On a writable connection you can stop an active query from the overview.
+
+- **SSH tunnels.** Connections to the same bastion share one tunnel. The host key is checked before any credential is sent: keys in `~/.ssh/known_hosts` or trusted earlier connect silently, an unknown key shows its fingerprint, and a changed key is refused until you compare both fingerprints.
+- **TLS.** *Verify certificate and hostname* by default, even through a tunnel. *Encrypt, don't verify certificate* and *Off* are there when you need them.
+- **Resilient.** A dropped connection reopens on next use, and a running query can always be cancelled. Idle sessions close on their own: production after 15 minutes, others after 30 unless a live view is open.
+- **Comfortable.** Light and dark themes, a glass or solid look, and a home screen with groups and favourites. ⌘1 to ⌘9 switch connections, ⌘0 goes home.
+
+<p align="center">
+  <img src="docs/public/screenshots/light-theme.png" alt="Light theme" width="820">
+</p>
+
+---
+
+## Your data stays yours
+
+| | |
+|---|---|
+| **Database and SSH passwords** | Only in the macOS Keychain, Windows Credential Manager or the Linux Secret Service. The interface can save a password but can never read it back. |
+| **Saved passwords follow the server** | A password is only sent to the exact server it was saved for. Change the host, port, user, TLS mode or tunnel, and you type it again. |
+| **Connection profiles** | A file readable only by you, holding hosts, ports and users. Never passwords. |
+| **History and saved queries** | Encrypted with AES-256-GCM, key in the system keychain, kept 30 days. |
+| **Trusted SSH host keys** | Kept in an encrypted store. Your `~/.ssh/known_hosts` is read, never written. |
+| **Exports** | Files you export are readable only by you. |
+| **The app** | No telemetry, no remote code, no cloud sync. |
+| **Releases** | Built in public CI, published immutable, with `SHA256SUMS`, SBOMs and a build provenance attestation you can verify. |
+
+Read the full [security model](https://iamgpavan.github.io/vaaradhi/security/) and [threat model](https://iamgpavan.github.io/vaaradhi/security/threat-model). Found a vulnerability? Report it privately; see [SECURITY.md](SECURITY.md).
+
+---
 
 ## Install
 
-> [!NOTE]
-> Vaaradhi is in beta, and the installers are not code-signed yet. The [install guide](https://iamgpavan.github.io/vaaradhi/guide/install) shows how to verify a download and open it on each system.
+**[Download from the releases page](https://github.com/iamgpavan/vaaradhi-releases/releases)**
 
-<details open>
-<summary><b>macOS</b> (12 or later, Apple Silicon and Intel)</summary>
+| | |
+|---|---|
+| **macOS** 12 or later | `.dmg` for Apple Silicon and Intel |
+| **Windows** | `.msi` or setup `.exe`, 64-bit |
+| **Linux** | `.deb`, `.rpm` or `.AppImage`, 64-bit |
+
+On macOS, Homebrew handles the download and the first-launch prompt for you:
 
 ```bash
 brew tap iamgpavan/vaaradhi && brew trust iamgpavan/vaaradhi
 brew install vaaradhi
 ```
 
-Or download the `.dmg` from the [releases page](https://github.com/iamgpavan/vaaradhi-releases/releases).
-</details>
-
-<details>
-<summary><b>Windows</b> (64-bit)</summary>
-
-Download the `.msi` or `-setup.exe` from the [releases page](https://github.com/iamgpavan/vaaradhi-releases/releases) and run it. SmartScreen warns on the first run because the installer is not signed yet: choose **More info**, then **Run anyway**. Production connections use Windows Hello.
-</details>
-
-<details>
-<summary><b>Linux</b> (64-bit, Ubuntu 22.04 or newer)</summary>
-
-Download the `.deb`, `.rpm` or `.AppImage` from the [releases page](https://github.com/iamgpavan/vaaradhi-releases/releases). On Debian or Ubuntu:
+On Debian or Ubuntu:
 
 ```bash
 sudo apt install ./<downloaded-file>.deb
 ```
 
-Passwords are stored through the Secret Service (GNOME Keyring or KWallet). The `.deb` and `.rpm` packages install the polkit policy that production connections need.
+<details>
+<summary><b>First launch warnings</b></summary>
+
+The beta installers are not code-signed yet, so your system warns on first launch.
+
+- **macOS:** use Homebrew, or follow the [first-launch steps](https://iamgpavan.github.io/vaaradhi/guide/install).
+- **Windows:** SmartScreen shows a warning. Choose **More info**, then **Run anyway**.
+- **Linux:** passwords use the Secret Service (GNOME Keyring or KWallet). The `.deb` and `.rpm` packages install the policy that production connections need for the password check.
 </details>
 
-### Verify your download
+<details>
+<summary><b>Verify your download</b></summary>
 
 Every release lists a `SHA256SUMS` file and a build provenance attestation. With the [GitHub CLI](https://cli.github.com/):
 
@@ -215,20 +252,17 @@ gh attestation verify <installer> --repo iamgpavan/vaaradhi
 ```
 
 The second command proves the file was built by this repository's release workflow from public source.
+</details>
 
 <details>
 <summary><b>Build from source</b></summary>
 
-You need Rust (stable), Node 22 or later, and the [system packages for Tauri](https://iamgpavan.github.io/vaaradhi/contributing/#requirements).
-
-```bash
-git clone https://github.com/iamgpavan/vaaradhi.git && cd vaaradhi
-npm install
-npm run tauri dev
-```
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [develop and test guide](https://iamgpavan.github.io/vaaradhi/contributing/).
 </details>
 
-## Keyboard first
+---
+
+## Keyboard
 
 | Keys | Action | Keys | Action |
 |---|---|---|---|
@@ -237,78 +271,58 @@ npm run tauri dev
 | ⌘P | Open a table | ⌘E | Explain |
 | ⌘T | New tab or query | ⌘. | Cancel the running query |
 | ⌘1 to ⌘9 | Switch connection | ⌘⇧F | Format SQL |
+| ⌘0 | Home | ⌘I | Row details |
 | ⌘S | Save staged edits | ⌘/ | Show every shortcut |
 
 On Windows and Linux, use Ctrl instead of ⌘. The [full list](https://iamgpavan.github.io/vaaradhi/guide/shortcuts) is in the docs.
 
-## How it works
-
-Vaaradhi is a [Tauri 2](https://v2.tauri.app/) app. The React interface only renders and asks; the Rust back end owns every connection, secret and safety rule.
-
-```mermaid
-flowchart LR
-    UI["React UI<br/>(renders, never sees secrets)"] -- IPC --> CMD["Commands<br/>profiles, keychain, SSH tunnels"]
-    CMD --> SES["Session actor<br/>cancel, timeouts, confirmation guard"]
-    SES --> DRV["Driver per engine<br/>wire protocol, read-only enforcement"]
-    DRV --> DB[(Your database)]
-    CMD -.-> KC[["System keychain"]]
-```
-
-Each engine is one driver behind a shared interface, so adding a database touches one module and the capability registry, not the whole app. Read the [architecture](https://iamgpavan.github.io/vaaradhi/contributing/architecture) and the guide to [adding a database](https://iamgpavan.github.io/vaaradhi/contributing/adding-a-database).
+---
 
 ## Roadmap
 
-- **Next:** signed and notarised builds, in-app updates, and more hardening and live tests for MySQL / MariaDB.
-- **More engines** under consideration: ClickHouse, SQL Server, Elasticsearch / OpenSearch, DynamoDB and Cassandra.
-- **Kafka** is on hold until its Rust client can decode broker replies safely; the [decision record](https://iamgpavan.github.io/vaaradhi/decisions/0005-kafka-deferred) explains why.
+- **Next:** signed and notarised builds, in-app updates, and more hardening for MySQL / MariaDB.
+- **More databases** under consideration: ClickHouse, SQL Server, Elasticsearch / OpenSearch, DynamoDB and Cassandra.
+- **Kafka** is on hold until it can be supported safely; the [decision record](https://iamgpavan.github.io/vaaradhi/decisions/0005-kafka-deferred) explains why.
 
-The full plan lives in the [roadmap](https://iamgpavan.github.io/vaaradhi/contributing/roadmap). Ideas are welcome as [feature requests](https://github.com/iamgpavan/vaaradhi/issues/new/choose).
+Ideas are welcome as [feature requests](https://github.com/iamgpavan/vaaradhi/issues/new/choose).
+
+---
 
 ## FAQ
 
-<details>
-<summary><b>Is it free?</b></summary>
+### Is it free?
 
-Yes. Vaaradhi is open source under the Apache License 2.0, with no paid tier, account or connection limit.
-</details>
+Yes. Open source under the Apache License 2.0, with no paid tier, account or connection limit.
 
-<details>
-<summary><b>Why does my system warn me when I first open it?</b></summary>
+### Why does my system warn me when I first open it?
 
-The beta builds are not code-signed yet. Verify the download with `SHA256SUMS` or `gh attestation verify`, then follow the [first-launch steps](https://iamgpavan.github.io/vaaradhi/guide/install) for your system. Homebrew handles this for you on macOS.
-</details>
+The beta builds are not code-signed yet. Verify the download with `SHA256SUMS` or `gh attestation verify`, then follow the [first-launch steps](https://iamgpavan.github.io/vaaradhi/guide/install). Homebrew handles this for you on macOS.
 
-<details>
-<summary><b>Can I write to production at all?</b></summary>
+### Can I write to production at all?
 
 Yes, on purpose: click **Unlock writes**, pass the owner check, and the session accepts writes for 15 minutes. Destructive statements still ask for confirmation.
-</details>
 
-<details>
-<summary><b>Does Vaaradhi send anything to the internet?</b></summary>
+### Does it send anything to the internet?
 
 Only connections to the servers you configure. The optional update check fetches the public release list from GitHub once a day, sends nothing about you, and stays off until you agree to it.
-</details>
 
-<details>
-<summary><b>Can I try it without touching my real databases?</b></summary>
+### Can I try it without touching my real databases?
 
 Yes. The [demo setup](scripts/demo/README.md) starts seeded PostgreSQL, MySQL, Redis and MongoDB containers with made-up data, and runs a build with its own data folder and keychain entries.
-</details>
 
-<details>
-<summary><b>How do I report a bug or suggest a feature?</b></summary>
+### How do I report a bug or suggest a feature?
 
-Open an [issue](https://github.com/iamgpavan/vaaradhi/issues/new/choose). Never paste passwords, connection strings or production data. Security problems go to [private reporting](https://github.com/iamgpavan/vaaradhi/security/advisories/new) instead.
-</details>
+Open an [issue](https://github.com/iamgpavan/vaaradhi/issues/new/choose). Never paste passwords, connection strings or production data. Security problems go to [private reporting](https://github.com/iamgpavan/vaaradhi/security/advisories/new).
+
+---
 
 ## Contributing
 
-Bug fixes, docs, tests and new engines are all welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the [develop and test](https://iamgpavan.github.io/vaaradhi/contributing/) guide; settled design choices are in the [decision records](https://iamgpavan.github.io/vaaradhi/decisions/). Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+Bug fixes, docs, tests and new databases are all welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md); settled design choices are in the [decision records](https://iamgpavan.github.io/vaaradhi/decisions/). Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 <br>
 
 <p align="center">
   <img src="docs/public/logo.png" alt="" width="48"><br>
-  <sub>Built with Rust, Tauri and React · Apache-2.0 · <i>Vaaradhi</i> (వారధి) means <b>bridge</b></sub>
+  <b><a href="https://github.com/iamgpavan/vaaradhi-releases/releases">Download Vaaradhi</a></b> · <a href="https://iamgpavan.github.io/vaaradhi/">Documentation</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="LICENSE">Apache-2.0</a>
 </p>

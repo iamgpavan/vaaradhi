@@ -3,7 +3,7 @@ layout: home
 
 hero:
   name: Vaaradhi
-  text: A bridge to your databases
+  text: The database client that keeps production safe
   tagline: A desktop client for PostgreSQL, MySQL / MariaDB, SQLite, Redis and MongoDB, with built-in SSH tunnels. Passwords stay in the system keychain and production connections stay read-only.
   image:
     src: /logo.png
@@ -34,7 +34,7 @@ features:
   <video src="/demo/vaaradhi-demo.mp4" poster="/screenshots/postgres-query.png" controls playsinline preload="none" width="1440" height="880"></video>
 </div>
 
-*Vaaradhi* is Telugu (వారధి) for **bridge**. The app is in beta (v0.1). The demo above uses made-up data from the [demo servers](/contributing/#demo-servers).
+The app is in beta (v0.1). The demo above uses made-up data from the [demo servers](/contributing/#demo-servers).
 
 <style>
 .demo { max-width: 1152px; margin: 48px auto 16px; padding: 0 24px; }
