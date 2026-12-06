@@ -4,7 +4,11 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 ## [Unreleased]
 
-## [0.1.0-beta.8] - 2026-12-05
+## [0.1.0-beta.9] - 2026-12-06
+
+The first public release, and the first with Windows and Linux builds. It replaces
+0.1.0-beta.8, whose release run built every installer but failed before publishing,
+so beta.8 was never released.
 
 ### Added
 
@@ -17,6 +21,10 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 - **Source is public** under the Apache License 2.0, and the documentation is under the same license.
 - **The secret store service name follows the app identifier**, so builds with another identifier keep separate passwords. The installed app keeps `com.vaaradhi.app`; nothing changes for existing profiles.
 - **Dependencies:** Tauri 2.13, Vite 8.4.1 and other minor updates.
+
+### Fixed
+
+- **The release run installs npm packages before writing the SBOM,** which stopped the beta.8 release from publishing.
 
 ### Security
 
@@ -125,8 +133,8 @@ The first beta, for macOS.
 - Redis key tree, server information and slow log; MongoDB table and tree views, an aggregation builder and schema sampling.
 - Passwords in the macOS Keychain, read-only production connections with an idle disconnect, and confirmation for destructive statements.
 
-[Unreleased]: https://github.com/iamgpavan/vaaradhi/compare/v0.1.0-beta.8...HEAD
-[0.1.0-beta.8]: https://github.com/iamgpavan/vaaradhi/compare/v0.1.0-beta.7...v0.1.0-beta.8
+[Unreleased]: https://github.com/iamgpavan/vaaradhi/compare/v0.1.0-beta.9...HEAD
+[0.1.0-beta.9]: https://github.com/iamgpavan/vaaradhi/compare/v0.1.0-beta.7...v0.1.0-beta.9
 [0.1.0-beta.7]: https://github.com/iamgpavan/vaaradhi/compare/v0.1.0-beta.6...v0.1.0-beta.7
 [0.1.0-beta.6]: https://github.com/iamgpavan/vaaradhi/compare/v0.1.0-beta.5...v0.1.0-beta.6
 [0.1.0-beta.5]: https://github.com/iamgpavan/vaaradhi/compare/v0.1.0-beta.4...v0.1.0-beta.5

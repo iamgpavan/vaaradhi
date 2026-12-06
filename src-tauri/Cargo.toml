@@ -1,6 +1,6 @@
 [package]
 name = "vaaradhi"
-version = "0.1.0-beta.8"
+version = "0.1.0-beta.9"
 description = "Security-first desktop client for Postgres, Redis and MongoDB over SSH"
 authors = ["Pavan Gattupalli"]
 license = "Apache-2.0"
