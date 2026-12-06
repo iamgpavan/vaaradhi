@@ -68,9 +68,10 @@ Want to try it without touching a real database? The [demo setup](scripts/demo/R
 
 Every connection carries an environment tag: `local`, `dev`, `uat`, `stage` or `prod`. The tag colours the connection everywhere in the app, and `prod` changes how it behaves. These rules are enforced below the interface, so a bug in a screen cannot switch them off.
 
-- **An owner check to open it.** Touch ID, Windows Hello, or your password on Linux. No check available means no production connection.
+- **An owner check to open it.** Touch ID, Windows Hello, or your password on Linux. No check available means no production connection. A passed check counts for 5 minutes when opening more production connections, nothing else.
 - **Read-only by default.** Each engine's own mechanism, not a greyed-out button: read-only transactions on PostgreSQL and MySQL, a read-only file on SQLite, a command allowlist on Redis, no write operations on MongoDB.
-- **Writes on purpose.** Click **Unlock writes**, pass the owner check again, and the session accepts writes for 15 minutes, with a countdown.
+- **Writes on purpose.** Click **Unlock writes**, pass a fresh owner check (an earlier one is never reused), and the session accepts writes for 15 minutes, with a countdown.
+- **Bulk copies need you too.** Exporting production data to a file asks for the owner check every time, and so does replacing a changed SSH host key.
 - **Closes when you walk away.** A production session closes after 15 idle minutes, even with the app left open.
 - **Nothing written to disk.** Production queries live in memory only and never reach the history file.
 

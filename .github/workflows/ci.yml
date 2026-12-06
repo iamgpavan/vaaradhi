@@ -42,6 +42,9 @@ jobs:
       - name: Versions agree (package.json, Cargo.toml, tauri.conf.json)
         if: runner.os == 'macOS'
         run: node scripts/version.mjs --check
+      - name: Docs match the code (limits, timeouts, README links)
+        if: runner.os == 'macOS'
+        run: node scripts/check-docs.mjs
       - run: npm ci
       - if: runner.os == 'macOS'
         run: npm audit --audit-level=high
