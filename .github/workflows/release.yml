@@ -275,6 +275,8 @@ jobs:
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
           cd ..
+          # npm sbom reads the installed tree, so install it first (no scripts run).
+          npm ci --ignore-scripts
           npm sbom --sbom-format cyclonedx --omit dev > dist-release/npm.cdx.json
           cargo install cargo-cyclonedx --locked --quiet
           (cd src-tauri && cargo cyclonedx --format json)
