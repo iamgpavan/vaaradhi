@@ -1,6 +1,6 @@
 import { WriteLock, GridSkeleton } from "../ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, FileUp, Loader2, PanelRight, Plus, RefreshCw, Rows3, TableProperties } from "lucide-react";
+import { ChevronLeft, ChevronRight, FileUp, Loader2, PanelRight, Plus, RefreshCw, Rows3, Search, Table2, TableProperties } from "lucide-react";
 import { asApiError, type ResultSet } from "../api";
 import { fetchFullValue } from "../grid/fullValue";
 import { pageTotals } from "../grid/paging";
@@ -72,6 +72,74 @@ export function eqView(columns: string[], values: string[]): TableState {
 
 const shortValue = (v: string) => (v.length > 24 ? `${v.slice(0, 23)}…` : v);
 
+/** Incoming keys listed in the cell menu; the rest are behind More…. */
+const MAX_INCOMING = 12;
+
+interface KeyEntry {
+  label: string;
+  meta: string;
+  disabled: boolean;
+  onSelect: () => void;
+}
+
+/** A searchable list of every table that references the row, first the ones the menu left out. */
+export function MoreIncomingKeys({ entries, total, onClose }: { entries: KeyEntry[]; total: number; onClose: () => void }) {
+  const [query, setQuery] = useState("");
+  const [cursor, setCursor] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
+  const shown = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const hit = (e: KeyEntry) => !q || `${e.label} ${e.meta}`.toLowerCase().includes(q);
+    // Listed first come after the 12 the menu already showed, so More… starts where it left off.
+    const ordered = [...entries.slice(MAX_INCOMING), ...entries.slice(0, MAX_INCOMING)];
+    return ordered.filter(hit);
+  }, [entries, query]);
+  useEffect(() => {
+    listRef.current?.querySelector(".cursor")?.scrollIntoView?.({ block: "nearest" });
+  }, [cursor]);
+  const pick = (e: KeyEntry | undefined) => {
+    if (!e || e.disabled) return;
+    onClose();
+    e.onSelect();
+  };
+  return (
+    <div className="overlay light" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="palette" role="dialog" aria-label="Referencing tables">
+        <div className="palette-search">
+          <Search size={14} />
+          <input
+            autoFocus
+            value={query}
+            placeholder="Search referencing tables…"
+            spellCheck={false}
+            onChange={(e) => (setQuery(e.target.value), setCursor(0))}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") onClose();
+              else if (e.key === "ArrowDown") (e.preventDefault(), setCursor((c) => Math.min(c + 1, shown.length - 1)));
+              else if (e.key === "ArrowUp") (e.preventDefault(), setCursor((c) => Math.max(c - 1, 0)));
+              else if (e.key === "Enter") pick(shown[cursor]);
+            }}
+          />
+          <Kbd>esc</Kbd>
+        </div>
+        <div className="palette-list" ref={listRef}>
+          {shown.map((e, i) => (
+            <button key={`${e.label}\u0000${e.meta}`} className={`palette-item ${i === cursor ? "cursor" : ""}`} disabled={e.disabled} onMouseEnter={() => setCursor(i)} onClick={() => pick(e)}>
+              <Table2 size={13} className="muted" />
+              <span className="palette-name">{e.label}</span>
+              <span className="palette-meta">{e.meta}</span>
+            </button>
+          ))}
+          {!shown.length && <div className="palette-msg muted">{entries.length ? "No referencing tables match" : "No tables reference this row"}</div>}
+        </div>
+        <div className="palette-foot">
+          {total} referencing table{total === 1 ? "" : "s"}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function TableDoc({ client, schema, table, state, onStateChange, active, onDirtyChange, onOpenTable }: Props) {
   const { confirm, dialog } = useConfirm();
   const [mode, setMode] = useState<"data" | "structure">(state?.mode ?? "data");
@@ -101,6 +169,8 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
   const [showRow, setShowRow] = useInspectorPref();
   /** After a save: a short confirmation and a brief highlight on the rows that were updated. */
   const [saved, setSaved] = useState<{ text: string; rows: number[] }>();
+  /** The loaded row whose full list of referencing tables is open (from the cell menu's More…). */
+  const [moreIncoming, setMoreIncoming] = useState<number>();
   useEffect(() => {
     if (!saved) return;
     const t = setTimeout(() => setSaved(undefined), 2600);
@@ -229,22 +299,26 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
     if (p.ins != null) setStaged((s) => dropInsert(s, p.ins!));
     else if (!pkClipped(p.row!)) setStaged((s) => toggleDelete(s, p.row!));
   };
+  /** Jump to `toTable` filtered to rows whose `keyCols` equal this row's `cols`, as saved. */
+  const jumpTo = (row: number, cols: string[], keyCols: string[], toSchema: string, toTable: string, verb: string): KeyEntry => {
+    const vals = cols.map((col) => {
+      const j = names.indexOf(col);
+      return j < 0 ? null : loadedCell(row, j);
+    });
+    const usable = vals.every((v) => v != null && !looksClipped(v));
+    const cond = keyCols.map((k, i) => `${k} = ${vals[i] == null ? "NULL" : shortValue(vals[i]!)}`).join(" and ");
+    return { label: `${verb} ${toTable} where ${cond}`, meta: keyCols.join(", "), disabled: !usable, onSelect: () => onOpenTable!(toSchema, toTable, eqView(keyCols, vals as string[])) };
+  };
+  const incomingEntry = (row: number, e: GraphEdge) => jumpTo(row, e.toColumns, e.fromColumns, e.fromSchema, e.fromTable, "Rows in");
+  const moreEntries = useMemo(() => (moreIncoming == null ? [] : incoming.map((e) => incomingEntry(moreIncoming, e))), [moreIncoming, incoming, names, full]);
+
   /** "Open the referenced row" / "rows referencing this one", from the row as saved. */
   const fkMenu = (r: number, c: number): MenuItem[] => {
     const p = at(r);
     if (!onOpenTable || p.row == null || !data) return [];
-    const saved = (col: string) => {
-      const j = names.indexOf(col);
-      return j < 0 ? null : loadedCell(p.row!, j);
-    };
-    const go = (cols: string[], keyCols: string[], toSchema: string, toTable: string, label: string): MenuItem => {
-      const vals = cols.map(saved);
-      const usable = vals.every((v) => v != null && !looksClipped(v));
-      const cond = keyCols.map((k, i) => `${k} = ${vals[i] == null ? "NULL" : shortValue(vals[i]!)}`).join(" and ");
-      return { label: `${label} ${toTable} where ${cond}`, disabled: !usable, onSelect: () => onOpenTable(toSchema, toTable, eqView(keyCols, vals as string[])) };
-    };
-    const items = outgoing.filter((e) => e.fromColumns.includes(names[c])).map((e) => go(e.fromColumns, e.toColumns, e.toSchema, e.toTable, "Open"));
-    for (const e of incoming.slice(0, 12)) items.push(go(e.toColumns, e.fromColumns, e.fromSchema, e.fromTable, "Rows in"));
+    const items: MenuItem[] = outgoing.filter((e) => e.fromColumns.includes(names[c])).map((e) => jumpTo(p.row!, e.fromColumns, e.toColumns, e.toSchema, e.toTable, "Open"));
+    for (const e of incoming.slice(0, MAX_INCOMING)) items.push(incomingEntry(p.row!, e));
+    if (incoming.length > MAX_INCOMING) items.push({ label: `More… (${incoming.length - MAX_INCOMING} more referencing tables)`, onSelect: () => setMoreIncoming(p.row!) });
     return items;
   };
 
@@ -341,6 +415,13 @@ export function TableDoc({ client, schema, table, state, onStateChange, active, 
   return (
     <div className="doc">
       {dialog}
+      {moreIncoming != null && data && onOpenTable && (
+        <MoreIncomingKeys
+          entries={moreEntries}
+          total={incoming.length}
+          onClose={() => setMoreIncoming(undefined)}
+        />
+      )}
       {importing && data && (
         <ImportDialog
           client={client}

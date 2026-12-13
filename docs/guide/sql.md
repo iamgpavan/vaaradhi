@@ -11,7 +11,7 @@ Open a table from the tree, or press **⌘P** to find one by name. The grid load
 - **Filter bar:** add conditions per column; they run as a `WHERE` clause on the server.
 - **Structure:** columns, types, defaults, constraints, indexes and the tables that reference this one.
 - **Row details:** press **⌘I** to open the selected row in a side panel. See [Row details](#row-details).
-- **Follow foreign keys:** foreign key cells are underlined. Right-click one and choose **Open … where …** to open the referenced row, or choose **Rows in …** on any cell to see the rows that reference this one. The table opens filtered to the key; clear the filter to see all rows.
+- **Follow foreign keys:** foreign key cells are underlined. Right-click one and choose **Open … where …** to open the referenced row, or choose **Rows in …** on any cell to see the rows that reference this one. The menu lists the first 12 referencing tables; when there are more, **More…** opens a searchable list of all of them. The table opens filtered to the key; clear the filter to see all rows.
 - **Columns:** the **Columns** button (or **Hide column** in a header's right-click menu) hides columns and changes their order. The layout lasts while the app runs and is not saved. Copy uses the columns on screen; **Export all** and row details include every column.
 - **Row count:** an unfiltered table shows the planner's estimate (`~`). Click it to count the rows exactly.
 

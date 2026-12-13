@@ -4,6 +4,10 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 ## [Unreleased]
 
+### Added
+
+- **Follow every foreign key:** the right-click menu lists the first 12 tables that reference a row, and **More…** opens a searchable list of all of them.
+
 ## [0.1.0-beta.10] - 2026-12-13
 
 ### Added
