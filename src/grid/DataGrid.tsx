@@ -116,8 +116,14 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
       () => onNotice(`Copied ${what}`),
       () => onNotice("Clipboard not available", true),
     );
-  const save = (ext: "csv" | "json" | "md") => {
-    const text = ext === "csv" ? toCsv(names, rows) : ext === "json" ? toJson(names, rows) : toMarkdown(names, rows);
+  const save = (ext: "csv" | "json" | "md" | "sql") => {
+    const text = ext === "csv"
+      ? toCsv(names, rows)
+      : ext === "json"
+      ? toJson(names, rows)
+      : ext === "md"
+      ? toMarkdown(names, rows)
+      : toSqlInsert(insertTarget!.engine, insertTarget!.table, columns.map((c) => c.name), rows);
     api.exportFile(`${exportName}.${ext}`, new TextEncoder().encode(text)).then(
       (path) => onNotice(`Saved ${rows.length.toLocaleString()} rows to ${path}`),
       (e) => onNotice(asApiError(e).message, true),
@@ -144,6 +150,12 @@ export function DataGrid({ columns, rows, offset = 0, sort = [], onSort, selecte
       : []),
     { label: "Export CSV to Downloads", onSelect: () => save("csv") },
     { label: "Export JSON to Downloads", onSelect: () => save("json") },
+    { label: "Export Markdown to Downloads", onSelect: () => save("md") },
+    ...(insertTarget
+      ? [
+          { label: "Export SQL INSERT to Downloads", onSelect: () => save("sql") },
+        ]
+      : []),
     ...(cellMenu?.(row, col) ?? []),
   ];
 

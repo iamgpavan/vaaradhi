@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use crate::error::{AppError, AppResult};
 
 const MAX_BYTES: usize = 64 << 20;
-const EXTENSIONS: &[&str] = &["svg", "png", "csv", "json", "md"];
+const EXTENSIONS: &[&str] = &["svg", "png", "csv", "json", "md", "sql"];
 
 /// `name` reduced to letters, digits, `.`, `-` and `_`, with an allowed extension.
 fn safe_name(name: &str) -> AppResult<(String, &'static str)> {
