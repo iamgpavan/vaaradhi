@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aliases, completionContext, splitStatements, statementAt, tokenize } from "../pg/sql";
+import { aliases, completionContext, insertTable, splitStatements, statementAt, tokenize } from "../pg/sql";
 
 const texts = (sql: string) => splitStatements(sql).map((s) => s.text);
 
@@ -44,6 +44,28 @@ describe("tokenize", () => {
   it("round-trips the source text", () => {
     const sql = "select \"A\", E'x\\'y', $$q$$ /* c */ -- d\n from t";
     expect(tokenize(sql).map((t) => t.text).join("")).toBe(sql);
+  });
+});
+
+describe("insertTable", () => {
+  it("names the table of a plain single-table SELECT", () => {
+    expect(insertTable("select * from public.users where id = 1")).toEqual(["public", "users"]);
+    expect(insertTable('SELECT * FROM "public"."users"')).toEqual(["public", "users"]);
+    expect(insertTable("select u.id from users u order by 1 limit 5;")).toEqual(["users"]);
+  });
+  it("keeps query_result for joins, CTEs and subqueries", () => {
+    expect(insertTable("select * from users u join orders o on o.user_id = u.id")).toEqual(["query_result"]);
+    expect(insertTable("with x as (select * from users) select * from x")).toEqual(["query_result"]);
+    expect(insertTable("select * from (select * from users) x")).toEqual(["query_result"]);
+    expect(insertTable("select * from users where id in (select user_id from orders)")).toEqual(["query_result"]);
+  });
+  it("keeps query_result when there is no single table", () => {
+    expect(insertTable("select 1")).toEqual(["query_result"]);
+    expect(insertTable("insert into users values (1)")).toEqual(["query_result"]);
+    expect(insertTable("select * from users, orders")).toEqual(["query_result"]);
+    expect(insertTable("select * from users union select * from orders")).toEqual(["query_result"]);
+    expect(insertTable("select * into copy from users")).toEqual(["query_result"]);
+    expect(insertTable("select * from generate_series(1, 3)")).toEqual(["query_result"]);
   });
 });
 

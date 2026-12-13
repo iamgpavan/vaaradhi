@@ -4,6 +4,10 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 ## [Unreleased]
 
+### Changed
+
+- **Copy as SQL INSERT names the query's table** when the result comes from a plain single-table `SELECT`, so `select * from public.users` copies as `INSERT INTO "public"."users"`. Joins, CTEs, subqueries and unclear statements still use `query_result`.
+
 ## [0.1.0-beta.10] - 2026-12-13
 
 ### Added

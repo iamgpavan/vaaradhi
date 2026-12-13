@@ -19,7 +19,7 @@ import { SavedPanel } from "./SavedPanel";
 import { ParamBar } from "./ParamBar";
 import { ComparePanel } from "./ComparePanel";
 import { placeholders, type QueryParam } from "./params";
-import { splitStatements, tokenize } from "./sql";
+import { insertTable, splitStatements, tokenize } from "./sql";
 import { ExportAllButton, ExportStatus, exportFormats, useExport } from "../useExport";
 import { keys, mod } from "../platform";
 
@@ -489,7 +489,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
               <DataGrid
                 columns={currentCols}
                 rows={current.result.rows}
-                insertTarget={{ engine: client.engine, table: ["query_result"] }}
+                insertTarget={{ engine: client.engine, table: insertTable(current.sql) }}
                 selected={selected}
                 onSelect={setSelected}
                 exportName={`${ranOn ?? "query"}-results`}

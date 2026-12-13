@@ -186,6 +186,74 @@ export function aliases(statement: string): Record<string, string> {
   return out;
 }
 
+/** Table "Copy as SQL INSERT" names when the query's table is unclear. */
+export const QUERY_RESULT_TABLE = ["query_result"];
+
+const unquoteIdent = (text: string): string | undefined => {
+  const q = text[0];
+  if ((q !== '"' && q !== "`") || text.length < 2 || text[text.length - 1] !== q) return undefined;
+  return text.slice(1, -1).replace(q === "`" ? /``/g : /""/g, q);
+};
+
+/**
+ * Table a query result inserts into: the FROM table of a plain single-table
+ * SELECT, else `query_result`. Joins, CTEs, subqueries, set operations and
+ * anything the parser is unsure about keep the fallback.
+ */
+export function insertTable(sql: string): string[] {
+  const tokens = tokenize(sql).filter((t) => t.kind !== "space" && t.kind !== "comment");
+  if (tokens[tokens.length - 1]?.text === ";") tokens.pop();
+  const first = tokens[0];
+  if (first?.kind !== "keyword" || first.text.toLowerCase() !== "select") return QUERY_RESULT_TABLE;
+  let depth = 0;
+  let from = -1;
+  let selects = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.kind === "punct" && t.text === "(") depth++;
+    else if (t.kind === "punct" && t.text === ")") {
+      if (--depth < 0) return QUERY_RESULT_TABLE;
+    } else if (t.kind === "punct" && t.text === ";") return QUERY_RESULT_TABLE;
+    else if (t.kind === "keyword") {
+      const word = t.text.toLowerCase();
+      if (word === "select") {
+        // A nested SELECT is a subquery: too much to reason about.
+        if (depth > 0) return QUERY_RESULT_TABLE;
+        selects++;
+      } else if (depth === 0) {
+        if (word === "from") {
+          if (from >= 0) return QUERY_RESULT_TABLE;
+          from = i;
+        } else if (["join", "union", "intersect", "except", "into", "with"].includes(word)) return QUERY_RESULT_TABLE;
+      }
+    }
+  }
+  if (depth !== 0 || selects !== 1 || from < 0) return QUERY_RESULT_TABLE;
+  const parts: string[] = [];
+  let i = from + 1;
+  for (;;) {
+    const t = tokens[i];
+    if (!t) return QUERY_RESULT_TABLE;
+    if (t.kind === "ident") parts.push(t.text);
+    else if (t.kind === "quoted") {
+      const name = unquoteIdent(t.text);
+      if (name === undefined) return QUERY_RESULT_TABLE;
+      parts.push(name);
+    } else return QUERY_RESULT_TABLE;
+    i++;
+    if (tokens[i]?.kind === "punct" && tokens[i].text === ".") {
+      i++;
+      continue;
+    }
+    break;
+  }
+  // An optional alias, then only clauses (keywords) or the end.
+  if (tokens[i]?.kind === "keyword" && tokens[i].text.toLowerCase() === "as") i++;
+  if (tokens[i]?.kind === "ident" || tokens[i]?.kind === "quoted") i++;
+  const rest = tokens[i];
+  return rest && rest.kind !== "keyword" ? QUERY_RESULT_TABLE : parts;
+}
+
 /** Quote an identifier for the engine's SQL dialect. */
 export function quoteIdent(engine: string, name: string): string {
   return engine === "mysql" ? "`" + name.replace(/`/g, "``") + "`" : '"' + name.replace(/"/g, '""') + '"';
