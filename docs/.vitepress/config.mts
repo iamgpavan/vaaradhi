@@ -42,6 +42,7 @@ export default defineConfig({
         {
           text: "Reference",
           items: [
+            { text: "How Vaaradhi compares", link: "/guide/compare" },
             { text: "Keyboard shortcuts", link: "/guide/shortcuts" },
             { text: "Your data and privacy", link: "/guide/privacy" },
             { text: "Troubleshooting", link: "/guide/troubleshooting" },

@@ -4,6 +4,10 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 ## [Unreleased]
 
+### Added
+
+- **Comparison page in the guide.** A short, sourced comparison of Vaaradhi with TablePlus, DBeaver and Beekeeper Studio covering engines, production safety, password storage, telemetry, license and price, and platforms, with links to each vendor's documentation or pricing page.
+
 ## [0.1.0-beta.10] - 2026-12-13
 
 ### Added
