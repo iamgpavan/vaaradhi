@@ -39,6 +39,18 @@ Tests that need real servers are marked `#[ignore]` and run in CI on Linux. To r
 cd src-tauri && cargo test -- --include-ignored
 ```
 
+### Fuzzing
+
+`src-tauri/fuzz` fuzzes the parsers that read text from the user or an import file: the destructive-statement check, query parameter binding, and CSV / JSON import. It compiles those source files on their own, without Tauri, and checks properties as well as crashes (for example, a PostgreSQL parameter value always becomes exactly one quoted literal).
+
+```bash
+cd src-tauri/fuzz
+cargo test                                   # every harness over seeds + 20,000 generated inputs (stable)
+cargo +nightly fuzz run params_bind          # coverage-guided, needs cargo-fuzz
+```
+
+CI runs the stable harness tests on every change. ClusterFuzzLite (`.github/workflows/fuzz.yml`) fuzzes pull requests that touch these parsers and runs longer once a week. To fuzz a new parser, add a harness function to `src-tauri/fuzz/src/lib.rs`, a target in `fuzz_targets/`, and its name in `.clusterfuzzlite/build.sh`.
+
 ## Demo servers
 
 `scripts/demo/` has Docker containers with made-up data (a fictional bookshop) on non-default ports, and a demo build with its own identifier, `com.vaaradhi.demo`, so it never reads your real profiles or passwords. The screenshots and video in these docs come from it.
