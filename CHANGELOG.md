@@ -4,6 +4,10 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 ## [Unreleased]
 
+### Changed
+
+- **Reorder columns by dragging** in the **Columns** picker of a table tab; the arrow buttons still work for the keyboard.
+
 ## [0.1.0-beta.10] - 2026-12-13
 
 ### Added

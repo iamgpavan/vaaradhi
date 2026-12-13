@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const invoke = vi.fn();
@@ -11,7 +12,8 @@ vi.mock("@tanstack/react-virtual", () => ({
   }),
 }));
 
-import { arrange, move, toggle } from "../grid/columnLayout";
+import { DEFAULT_LAYOUT, arrange, move, toggle, type ColumnLayout } from "../grid/columnLayout";
+import { ColumnPicker } from "../grid/ColumnPicker";
 import { TableDoc } from "../pg/TableDoc";
 import { SessionClient } from "../session";
 
@@ -34,6 +36,45 @@ describe("arrange", () => {
     expect(arrange(names, m)).toEqual([0, 2, 3]);
     expect(move(names, m, "id", -1)).toBe(m);
     expect(toggle(m, "name", true).hidden).toEqual([]);
+  });
+});
+
+function Picker({ names }: { names: string[] }) {
+  const [layout, setLayout] = useState<ColumnLayout>(DEFAULT_LAYOUT);
+  return <ColumnPicker names={names} layout={layout} onChange={setLayout} />;
+}
+
+describe("column picker drag and drop", () => {
+  const names = ["id", "name", "email"];
+  const labels = (v: ReturnType<typeof render>) => [...v.container.querySelectorAll(".col-picker-pop li label span")].map((e) => e.textContent);
+  const row = (v: ReturnType<typeof render>, n: string) => v.getByRole("checkbox", { name: n }).closest("li")!;
+
+  it("reorders a column dropped on another row", () => {
+    const v = render(<Picker names={names} />);
+    fireEvent.click(v.getByRole("button", { name: "Columns" }));
+
+    fireEvent.dragStart(row(v, "email"));
+    fireEvent.dragOver(row(v, "id"));
+    fireEvent.drop(row(v, "id"));
+    expect(labels(v)).toEqual(["email", "id", "name"]);
+
+    fireEvent.dragStart(row(v, "email"));
+    fireEvent.drop(row(v, "name"));
+    expect(labels(v)).toEqual(["id", "name", "email"]);
+
+    // Dropping a row on itself changes nothing.
+    fireEvent.dragStart(row(v, "name"));
+    fireEvent.drop(row(v, "name"));
+    expect(labels(v)).toEqual(["id", "name", "email"]);
+  });
+
+  it("keeps the move buttons working after a drag", () => {
+    const v = render(<Picker names={names} />);
+    fireEvent.click(v.getByRole("button", { name: "Columns" }));
+    fireEvent.dragStart(row(v, "email"));
+    fireEvent.drop(row(v, "id"));
+    fireEvent.click(v.getByRole("button", { name: "Move id left" }));
+    expect(labels(v)).toEqual(["id", "email", "name"]);
   });
 });
 
