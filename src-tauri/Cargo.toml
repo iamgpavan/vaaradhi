@@ -24,7 +24,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 keyring = "3"
 zeroize = { version = "1", features = ["derive"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
-russh = "0.65.4"
+russh = "0.66.2"
 tokio-postgres = "0.7.18"
 tokio-postgres-rustls = "0.14.0"
 tokio-rustls = "0.26.6"
