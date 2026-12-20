@@ -39,7 +39,7 @@ Press **⌘T** for a query tab. The editor highlights SQL and completes table an
 | Cancel a running query | ⌘. |
 | Format SQL | ⌘⇧F |
 
-A run with several statements shows one result per statement. Queries can take parameters, filled in a bar above the results. A query result holds at most 50,000 rows; use **Export all** for more. Past queries are kept in the encrypted history for 30 days, and you can save queries you reuse.
+A run with several statements shows one result per statement. Queries can take parameters, filled in a bar above the results. A query result has the same **Columns** button as a table tab: hide or reorder columns for that result's columns while the app runs; nothing is saved. A query result holds at most 50,000 rows; use **Export all** for more. Past queries are kept in the encrypted history for 30 days, and you can save queries you reuse.
 
 ![EXPLAIN output](/screenshots/postgres-explain.png)
 

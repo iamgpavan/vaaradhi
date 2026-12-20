@@ -4,6 +4,11 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 ## [Unreleased]
 
+### Added
+
+- **Hide and reorder columns in query results too:** the **Columns** button works like in a table tab, kept per result while the app runs and never saved to disk.
+
+
 ## [0.1.0-beta.10] - 2026-12-13
 
 ### Added

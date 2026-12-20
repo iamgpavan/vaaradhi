@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlignLeft, Bookmark, Pin, CheckCircle2, ChevronDown, ChevronUp, Clock, FileSearch, Loader2, PanelRight, Play, PlayCircle, Trash2, XCircle } from "lucide-react";
 import { api, asApiError, type HistoryEntry, type ResultSet, type SavedQuery } from "../api";
 import { DataGrid, type ColumnWidths } from "../grid/DataGrid";
+import { ColumnPicker } from "../grid/ColumnPicker";
+import { arrange, isDefault, toggle, type ColumnLayout } from "../grid/columnLayout";
 import { useDraft } from "../useDraft";
 import { Inspector, useInspectorPref } from "../grid/Inspector";
 import type { SessionClient } from "../session";
@@ -262,7 +264,17 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
   const currentCols = current?.result?.columns.map((name) => ({ name })) ?? [];
   // Column widths per result shape, so re-running a query keeps the widths set by hand.
   const [resultWidths, setResultWidths] = useDraft<Record<string, ColumnWidths>>(client, "query:widths", {});
+  // Column layout (hidden and order) per result shape too, memory only like the widths.
+  const [resultLayouts, setResultLayouts] = useDraft<Record<string, ColumnLayout>>(client, "query:cols", {});
   const colSig = currentCols.map((c) => c.name).join("\u0000");
+  const layout = resultLayouts[colSig] ?? { order: [], hidden: [] };
+  const names = useMemo(() => currentCols.map((c) => c.name), [currentCols]);
+  const shown = useMemo(() => arrange(names, layout), [names, layout]);
+  const identity = isDefault(names, shown);
+  const gridColumns = useMemo(() => (identity ? currentCols : shown.map((i) => currentCols[i])), [currentCols, shown, identity]);
+  const fullRows = current?.result?.rows;
+  const gridRows = useMemo(() => (!fullRows || identity ? fullRows : fullRows.map((r) => shown.map((i) => r[i]))), [fullRows, shown, identity]);
+  const real = (c: number) => shown[c];
 
   const swatchStyle = target?.color ? ({ "--tc": `var(--tc-${target.color})` } as React.CSSProperties) : undefined;
   const startSave = () => setSaving(sql.split("\n")[0].slice(0, 60) || "Untitled");
@@ -428,6 +440,9 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
           </button>
         )}
         {current?.result && !collapsed && !current.plan && current.result.columns.length > 0 && (
+          <ColumnPicker names={names} layout={layout} onChange={(next) => setResultLayouts((all) => ({ ...all, [colSig]: next }))} />
+        )}
+        {current?.result && !collapsed && !current.plan && current.result.columns.length > 0 && (
           <ExportAllButton
             x={exporter}
             formats={formats}
@@ -487,8 +502,8 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
               <pre className="code-block plan">{current.result.rows.map((r) => r[0]).join("\n")}</pre>
             ) : current.result ? (
               <DataGrid
-                columns={currentCols}
-                rows={current.result.rows}
+                columns={gridColumns}
+                rows={gridRows ?? []}
                 insertTarget={{ engine: client.engine, table: ["query_result"] }}
                 selected={selected}
                 onSelect={setSelected}
@@ -496,6 +511,13 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
                 onRowNumberClick={() => setShowRow(true)}
                 widths={resultWidths[colSig] ?? {}}
                 onWidths={(w) => setResultWidths((all) => ({ ...all, [colSig]: w }))}
+                headerItems={(c) => [
+                  {
+                    label: "Hide column",
+                    disabled: shown.length === 1,
+                    onSelect: () => setResultLayouts((all) => ({ ...all, [colSig]: toggle(all[colSig] ?? { order: [], hidden: [] }, names[real(c)], false) })),
+                  },
+                ]}
               />
             ) : null)}
 
