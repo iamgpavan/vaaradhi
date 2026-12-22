@@ -15,8 +15,9 @@ all-features = false
 # Known vulnerabilities fail the build; unmaintained crates are reported for review.
 # Unmaintained, no fixed version, reviewed 2026-12-13 (informational, not vulnerabilities):
 # - chrono (RUSTSEC-2026-0543), via russh: timestamps only.
-# - zvariant, zvariant_derive, zbus_names (RUSTSEC-2026-0370..0372), via keyring ->
-#   secret-service 4 -> zbus 4, Linux builds only. Leaving them means moving to keyring 4.
+# - zvariant, zvariant_derive, zbus_names (RUSTSEC-2026-0370..0372): only in Cargo.lock,
+#   from keyring's optional async Secret Service backend, which is off; never compiled
+#   (see osv-scanner.toml).
 yanked = "deny"
 ignore = []
 
