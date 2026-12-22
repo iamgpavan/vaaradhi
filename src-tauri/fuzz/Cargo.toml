@@ -1,0 +1,58 @@
+# Fuzz targets for the parsers that read text the user or a file supplies.
+# A separate workspace: it builds the parser modules from ../src on their own,
+# without Tauri or the database drivers, so it runs in the fuzzing container.
+#
+#   cargo test                    # every target over seeds + generated input (stable)
+#   cargo +nightly fuzz run sql_danger   # coverage-guided (needs cargo-fuzz)
+[package]
+name = "vaaradhi-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = { version = "0.4", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[features]
+# cargo-fuzz turns this on for the fuzz_targets binaries.
+libfuzzer = ["dep:libfuzzer-sys"]
+
+[[bin]]
+name = "sql_danger"
+path = "fuzz_targets/sql_danger.rs"
+test = false
+doc = false
+bench = false
+required-features = ["libfuzzer"]
+
+[[bin]]
+name = "params_bind"
+path = "fuzz_targets/params_bind.rs"
+test = false
+doc = false
+bench = false
+required-features = ["libfuzzer"]
+
+[[bin]]
+name = "import_csv"
+path = "fuzz_targets/import_csv.rs"
+test = false
+doc = false
+bench = false
+required-features = ["libfuzzer"]
+
+[[bin]]
+name = "import_json"
+path = "fuzz_targets/import_json.rs"
+test = false
+doc = false
+bench = false
+required-features = ["libfuzzer"]
