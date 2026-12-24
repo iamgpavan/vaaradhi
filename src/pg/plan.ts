@@ -164,7 +164,7 @@ function annotate(n: PlanNode, limited: boolean) {
   }
   if (n.details.some((d) => /Sort Method: external/.test(d))) note("Sorted on disk");
   if (/^(Parallel )?Hash$/.test(n.title) && Number(/Batches: (\d+)/.exec(n.details.join("\n"))?.[1] ?? 1) > 1) note("Hash table spilled to disk");
-  if (/^HashAggregate|HashAggregate$/.test(n.title) && n.details.some((d) => /Disk Usage: /.test(d))) note("Grouped on disk");
+  if (/^(\w+ )?HashAggregate$/.test(n.title) && n.details.some((d) => /Disk Usage: /.test(d))) note("Grouped on disk");
   if (/^(Parallel )?Seq Scan/.test(n.title)) note("Full table scan", false);
   if (n.neverRun) note("Never run", false);
   const below = limited || /^Limit$/.test(n.title);
