@@ -4,6 +4,14 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 ## [Unreleased]
 
+### Changed
+
+- **Quieter query toolbar.** Save and Format are icons, and `EXPLAIN ANALYZE` moved from a switch into the menu beside **Explain**. It now applies to one run instead of staying on. On writable connections, where it is unavailable, the menu says why.
+
+### Fixed
+
+- The schema name in the query toolbar sat too high in its box; the picker now also shows an arrow.
+
 ## [0.1.0-beta.10] - 2026-12-13
 
 ### Added

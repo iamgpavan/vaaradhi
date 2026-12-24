@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { FolderTree } from "lucide-react";
+import { ChevronDown, FolderTree } from "lucide-react";
 import { schemasFor, searchPathFor } from "./schemaCache";
 import type { SessionClient } from "../session";
 
@@ -51,6 +51,7 @@ export function SchemaPicker({ client, database }: { client: SessionClient; data
           </option>
         ))}
       </select>
+      <ChevronDown size={12} className="schema-pick-arrow" aria-hidden />
     </label>
   );
 }

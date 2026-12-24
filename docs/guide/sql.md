@@ -41,6 +41,8 @@ Press **⌘T** for a query tab. The editor highlights SQL and completes table an
 
 A run with several statements shows one result per statement. Queries can take parameters, filled in a bar above the results. A query result holds at most 50,000 rows; use **Export all** for more. Past queries are kept in the encrypted history for 30 days, and you can save queries you reuse.
 
+**Explain** shows the plan without running the statement. On read-only connections, the menu beside it can also run the statement and show real timings (`EXPLAIN ANALYZE`); this is not offered for SQLite.
+
 ![EXPLAIN output](/screenshots/postgres-explain.png)
 
 ## Edit data
