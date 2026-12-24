@@ -43,6 +43,8 @@ A run with several statements shows one result per statement. Queries can take p
 
 **Explain** shows the plan without running the statement. On read-only connections, the menu beside it can also run the statement and show real timings (`EXPLAIN ANALYZE`); this is not offered for SQLite.
 
+PostgreSQL plans open as a tree. The bar is the step's own share of the work, without the steps below it: cost for a plain plan, time for real timings. Click a step for its conditions and other details, or switch to **Text** for PostgreSQL's own output. Highlighted notes mark steps worth a look, such as one that reads 100,000 rows to keep 40. Shares are worked out from rounded averages, so read small differences loosely, most of all in parallel plans.
+
 ![EXPLAIN output](/screenshots/postgres-explain.png)
 
 ## Edit data
