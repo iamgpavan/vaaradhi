@@ -4,6 +4,11 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 ## [Unreleased]
 
+### Fixed
+
+- **MySQL and MariaDB values are shown and exported as stored.** In table tabs and exports, `DATE` columns no longer gain `00:00:00`, `TIME` keeps its fractions of a second, and `BIT` is a number that can be edited and filtered. Bytes that are not text appear as hexadecimal (`0xdeadbeef`); before, the grid and exports replaced them with `�`.
+- **Saving edits or importing on MySQL** no longer fails now and then with "a transaction is open", and a transaction you did open is always noticed, whatever the user's privileges.
+
 ## [0.1.0-beta.10] - 2026-12-13
 
 ### Added

@@ -94,6 +94,20 @@ async fn sqlite_honours_the_driver_contract() {
 
 #[tokio::test]
 #[ignore]
+async fn mysql_and_mariadb_honour_the_driver_contract() {
+    for port in crate::mysql_tests::ports() {
+        check(Case {
+            profile: crate::mysql_tests::profile(port, true),
+            read: query("select 1"),
+            write: query("create database vaaradhi_contract_probe"),
+            destructive: Some(query("delete from vaaradhi_contract_probe.t")),
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+#[ignore]
 async fn postgres_honours_the_driver_contract() {
     check(Case {
         profile: local(

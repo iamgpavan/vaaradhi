@@ -33,7 +33,14 @@ cargo test
 
 ### Live tests
 
-Tests that need real servers are marked `#[ignore]` and run in CI on Linux. To run them locally, start PostgreSQL on port 5432 (trust authentication for your user), Redis on 6379 and MongoDB on 27017, then:
+Tests that need real servers are marked `#[ignore]` and run in CI on Linux. To run them locally, start PostgreSQL on port 5432 (trust authentication for your user), Redis on 6379 and MongoDB on 27017. MySQL and MariaDB run in throwaway containers on their own ports, so the tests never touch a server you already have on 3306:
+
+```bash
+docker run -d --rm --name vaaradhi-test-mysql -p 127.0.0.1:33306:3306 -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_ROOT_HOST=% mysql:8.4
+docker run -d --rm --name vaaradhi-test-mariadb -p 127.0.0.1:33307:3306 -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=yes mariadb:11
+```
+
+Set `VAARADHI_TEST_MYSQL_PORTS` to use other ports. Then:
 
 ```bash
 cd src-tauri && cargo test -- --include-ignored

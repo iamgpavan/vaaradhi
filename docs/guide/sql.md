@@ -55,7 +55,7 @@ On a connection that can write, double-click a cell or press **↵** to edit it.
 
 - **Copy:** copy a cell, a row, or all rows as TSV, CSV, JSON, Markdown or SQL `INSERT` statements from the grid's menu.
 - **Export all:** streams a whole table or result to a CSV file, a JSON array, SQL `INSERT` statements or a Markdown table, without loading it into memory.
-- **SQL INSERT:** one statement per 100 rows, table and column names quoted for the engine, every value a string literal (the database converts it to the column's type) and NULL as `NULL`. A table export inserts into that table; a query result inserts into `query_result`, so rename it before running the file. An export stops, and says so, past 10 million rows or 2 GiB.
+- **SQL INSERT:** one statement per 100 rows, table and column names quoted for the engine, every value a string literal (the database converts it to the column's type) and NULL as `NULL`. In MySQL and SQLite, binary values are written as hexadecimal text, which the database does not convert back to bytes. A table export inserts into that table; a query result inserts into `query_result`, so rename it before running the file. An export stops, and says so, past 10 million rows or 2 GiB.
 - **Import:** loads a CSV (comma, semicolon, tab or pipe separated) or JSON file into a table, with a column mapping step. Import is disabled on read-only connections.
 
 ## Schema diagram

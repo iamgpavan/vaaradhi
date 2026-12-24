@@ -7,6 +7,8 @@ mod engine;
 mod error;
 mod export;
 mod history;
+#[cfg(test)]
+mod mysql_tests;
 mod peer;
 mod private_fs;
 mod probe;
