@@ -2,11 +2,13 @@
 //! for a table or documents for a collection. Parsing is lazy: drivers pull rows
 //! in batches, so a file is held once (as text) and never as a second, parsed copy.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
+use serde_json::value::RawValue;
 
 use crate::error::{AppError, AppResult};
 
@@ -183,49 +185,52 @@ impl Import {
                         Source::Index(i) => i.to_string(),
                     })
                     .collect();
-                Ok(Box::new(self.documents()?.map(move |d| {
-                    let d = d?;
-                    let obj = d
-                        .as_object()
-                        .ok_or(AppError::Invalid("every JSON record must be an object"))?;
-                    Ok(keys
-                        .iter()
-                        .map(|k| obj.get(k).and_then(json_text))
-                        .collect())
+                Ok(Box::new(self.raw_records()?.map(move |r| {
+                    let r = r?;
+                    if !r.get().starts_with('{') {
+                        return Err(AppError::Invalid("every JSON record must be an object"));
+                    }
+                    let obj: HashMap<String, &RawValue> =
+                        serde_json::from_str(r.get()).map_err(bad_json)?;
+                    keys.iter()
+                        .map(|k| obj.get(k).map_or(Ok(None), |v| json_text(v)))
+                        .collect()
                 })))
             }
         }
+    }
+
+    /// The records of a JSON file, each still as the text in the file: an array's
+    /// items, or one value per non-empty line (NDJSON).
+    fn raw_records(&self) -> AppResult<Box<dyn Iterator<Item = AppResult<&RawValue>> + '_>> {
+        let t = self.text.trim_start();
+        if t.starts_with('[') {
+            let all: Vec<&RawValue> = serde_json::from_str(t).map_err(|e| {
+                AppError::Connection(format!("not valid JSON (line {}): {e}", e.line()))
+            })?;
+            return Ok(Box::new(all.into_iter().map(Ok)));
+        }
+        Ok(Box::new(
+            self.text
+                .lines()
+                .enumerate()
+                .filter(|(_, l)| !l.trim().is_empty())
+                .map(|(n, l)| {
+                    serde_json::from_str(l).map_err(|e| {
+                        AppError::Connection(format!("line {}: not valid JSON: {e}", n + 1))
+                    })
+                }),
+        ))
     }
 
     /// Records as JSON objects (collections). CSV records become string fields,
     /// named by the mapping.
     pub fn documents(&self) -> AppResult<Box<dyn Iterator<Item = AppResult<Json>> + '_>> {
         match self.spec.format {
-            Format::Json => {
-                let t = self.text.trim_start();
-                if t.starts_with('[') {
-                    let all: Vec<Json> = serde_json::from_str(t).map_err(|e| {
-                        AppError::Connection(format!("not valid JSON (line {}): {e}", e.line()))
-                    })?;
-                    Ok(Box::new(all.into_iter().map(Ok)))
-                } else {
-                    // NDJSON: one value per non-empty line.
-                    Ok(Box::new(
-                        self.text
-                            .lines()
-                            .enumerate()
-                            .filter(|(_, l)| !l.trim().is_empty())
-                            .map(|(n, l)| {
-                                serde_json::from_str(l).map_err(|e| {
-                                    AppError::Connection(format!(
-                                        "line {}: not valid JSON: {e}",
-                                        n + 1
-                                    ))
-                                })
-                            }),
-                    ))
-                }
-            }
+            Format::Json => Ok(Box::new(
+                self.raw_records()?
+                    .map(|r| serde_json::from_str(r?.get()).map_err(bad_json)),
+            )),
             Format::Csv => {
                 let cols = self.columns();
                 Ok(Box::new(self.rows()?.map(move |r| {
@@ -242,14 +247,39 @@ impl Import {
     }
 }
 
-/// A JSON value as the text a SQL column receives: strings as is, numbers and
-/// booleans as written, objects and arrays as JSON, null as NULL.
-fn json_text(v: &Json) -> Option<String> {
-    match v {
-        Json::Null => None,
-        Json::String(s) => Some(s.clone()),
-        other => Some(other.to_string()),
+fn bad_json(e: serde_json::Error) -> AppError {
+    AppError::Connection(format!("not valid JSON: {e}"))
+}
+
+/// A JSON value as the text a SQL column receives: strings unquoted, null as NULL,
+/// anything else as written, without the spacing between tokens. Parsing a number would round it to an `f64`,
+/// losing digits of a long decimal or a large integer.
+fn json_text(v: &RawValue) -> AppResult<Option<String>> {
+    match v.get() {
+        "null" => Ok(None),
+        s if s.starts_with('"') => serde_json::from_str(s).map(Some).map_err(bad_json),
+        s => Ok(Some(compact(s))),
     }
+}
+
+/// Valid JSON text without the whitespace outside its strings.
+fn compact(s: &str) -> String {
+    let (mut quoted, mut escaped) = (false, false);
+    s.chars()
+        .filter(|&c| {
+            if quoted {
+                match c {
+                    _ if escaped => escaped = false,
+                    '\\' => escaped = true,
+                    '"' => quoted = false,
+                    _ => {}
+                }
+                return true;
+            }
+            quoted = c == '"';
+            !c.is_ascii_whitespace()
+        })
+        .collect()
 }
 
 /// RFC 4180 records: quoted fields may hold the delimiter, quotes (doubled) and
@@ -450,6 +480,47 @@ mod tests {
         let docs: Vec<_> = nd.documents().unwrap().collect();
         assert_eq!(docs.len(), 3);
         assert!(docs[2].as_ref().unwrap_err().to_string().contains("line 4"));
+    }
+
+    #[test]
+    fn json_numbers_keep_every_digit() {
+        let imp = Import::new(
+            br#"[{"a": 12345678901234567890.123456789, "b": 123456789012345678901234567890},
+                 {"a": 1.10, "b": "tab\tand \u00e9"}]"#
+                .to_vec(),
+            spec(json!({ "format": "json",
+                         "mapping": [{ "column": "a", "source": "a" }, { "column": "b", "source": "b" }] })),
+        )
+        .unwrap();
+        let rows: Vec<_> = imp.rows().unwrap().map(Result::unwrap).collect();
+        assert_eq!(
+            rows,
+            [
+                vec![
+                    Some("12345678901234567890.123456789".into()),
+                    Some("123456789012345678901234567890".into())
+                ],
+                vec![Some("1.10".into()), Some("tab\tand é".into())],
+            ]
+        );
+    }
+
+    #[test]
+    fn nested_json_is_compacted_outside_strings_only() {
+        assert_eq!(
+            compact("{\n  \"b\": [1.10, \"x  \\\" y\"],\n  \"a\": {}\n}"),
+            r#"{"b":[1.10,"x  \" y"],"a":{}}"#
+        );
+    }
+
+    #[test]
+    fn json_records_must_be_objects() {
+        let imp = Import::new(
+            b"[1]".to_vec(),
+            spec(json!({ "format": "json", "mapping": [{ "column": "a", "source": "a" }] })),
+        )
+        .unwrap();
+        assert!(imp.rows().unwrap().next().unwrap().is_err());
     }
 
     #[test]

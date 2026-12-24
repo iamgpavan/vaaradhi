@@ -4,6 +4,11 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 ## [Unreleased]
 
+### Fixed
+
+- **JSON import into a table keeps every digit.** Long decimals and very large integers were rounded on the way in. Nested objects and arrays keep their key order.
+- **Copy and export as JSON** from the grid menu keep both columns when a result has two with the same name (`id`, `id_2`), as **Export all** already did.
+
 ## [0.1.0-beta.10] - 2026-12-13
 
 ### Added
