@@ -567,10 +567,13 @@ pub(crate) fn within<T>(
     out
 }
 
-pub async fn table_rows(c: &Conn, q: RowsQuery) -> AppResult<Json> {
+pub async fn table_rows(c: &Conn, mut q: RowsQuery) -> AppResult<Json> {
     c.run(move |db| {
         let started = Instant::now();
         let cols = columns(db, &q.schema, &q.table)?;
+        if q.sorted() {
+            q.break_ties(&primary_key(db, &q.schema, &q.table)?);
+        }
         let (where_sql, order_sql, params) = sqlgen::build_clauses(&q, &cols, &SqliteDialect)?;
         let values: Vec<String> = params
             .into_iter()

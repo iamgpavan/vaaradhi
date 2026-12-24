@@ -4,6 +4,11 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 ## [Unreleased]
 
+### Fixed
+
+- **Paging through a sorted table shows every row once** (PostgreSQL, MySQL, SQLite). Sorting by a column with repeated values, such as a status or a date, could repeat rows on the next page and never show others. Rows with equal values are now ordered by the primary key. Tables without one can still be affected.
+- Stopping a PostgreSQL query just as it finished could leave the next query without a working Stop button.
+
 ## [0.1.0-beta.10] - 2026-12-13
 
 ### Added

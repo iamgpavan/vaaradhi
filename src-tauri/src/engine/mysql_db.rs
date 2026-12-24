@@ -650,11 +650,14 @@ impl Dialect for MySqlDialect {
     }
 }
 
-pub async fn table_rows(c: &mut Conn, q: &RowsQuery) -> AppResult<Json> {
+pub async fn table_rows(c: &mut Conn, mut q: RowsQuery) -> AppResult<Json> {
     let started = Instant::now();
     in_read_only(c, async |c: &mut Conn| {
         let cols = columns(c, &q.schema, &q.table).await?;
-        let (where_sql, order_sql, params) = sqlgen::build_clauses(q, &cols, &MySqlDialect)?;
+        if q.sorted() {
+            q.break_ties(&primary_key(c, &q.schema, &q.table).await?);
+        }
+        let (where_sql, order_sql, params) = sqlgen::build_clauses(&q, &cols, &MySqlDialect)?;
         let values: Vec<Value> = params
             .into_iter()
             .map(|p| match p {
@@ -884,7 +887,7 @@ impl Driver for MysqlDriver {
                 )
                 .await
             }
-            SqlOp::TableRows { query } => table_rows(c, &query).await,
+            SqlOp::TableRows { query } => table_rows(c, query).await,
             SqlOp::TableStructure { schema, table } => structure(c, &schema, &table).await,
             SqlOp::Completions => completions(c).await,
             SqlOp::Overview => super::mysql_meta::overview(c).await,
