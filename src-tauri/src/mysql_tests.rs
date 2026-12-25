@@ -498,3 +498,48 @@ async fn a_running_query_can_be_stopped_from_another_session() {
         after.expect("the session outlives its stopped query");
     }
 }
+
+/// Stop must reach the server. Dropping only our end let a stopped UPDATE run to
+/// its end there and commit.
+#[tokio::test]
+#[ignore]
+async fn stop_ends_the_statement_on_the_server() {
+    for port in ports() {
+        let db = Db::new(
+            port,
+            &[
+                "CREATE TABLE {db}.t (id INT PRIMARY KEY, v INT)",
+                "INSERT INTO {db}.t VALUES (1, 0)",
+            ],
+        )
+        .await;
+        // A few seconds of work before the row changes.
+        let slow = "UPDATE {db}.t SET v = 1 WHERE BENCHMARK(20000000, MD5('a')) = 0";
+        let stop = async {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            call(&db.tx, json!({ "op": "cancel" })).await.unwrap()
+        };
+        let (update, _) = tokio::join!(db.sql(slow), stop);
+        assert!(update.is_err(), "port {port}: the update was not stopped");
+
+        // Whatever is left of it must end before the row says anything.
+        let other = open(profile(port, false)).await;
+        let running = "SELECT id FROM information_schema.processlist
+                       WHERE info LIKE 'UPDATE%BENCHMARK%'";
+        for _ in 0..100 {
+            if sql(&other, running).await.unwrap()["rowCount"] == 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        let v = sql(&other, &format!("SELECT v FROM {}.t", db.name)).await;
+        assert_eq!(
+            v.unwrap()["rows"],
+            json!([["0"]]),
+            "port {port}: it committed"
+        );
+        // The session is still usable.
+        db.sql("SELECT 1").await.unwrap();
+        db.drop().await;
+    }
+}
