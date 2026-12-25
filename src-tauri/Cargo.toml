@@ -43,7 +43,7 @@ getrandom = "0.4"
 hmac = "0.13"
 sha1 = "0.11"
 data-encoding = "2"
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 mysql_async = { version = "0.37", default-features = false, features = ["default-rustls"] }
 
 # macOS: Keychain, and Touch ID / device password before production secrets are read.
