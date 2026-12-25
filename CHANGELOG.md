@@ -4,6 +4,10 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 ## [Unreleased]
 
+## [1.0.0-rc.1] - 2026-12-25
+
+The release candidate for 1.0. New features are frozen; only fixes go in before 1.0.0.
+
 ### Added
 
 - **Query plans as a tree** (PostgreSQL). **Explain** shows each step with its own share of the cost, or of the run time when you ask for real timings. It points out steps that read many rows to keep few, row estimates that are far off, and sorts, groupings and hash tables that spilled to disk. **Text** shows PostgreSQL's own output.
@@ -183,7 +187,8 @@ The first beta, for macOS.
 - Redis key tree, server information and slow log; MongoDB table and tree views, an aggregation builder and schema sampling.
 - Passwords in the macOS Keychain, read-only production connections with an idle disconnect, and confirmation for destructive statements.
 
-[Unreleased]: https://github.com/iamgpavan/vaaradhi/compare/v0.1.0-beta.10...HEAD
+[Unreleased]: https://github.com/iamgpavan/vaaradhi/compare/v1.0.0-rc.1...HEAD
+[1.0.0-rc.1]: https://github.com/iamgpavan/vaaradhi/compare/v0.1.0-beta.10...v1.0.0-rc.1
 [0.1.0-beta.10]: https://github.com/iamgpavan/vaaradhi/compare/v0.1.0-beta.9...v0.1.0-beta.10
 [0.1.0-beta.9]: https://github.com/iamgpavan/vaaradhi/compare/v0.1.0-beta.7...v0.1.0-beta.9
 [0.1.0-beta.7]: https://github.com/iamgpavan/vaaradhi/compare/v0.1.0-beta.6...v0.1.0-beta.7
