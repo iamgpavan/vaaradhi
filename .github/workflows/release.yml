@@ -168,7 +168,10 @@ jobs:
             echo "Signing and notarisation enabled."
           else
             echo "SIGNED=false" >> "$GITHUB_ENV"
-            echo "No Apple secrets: building unsigned."
+            # Ad-hoc signature: free, no certificate. Without it the bundle's signature
+            # is broken (resources not sealed), not just unknown to Gatekeeper.
+            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
+            echo "No Apple secrets: ad-hoc signature, not notarised."
           fi
 
       # MSI versions must be numeric: 0.1.0-beta.8 is written as 0.1.0.8.
@@ -187,6 +190,12 @@ jobs:
           # Empty on a dry run: build only, upload nothing.
           releaseId: ${{ needs.draft.outputs.id }}
           args: ${{ matrix.args }} ${{ env.EXTRA_ARGS }}
+
+      - name: Verify the app's signature is intact
+        if: runner.os == 'macOS'
+        env:
+          BUNDLE: ${{ matrix.bundle }}
+        run: codesign --verify --deep --strict --verbose=2 "$BUNDLE"/macos/*.app
 
       # Fail the release if signing or notarisation silently did not happen.
       - name: Verify signature, hardened runtime and notarisation

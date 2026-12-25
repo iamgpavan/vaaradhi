@@ -34,7 +34,8 @@ Create a fine-grained personal access token: resource owner `iamgpavan`, only th
 repositories `vaaradhi-releases` and `homebrew-vaaradhi`, permission **Contents: Read and
 write**. Save it as the `PUBLISH_TOKEN` secret of this repository.
 
-Without the Apple secrets the release is named "(UNSIGNED)" and marked pre-release.
+Without the Apple secrets the macOS app gets an ad-hoc signature: valid, but not from a
+known developer and not notarised. The release is named "(UNSIGNED)" and marked pre-release.
 Tags containing `-` (e.g. `-beta.1`) are marked as pre-releases.
 
 ## Signing and notarisation (one-time setup)

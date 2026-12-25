@@ -24,6 +24,7 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 - Stopping a PostgreSQL query just as it finished could leave the next query without a working Stop button.
 - The schema name in the query toolbar sat too high in its box; the picker now also shows an arrow.
 - **PostgreSQL connection errors say why.** A refused certificate, a wrong password or a missing database showed only "error performing TLS handshake" or "db error"; the server's reason now follows.
+- **The macOS app has a valid signature.** Its signature was incomplete, so macOS could not check that the app was intact. Builds are still not notarised by Apple, and the first launch of a downloaded `.dmg` still needs **Open Anyway**.
 
 ## [0.1.0-beta.10] - 2026-12-13
 
