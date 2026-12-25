@@ -4,6 +4,29 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 ## [Unreleased]
 
+### Added
+
+- **Query plans as a tree** (PostgreSQL). **Explain** shows each step with its own share of the cost, or of the run time when you ask for real timings. It points out steps that read many rows to keep few, row estimates that are far off, and sorts, groupings and hash tables that spilled to disk. **Text** shows PostgreSQL's own output.
+- **CA certificate file per connection,** for servers whose certificate comes from a private CA, such as AWS RDS. The certificate and host name are fully checked, and only the CAs in the file are trusted for that server.
+
+### Changed
+
+- **Quieter query toolbar.** Save and Format are icons, and `EXPLAIN ANALYZE` moved from a switch into the menu beside **Explain**. It now applies to one run instead of staying on. On writable connections, where it is unavailable, the menu says why.
+- **Homebrew** no longer prints a deprecation warning for Vaaradhi when it installs or updates the app.
+
+### Fixed
+
+- **Stop really stops a MySQL or MariaDB statement.** Before, Stop only closed our side: the server ran a stopped `UPDATE` to its end and committed it. Statements that reach the time limit are now stopped on the server too. If the server can't be told to stop, the message says that the statement may still take effect.
+- **MySQL and MariaDB values are shown and exported as stored.** In table tabs and exports, `DATE` columns no longer gain `00:00:00`, `TIME` keeps its fractions of a second, and `BIT` is a number that can be edited and filtered. Bytes that are not text appear as hexadecimal (`0xdeadbeef`); before, the grid and exports replaced them with `�`.
+- **Saving edits or importing on MySQL** no longer fails now and then with "a transaction is open", and a transaction you did open is always noticed, whatever the user's privileges.
+- **JSON import into a table keeps every digit.** Long decimals and very large integers were rounded on the way in. Nested objects and arrays keep their key order.
+- **Copy and export as JSON** from the grid menu keep both columns when a result has two with the same name (`id`, `id_2`), as **Export all** already did.
+- **Paging through a sorted table shows every row once** (PostgreSQL, MySQL, SQLite). Sorting by a column with repeated values, such as a status or a date, could repeat rows on the next page and never show others. Rows with equal values are now ordered by the primary key. Tables without one can still be affected.
+- Stopping a PostgreSQL query just as it finished could leave the next query without a working Stop button.
+- The schema name in the query toolbar sat too high in its box; the picker now also shows an arrow.
+- **PostgreSQL connection errors say why.** A refused certificate, a wrong password or a missing database showed only "error performing TLS handshake" or "db error"; the server's reason now follows.
+- **The macOS app has a valid signature.** Its signature was incomplete, so macOS could not check that the app was intact. Builds are still not notarised by Apple, and the first launch of a downloaded `.dmg` still needs **Open Anyway**.
+
 ## [0.1.0-beta.10] - 2026-12-13
 
 ### Added

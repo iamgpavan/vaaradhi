@@ -6,6 +6,7 @@
 use std::time::Instant;
 
 use async_trait::async_trait;
+use mysql_async::consts::{ColumnType, StatusFlags};
 use mysql_async::prelude::FromRow;
 use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Opts, OptsBuilder, Params, Row, SslOpts, Value};
@@ -91,9 +92,19 @@ pub async fn connect(
         TlsMode::Disable => None,
         // Via a tunnel the driver dials 127.0.0.1; verify the certificate against the
         // real server name instead, so verify-full stays full through SSH.
-        TlsMode::VerifyFull => Some(
-            SslOpts::default().with_danger_tls_hostname_override(tunneled.then(|| p.host.clone())),
-        ),
+        TlsMode::VerifyFull => {
+            let ssl = SslOpts::default()
+                .with_danger_tls_hostname_override(tunneled.then(|| p.host.clone()));
+            Some(match p.ca_file.as_deref() {
+                Some(ca) => ssl.with_disable_built_in_roots(true).with_root_certs(
+                    crate::tls::read_ca_file(ca.as_ref())?
+                        .into_iter()
+                        .map(|c| c.to_vec().into())
+                        .collect(),
+                ),
+                None => ssl,
+            })
+        }
         TlsMode::Require => Some(
             SslOpts::default()
                 .with_danger_accept_invalid_certs(true)
@@ -127,39 +138,87 @@ pub async fn connect(
     Ok((conn, forward))
 }
 
-fn text(v: &Value) -> Option<String> {
-    match v {
-        Value::Bytes(b) => Some(clip(String::from_utf8_lossy(b).into_owned())),
-        v => full_text(v),
-    }
+/// A cell for the grid: [`full_text`], cut to the size limit.
+fn text(v: &Value, ty: ColumnType) -> Option<String> {
+    full_text(v, ty).map(clip)
 }
 
-/// A value exactly as sent (exports: nothing is clipped).
-fn full_text(v: &Value) -> Option<String> {
+/// A value exactly as stored (exports: nothing is clipped). The same value reads
+/// the same over the text protocol (queries) and the binary one (tables), which
+/// need the column's type to tell a DATE from a DATETIME and a BIT from bytes.
+fn full_text(v: &Value, ty: ColumnType) -> Option<String> {
+    let fraction = |us: u32| match us {
+        0 => String::new(),
+        us => format!(".{us:06}"),
+    };
     Some(match v {
         Value::NULL => return None,
-        Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
+        Value::Bytes(b) if ty == ColumnType::MYSQL_TYPE_BIT && b.len() <= 8 => b
+            .iter()
+            .fold(0u64, |n, x| n << 8 | u64::from(*x))
+            .to_string(),
+        Value::Bytes(b) => bytes_text(b),
         Value::Int(i) => i.to_string(),
         Value::UInt(u) => u.to_string(),
-        Value::Float(f) => f.to_string(),
-        Value::Double(d) => d.to_string(),
-        Value::Date(y, mo, d, h, mi, s, us) => {
-            if *us > 0 {
-                format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}.{us:06}")
-            } else {
-                format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}")
-            }
+        Value::Float(f) => float_text(f64::from(*f), f.to_string()),
+        Value::Double(d) => float_text(*d, d.to_string()),
+        Value::Date(y, mo, d, ..)
+            if matches!(
+                ty,
+                ColumnType::MYSQL_TYPE_DATE | ColumnType::MYSQL_TYPE_NEWDATE
+            ) =>
+        {
+            format!("{y:04}-{mo:02}-{d:02}")
         }
-        Value::Time(neg, days, h, mi, s, _) => format!(
-            "{}{:02}:{mi:02}:{s:02}",
+        Value::Date(y, mo, d, h, mi, s, us) => {
+            format!(
+                "{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}{}",
+                fraction(*us)
+            )
+        }
+        Value::Time(neg, days, h, mi, s, us) => format!(
+            "{}{:02}:{mi:02}:{s:02}{}",
             if *neg { "-" } else { "" },
-            *days * 24 + u32::from(*h)
+            *days * 24 + u32::from(*h),
+            fraction(*us)
         ),
     })
 }
 
+/// Text as is; bytes that are not text as a hexadecimal literal, so binary
+/// columns are never shown or exported with bytes replaced.
+fn bytes_text(b: &[u8]) -> String {
+    match std::str::from_utf8(b) {
+        Ok(s) if !s.contains('\0') => s.to_owned(),
+        _ => {
+            let mut out = String::with_capacity(2 + b.len() * 2);
+            out.push_str("0x");
+            for x in b {
+                out.push_str(&format!("{x:02x}"));
+            }
+            out
+        }
+    }
+}
+
+/// `plain`, or the exponent form MySQL itself uses for very large and small numbers.
+fn float_text(v: f64, plain: String) -> String {
+    if v != 0.0 && !(1e-15..1e15).contains(&v.abs()) {
+        format!("{v:e}")
+    } else {
+        plain
+    }
+}
+
+/// Column `i` of a row as text, cut to the grid's cell limit unless `full`.
+fn cell(r: &Row, i: usize, full: bool) -> Option<String> {
+    let ty = r.columns_ref().get(i)?.column_type();
+    r.as_ref(i)
+        .and_then(|v| if full { full_text(v, ty) } else { text(v, ty) })
+}
+
 pub(super) fn row_text(r: &Row, n: usize) -> Vec<Option<String>> {
-    (0..n).map(|i| r.as_ref(i).and_then(text)).collect()
+    (0..n).map(|i| cell(r, i, false)).collect()
 }
 
 /// Typed rows without mysql_async's panicking conversion: decoding straight into
@@ -341,24 +400,21 @@ async fn columns(c: &mut Conn, schema: &str, table: &str) -> AppResult<Vec<Colum
         .collect())
 }
 
-/// Whether the user left a transaction open (ran `BEGIN` in a query tab). MariaDB
-/// reports it in `@@in_transaction`; MySQL lists the connection's InnoDB
-/// transaction (seen once it has touched a table, which is when there is
-/// anything to lose). Without the PROCESS privilege MySQL cannot tell: assume none.
-async fn in_user_transaction(c: &mut Conn) -> bool {
-    let first = |r: AppResult<Vec<(Option<i64>,)>>| r.ok().and_then(|v| v.into_iter().next());
-    if let Some((v,)) = first(typed(c, "SELECT @@in_transaction", ()).await) {
-        return v == Some(1);
-    }
-    let sql = "SELECT COUNT(*) FROM information_schema.innodb_trx \
-               WHERE trx_mysql_thread_id = CONNECTION_ID()";
-    matches!(first(typed(c, sql, ()).await), Some((Some(n),)) if n > 0)
+/// Whether the user left a transaction open (ran `BEGIN` in a query tab). The
+/// server says so in the status of every reply; `DO 0` is the cheapest one that
+/// always ends in an OK packet and has no effect.
+async fn in_user_transaction(c: &mut Conn) -> AppResult<bool> {
+    c.query_drop("DO 0").await.map_err(my_err)?;
+    Ok(c.last_ok_packet().is_some_and(|ok| {
+        ok.status_flags()
+            .contains(StatusFlags::SERVER_STATUS_IN_TRANS)
+    }))
 }
 
 /// Refuse work that needs its own transaction while the user has one open:
 /// `START TRANSACTION` would silently commit theirs.
 async fn no_user_transaction(c: &mut Conn) -> AppResult<()> {
-    if in_user_transaction(c).await {
+    if in_user_transaction(c).await? {
         return Err(AppError::Invalid(
             "a transaction is open on this connection; run COMMIT or ROLLBACK in the query tab first",
         ));
@@ -372,7 +428,7 @@ async fn in_read_only<T>(
     c: &mut Conn,
     f: impl AsyncFnOnce(&mut Conn) -> AppResult<T>,
 ) -> AppResult<T> {
-    if in_user_transaction(c).await {
+    if in_user_transaction(c).await? {
         c.query_drop("SAVEPOINT vaaradhi_read")
             .await
             .map_err(my_err)?;
@@ -475,9 +531,7 @@ async fn drain<P: mysql_async::prelude::Protocol>(
     }
     crate::row_writer::lock(sink).columns(&names)?;
     while let Some(r) = result.next().await.map_err(my_err)? {
-        let values: Vec<Option<String>> = (0..names.len())
-            .map(|i| r.as_ref(i).and_then(full_text))
-            .collect();
+        let values: Vec<Option<String>> = (0..names.len()).map(|i| cell(&r, i, true)).collect();
         if !crate::row_writer::lock(sink).row(values.iter().map(Option::as_deref))? {
             break;
         }
@@ -639,6 +693,14 @@ impl Dialect for MySqlDialect {
     fn placeholder(&self, _: usize) -> String {
         "?".into()
     }
+    fn typed(&self, placeholder: &str, ty: &str) -> String {
+        // BIT is shown as a number; as text, '5' would mean its character code.
+        if ty.starts_with("bit") {
+            format!("CAST({placeholder} AS UNSIGNED)")
+        } else {
+            placeholder.to_owned()
+        }
+    }
     fn as_text(&self, ident: &str) -> String {
         format!("CAST({ident} AS CHAR)")
     }
@@ -650,11 +712,14 @@ impl Dialect for MySqlDialect {
     }
 }
 
-pub async fn table_rows(c: &mut Conn, q: &RowsQuery) -> AppResult<Json> {
+pub async fn table_rows(c: &mut Conn, mut q: RowsQuery) -> AppResult<Json> {
     let started = Instant::now();
     in_read_only(c, async |c: &mut Conn| {
         let cols = columns(c, &q.schema, &q.table).await?;
-        let (where_sql, order_sql, params) = sqlgen::build_clauses(q, &cols, &MySqlDialect)?;
+        if q.sorted() {
+            q.break_ties(&primary_key(c, &q.schema, &q.table).await?);
+        }
+        let (where_sql, order_sql, params) = sqlgen::build_clauses(&q, &cols, &MySqlDialect)?;
         let values: Vec<Value> = params
             .into_iter()
             .map(|p| match p {
@@ -760,7 +825,7 @@ pub async fn structure(c: &mut Conn, schema: &str, table: &str) -> AppResult<Jso
         .await
         .ok()
         .flatten();
-    let ddl = ddl_row.and_then(|r| r.as_ref(1).and_then(text));
+    let ddl = ddl_row.and_then(|r| cell(&r, 1, false));
     Ok(json!({
         "columns": cols.iter().map(|(n, t, nullable, d, key, cm)| json!({
             "name": n, "type": t, "nullable": nullable == "YES", "default": d,
@@ -843,9 +908,21 @@ impl Driver for MysqlDriver {
 
     /// An aborted reply leaves the wire protocol mid-packet.
     fn canceller(&self) -> Canceller {
-        Canceller::Abort {
-            breaks_session: true,
-        }
+        // Dropping our end is not enough: MySQL runs the statement to its end and
+        // commits it. The options are the session's own, so a tunneled session
+        // reaches the server through the same forwarded port.
+        let (opts, id) = (self.conn.opts().clone(), self.conn.id());
+        Canceller::Server(Box::new(move || {
+            Box::pin(async move {
+                let mut c = Conn::new(opts).await.map_err(my_err)?;
+                // KILL takes no placeholders; the id is a number.
+                c.query_drop(format!("KILL QUERY {id}"))
+                    .await
+                    .map_err(my_err)?;
+                let _ = c.disconnect().await;
+                Ok(())
+            })
+        }))
     }
 
     async fn import(&mut self, op: Json, data: &super::driver::ImportData) -> AppResult<Json> {
@@ -884,7 +961,7 @@ impl Driver for MysqlDriver {
                 )
                 .await
             }
-            SqlOp::TableRows { query } => table_rows(c, &query).await,
+            SqlOp::TableRows { query } => table_rows(c, query).await,
             SqlOp::TableStructure { schema, table } => structure(c, &schema, &table).await,
             SqlOp::Completions => completions(c).await,
             SqlOp::Overview => super::mysql_meta::overview(c).await,
@@ -978,16 +1055,26 @@ mod tests {
 
     #[test]
     fn renders_binary_protocol_values() {
-        assert_eq!(text(&Value::NULL), None);
-        assert_eq!(text(&Value::Int(-3)).unwrap(), "-3");
+        use ColumnType::*;
+        let t = |v: Value, ty| text(&v, ty);
+        assert_eq!(t(Value::NULL, MYSQL_TYPE_LONG), None);
+        assert_eq!(t(Value::Int(-3), MYSQL_TYPE_LONG).unwrap(), "-3");
+        let date = Value::Date(2026, 1, 2, 0, 0, 0, 0);
         assert_eq!(
-            text(&Value::Date(2026, 1, 2, 3, 4, 5, 0)).unwrap(),
-            "2026-01-02 03:04:05"
+            t(date.clone(), MYSQL_TYPE_DATETIME).unwrap(),
+            "2026-01-02 00:00:00"
         );
+        assert_eq!(t(date, MYSQL_TYPE_DATE).unwrap(), "2026-01-02");
         assert_eq!(
-            text(&Value::Time(true, 1, 2, 3, 4, 0)).unwrap(),
-            "-26:03:04"
+            t(Value::Time(true, 1, 2, 3, 4, 50), MYSQL_TYPE_TIME).unwrap(),
+            "-26:03:04.000050"
         );
+        let bytes = |b: &[u8], ty| t(Value::Bytes(b.to_vec()), ty).unwrap();
+        assert_eq!(bytes(b"\x01\x02", MYSQL_TYPE_BIT), "258");
+        assert_eq!(bytes(b"\xff\x00", MYSQL_TYPE_BLOB), "0xff00");
+        assert_eq!(bytes("é".as_bytes(), MYSQL_TYPE_BLOB), "é");
+        assert_eq!(t(Value::Double(1e300), MYSQL_TYPE_DOUBLE).unwrap(), "1e300");
+        assert_eq!(t(Value::Double(0.1), MYSQL_TYPE_DOUBLE).unwrap(), "0.1");
         assert_eq!(quote("we`ird"), "`we``ird`");
     }
 }

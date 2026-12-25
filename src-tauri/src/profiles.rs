@@ -72,6 +72,9 @@ pub struct Profile {
     pub username: Option<String>,
     #[serde(default)]
     pub tls: TlsMode,
+    /// PEM file with the only CAs trusted for this server (`verify-full` only).
+    #[serde(default)]
+    pub ca_file: Option<String>,
     #[serde(default)]
     pub read_only: bool,
     #[serde(default)]
@@ -129,6 +132,13 @@ impl Profile {
         } else if self.host.is_empty() || self.port == 0 {
             return Err(AppError::Invalid("host and port are required"));
         }
+        // Without verification the file would do nothing; don't keep one that
+        // suggests the server is being checked.
+        self.ca_file = self
+            .ca_file
+            .take()
+            .map(|f| f.trim().to_owned())
+            .filter(|f| !f.is_empty() && matches!(self.tls, TlsMode::VerifyFull));
         if let Some(ssh) = &self.ssh
             && (ssh.host.trim().is_empty() || ssh.username.trim().is_empty() || ssh.port == 0)
         {
@@ -254,6 +264,7 @@ mod tests {
             favorite: false,
             pinned: false,
             path: None,
+            ca_file: None,
         }
     }
 
@@ -303,6 +314,20 @@ mod tests {
         assert!(saved.ssh.is_none());
         assert!(matches!(saved.tls, TlsMode::Disable));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn ca_file_is_kept_only_when_certificates_are_verified() {
+        let mut p = sample(Environment::Dev);
+        p.ca_file = Some(" ~/certs/ca.pem ".into());
+        p.tls = TlsMode::VerifyFull;
+        let kept = p.clone().validated().unwrap();
+        assert_eq!(kept.ca_file.as_deref(), Some("~/certs/ca.pem"));
+        p.tls = TlsMode::Require;
+        assert_eq!(p.clone().validated().unwrap().ca_file, None);
+        p.tls = TlsMode::VerifyFull;
+        p.ca_file = Some("  ".into());
+        assert_eq!(p.validated().unwrap().ca_file, None);
     }
 
     #[test]

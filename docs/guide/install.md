@@ -8,7 +8,9 @@ Release v0.1.0-beta.7 and earlier have a macOS installer only. Windows and Linux
 
 ## macOS
 
-### With Homebrew
+### With Homebrew (recommended)
+
+Homebrew installs, updates and opens Vaaradhi without a first-launch warning.
 
 ```bash
 brew tap iamgpavan/vaaradhi    # once
@@ -43,6 +45,8 @@ Builds are not yet signed and notarised with an Apple Developer ID, so Gatekeepe
 1. Download either the `.msi` or the `-setup.exe` installer from the [releases page](https://github.com/iamgpavan/vaaradhi-releases/releases). Both install the same app. MSI versions must be numeric, so the `.msi` of a beta such as `0.1.0-beta.8` is numbered `0.1.0.8`.
 2. [Verify the download](#verify-the-download).
 3. Run the installer. The installers are not code-signed yet, so SmartScreen shows "Windows protected your PC" on the first run: click **More info**, then **Run anyway**.
+
+If **Smart App Control** is on (Windows 11), Windows can block the installer with no way to continue. Vaaradhi can't be installed there until its installers are signed. Turning Smart App Control off lowers the protection of the whole PC, so we don't recommend it for one app. See the [code signing policy](../security/code-signing).
 
 Production connections ask for Windows Hello. Without Windows Hello set up, Vaaradhi refuses production connections (see [Production safety](./production-safety)).
 

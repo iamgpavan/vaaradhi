@@ -173,12 +173,15 @@ async fn in_read_only<T>(
     res
 }
 
-pub async fn rows(c: &Client, q: &RowsQuery) -> AppResult<Json> {
+pub async fn rows(c: &Client, mut q: RowsQuery) -> AppResult<Json> {
     let limit = (q.limit as usize).clamp(1, MAX_ROWS);
     let started = Instant::now();
     in_read_only(c, async {
         let cols = columns(c, &q.schema, &q.table).await?;
-        let (where_sql, order_sql, params) = build_clauses(q, &cols)?;
+        if q.sorted() {
+            q.break_ties(&primary_key(c, &q.schema, &q.table).await?);
+        }
+        let (where_sql, order_sql, params) = build_clauses(&q, &cols)?;
         let refs: Vec<&(dyn ToSql + Sync)> = params.iter().map(Param::as_sql).collect();
         let select = cols
             .iter()

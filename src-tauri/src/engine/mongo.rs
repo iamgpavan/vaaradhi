@@ -39,7 +39,10 @@ pub async fn connect(
         Some(t) => {
             // The driver would dial 127.0.0.1 and could not verify the hostname, so
             // the forwarder runs TLS itself against the real host.
-            let tls = (!matches!(p.tls, TlsMode::Disable)).then(|| super::client_tls(p.tls));
+            let tls = match p.tls {
+                TlsMode::Disable => None,
+                _ => Some(super::client_tls(p)?),
+            };
             let (port, fwd) = t.forward_local(&p.host, p.port, tls).await?;
             ("127.0.0.1".to_owned(), port, Some(fwd))
         }
@@ -69,7 +72,11 @@ pub async fn connect(
     opts.tls = Some(match p.tls {
         TlsMode::Disable => Tls::Disabled,
         _ if tunneled => Tls::Disabled,
-        TlsMode::VerifyFull => Tls::Enabled(TlsOptions::default()),
+        TlsMode::VerifyFull => {
+            let mut tls = TlsOptions::default();
+            tls.ca_file_path = ca_file(p)?;
+            Tls::Enabled(tls)
+        }
         TlsMode::Require => Tls::Enabled(
             TlsOptions::builder()
                 .allow_invalid_certificates(true)
@@ -78,6 +85,16 @@ pub async fn connect(
     });
     let client = Client::with_options(opts).map_err(|e| conn_err("MongoDB", e))?;
     Ok((client, forward))
+}
+
+/// The profile's CA file for the driver, which reads it itself. Checked here
+/// first, so a bad file gives a clear message instead of a selection timeout.
+fn ca_file(p: &Profile) -> AppResult<Option<std::path::PathBuf>> {
+    let Some(path) = p.ca_file.as_deref().map(std::path::Path::new) else {
+        return Ok(None);
+    };
+    crate::tls::read_ca_file(path)?;
+    Ok(Some(crate::tunnel::expand_home(path)))
 }
 
 /// Connect from a connection string (`mongodb://` or `mongodb+srv://`): the
@@ -118,6 +135,9 @@ async fn uri_options(uri: &str, p: &Profile, s: &Secrets) -> AppResult<ClientOpt
         TlsMode::Disable => Tls::Disabled,
         TlsMode::VerifyFull => {
             tls.allow_invalid_certificates = None;
+            if let Some(ca) = ca_file(p)? {
+                tls.ca_file_path = Some(ca);
+            }
             Tls::Enabled(tls)
         }
         TlsMode::Require => {
@@ -176,7 +196,8 @@ fn selection_hint(message: &str) -> &'static str {
     let m = message.to_lowercase();
     if m.contains("certificate") || m.contains("tls") || m.contains("handshake") {
         "The TLS connection failed. Keep TLS on \"verify-full\" for Atlas; a proxy or antivirus \
-         that inspects TLS on this computer can also cause this."
+         that inspects TLS on this computer can also cause this. If the server's certificate comes \
+         from a private CA, set the connection's CA file."
     } else if m.contains("network is down") || m.contains("network is unreachable") {
         // ENETDOWN / ENETUNREACH: nothing was sent, so the server's access list is not the cause.
         "This computer has no network route to the cluster (\"network is down\"), so the request never \
@@ -804,6 +825,7 @@ mod tests {
             read_only: true,
             ssh: None,
             path: None,
+            ca_file: None,
             group: None,
             favorite: false,
             pinned: false,

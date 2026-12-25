@@ -26,7 +26,7 @@
    the public [iamgpavan/vaaradhi-releases](https://github.com/iamgpavan/vaaradhi-releases)
    repo, and updates the cask in
    [iamgpavan/homebrew-vaaradhi](https://github.com/iamgpavan/homebrew-vaaradhi).
-   Unsigned builds get a cask step that clears the quarantine flag; signed ones don't.
+   While the Apple secrets are not set, the cask clears the quarantine flag after installing.
 
 ### Publish token (one-time setup)
 
@@ -34,7 +34,8 @@ Create a fine-grained personal access token: resource owner `iamgpavan`, only th
 repositories `vaaradhi-releases` and `homebrew-vaaradhi`, permission **Contents: Read and
 write**. Save it as the `PUBLISH_TOKEN` secret of this repository.
 
-Without the Apple secrets the release is named "(UNSIGNED)" and marked pre-release.
+Without the Apple secrets the macOS app gets an ad-hoc signature: valid, but not from a
+known developer and not notarised. The draft notes say so.
 Tags containing `-` (e.g. `-beta.1`) are marked as pre-releases.
 
 ## Signing and notarisation (one-time setup)

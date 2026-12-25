@@ -7,6 +7,10 @@ updates:
     groups:
       cargo-minor-patch:
         update-types: [minor, patch]
+    ignore:
+      # Must be the version the `windows` crate itself uses, or its async types
+      # don't match. Bump it by hand together with `windows`.
+      - dependency-name: windows-future
   - package-ecosystem: npm
     directory: /
     schedule: { interval: weekly }

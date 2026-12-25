@@ -21,6 +21,9 @@ const ENGINES = Object.keys(ENGINE_INFO) as Engine[];
 const ENVS: Environment[] = ["local", "dev", "uat", "stage", "prod"];
 const ENV_LABEL: Record<Environment, string> = { local: "Local", dev: "Dev", uat: "UAT", stage: "Stage", prod: "Prod" };
 
+/** What the backend will save: the file only counts when certificates are verified. */
+const caFile = (p: Profile) => (p.tls === "verify-full" ? (p.caFile ?? "").trim() : "");
+
 const blank: Profile = {
   name: "",
   engine: "postgres",
@@ -128,7 +131,8 @@ export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDele
       initial!.host !== p.host ||
       initial!.port !== p.port ||
       (initial!.username ?? "") !== (p.username ?? "") ||
-      initial!.tls !== p.tls);
+      initial!.tls !== p.tls ||
+      caFile(initial!) !== caFile(p));
   const placeholder = (moved: boolean) => (!editing ? "" : moved ? "Server changed: enter it again" : `Saved in ${platform.secretStore}`);
 
   return (
@@ -238,6 +242,18 @@ export function ConnectionSheet({ initial, groups = [], onClose, onSaved, onDele
                 <option value="disable">Off</option>
               </select>
             </Row>
+            {p.tls === "verify-full" && (
+              <Row label="CA file">
+                <input
+                  value={p.caFile ?? ""}
+                  onChange={(e) => set("caFile", e.target.value || undefined)}
+                  placeholder="Optional: ~/certs/private-ca.pem"
+                  aria-label="CA certificate file"
+                  title="PEM file of a private CA, such as AWS RDS. Only the certificates in it are trusted for this server."
+                  spellCheck={false}
+                />
+              </Row>
+            )}
             {mongoUri && p.host.trim().startsWith("mongodb+srv://") && p.tls === "disable" && (
               <p className="hint warn">mongodb+srv servers (such as Atlas) require TLS and reset connections without it.</p>
             )}

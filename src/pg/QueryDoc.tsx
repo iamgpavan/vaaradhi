@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlignLeft, Bookmark, Pin, CheckCircle2, ChevronDown, ChevronUp, Clock, FileSearch, Loader2, PanelRight, Play, PlayCircle, Trash2, XCircle } from "lucide-react";
 import { api, asApiError, type HistoryEntry, type ResultSet, type SavedQuery } from "../api";
+import { ContextMenu } from "../ContextMenu";
 import { DataGrid, type ColumnWidths } from "../grid/DataGrid";
 import { useDraft } from "../useDraft";
 import { Inspector, useInspectorPref } from "../grid/Inspector";
@@ -17,6 +18,7 @@ import { invalidateSchema, schemaFor } from "./schemaCache";
 import { SchemaPicker } from "./SchemaPicker";
 import { SavedPanel } from "./SavedPanel";
 import { ParamBar } from "./ParamBar";
+import { PlanView } from "./PlanView";
 import { ComparePanel } from "./ComparePanel";
 import { placeholders, type QueryParam } from "./params";
 import { splitStatements, tokenize } from "./sql";
@@ -71,6 +73,9 @@ interface Run {
   params?: QueryParam[];
 }
 
+/** Explain instead of running: only the plan, or (read-only) run it for real timings. */
+type Plan = false | "plan" | "analyze";
+
 type Panel = { kind: "result"; index: number } | { kind: "messages" } | { kind: "history" } | { kind: "saved" } | { kind: "compare" };
 
 
@@ -97,13 +102,14 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
   /** A run waiting for placeholder values from the parameter bar. */
   /** A result kept for comparing with later runs (memory only). */
   const [pinned, setPinned] = useState<{ run: Run; at: Date } | null>(null);
-  const [pending, setPending] = useState<{ statements: string[]; plan: boolean; names: string[] } | null>(null);
+  const [pending, setPending] = useState<{ statements: string[]; plan: Plan; names: string[] } | null>(null);
   const [runs, setRuns] = useState<Run[]>([]);
   const [panel, setPanel] = useState<Panel>({ kind: "result", index: 0 });
   const [running, setRunning] = useState(false);
   const [selected, setSelected] = useState<number>();
   const [schema, setSchema] = useState<SchemaTable[]>([]);
-  const [analyze, setAnalyze] = useState(false);
+  const [explainMenu, setExplainMenu] = useState<{ x: number; y: number } | null>(null);
+  const closeExplainMenu = useCallback(() => setExplainMenu(null), []);
   const explainSyntax = ENGINES[client.engine].explain;
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [historySearch, setHistorySearch] = useState("");
@@ -141,7 +147,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
     if (panel.kind === "saved") loadSaved();
   }, [panel.kind, loadHistory, loadSaved]);
 
-  const execute = async (statements: string[], plan = false, maxRows?: number, values: Record<string, string | null> = paramValues) => {
+  const execute = async (statements: string[], plan: Plan = false, maxRows?: number, values: Record<string, string | null> = paramValues) => {
     if (running || !statements.length) return;
     setRunning(true);
     setCollapsed(false);
@@ -155,7 +161,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
     for (const stmt of statements) {
       if (cancelled.current) break;
       const ex = explainSyntax;
-      const prefix = ex ? (analyze && client.readOnly && ex.analyze ? ex.analyze : ex.plain) : "";
+      const prefix = ex ? (plan === "analyze" && client.readOnly && ex.analyze ? ex.analyze : ex.plain) : "";
       const text = plan ? `${prefix}${stmt}` : stmt;
       const started = performance.now();
       let run: Run;
@@ -163,9 +169,9 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
       const params = names.length ? names.map((name) => ({ name, value: name in values ? values[name] : "" })) : undefined;
       try {
         const result = await queryWithConfirm<ResultSet>(client, text, confirm, { maxRows, params });
-        run = { sql: stmt, db: ranOn, ok: true, result, plan, params };
+        run = { sql: stmt, db: ranOn, ok: true, result, plan: !!plan, params };
       } catch (e) {
-        run = { sql: stmt, db: ranOn, ok: false, error: asApiError(e).message, plan, params };
+        run = { sql: stmt, db: ranOn, ok: false, error: asApiError(e).message, plan: !!plan, params };
       }
       out.push(run);
       setRuns([...kept, ...out]);
@@ -200,7 +206,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
    * Run, asking for placeholder values first: the parameter bar opens for new
    * names, and running again with the bar open uses its values.
    */
-  const start = (statements: string[], plan = false) => {
+  const start = (statements: string[], plan: Plan = false) => {
     if (!statements.length) return;
     const names = [...new Set(statements.flatMap((s) => placeholders(s, client.engine)))];
     if (!names.length) {
@@ -218,9 +224,9 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
     if (text) start([text]);
   };
   const runAll = () => start(splitStatements(sql).map((s) => s.text));
-  const explain = () => {
+  const explain = (analyze = false) => {
     const text = editor.current?.currentText() ?? "";
-    if (text) start([text], true);
+    if (text) start([text], analyze ? "analyze" : "plan");
   };
   const fromParams = (ps?: QueryParam[]) => Object.fromEntries((ps ?? []).map((p) => [p.name, p.value]));
   const cancel = () => {
@@ -259,6 +265,8 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
   const gridRuns = runs.map((r, i) => ({ r, i })).filter(({ r }) => r.ok && r.result && r.result.columns.length);
   const current = panel.kind === "result" ? runs[panel.index] : undefined;
   const latest = [...gridRuns].reverse().find(({ r }) => !r.plan)?.r;
+  const planRows = current?.plan ? current.result?.rows : undefined;
+  const planLines = useMemo(() => (planRows ?? []).map((r) => r[0] ?? ""), [planRows]);
   const currentCols = current?.result?.columns.map((name) => ({ name })) ?? [];
   // Column widths per result shape, so re-running a query keeps the widths set by hand.
   const [resultWidths, setResultWidths] = useDraft<Record<string, ColumnWidths>>(client, "query:widths", {});
@@ -326,23 +334,46 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
             )}
             {ENGINES[client.engine].searchPath && <SchemaPicker client={client} database={target?.label} />}
             <WriteLock client={client} />
-            {explainSyntax?.analyze && (
-              <label className="toggle small" title={client.readOnly ? "EXPLAIN ANALYZE executes the query" : "Only on read-only connections, because ANALYZE executes the query"}>
-                <input type="checkbox" checked={analyze && client.readOnly} disabled={!client.readOnly} onChange={(e) => setAnalyze(e.target.checked)} />
-                <span className="switch" />
-                Analyze
-              </label>
-            )}
             <span className="spacer" />
-            <button className="btn ghost sm" onClick={startSave} title={keys("Save query (⌘S)")}>
-              <Bookmark size={12} /> Save
+            <button className="icon-btn sm" onClick={startSave} aria-label="Save query" title={keys("Save query (⌘S)")}>
+              <Bookmark size={13} />
             </button>
-            <button className="btn ghost sm" onClick={() => editor.current?.format()} title={keys("Format the selection or the statement at the cursor (⌘⇧F)")}>
-              <AlignLeft size={12} /> Format
+            <button className="icon-btn sm" onClick={() => editor.current?.format()} aria-label="Format" title={keys("Format the selection or the statement at the cursor (⌘⇧F)")}>
+              <AlignLeft size={13} />
             </button>
-            <button className="btn ghost sm" onClick={explain} disabled={running} title={keys("Explain (⌘E)")}>
-              <FileSearch size={12} /> Explain
-            </button>
+            <span className="split-btn">
+              <button className="btn ghost sm" onClick={() => explain()} disabled={running} title={keys("Show the plan without running the query (⌘E)")}>
+                <FileSearch size={12} /> Explain
+              </button>
+              {explainSyntax?.analyze && (
+                <button
+                  className="btn ghost sm"
+                  disabled={running}
+                  aria-label="More ways to explain"
+                  aria-haspopup="menu"
+                  aria-expanded={!!explainMenu}
+                  onClick={(e) => {
+                    const r = e.currentTarget.parentElement!.getBoundingClientRect();
+                    setExplainMenu({ x: r.left, y: r.bottom + 4 });
+                  }}
+                >
+                  <ChevronDown size={12} />
+                </button>
+              )}
+            </span>
+            {explainMenu && (
+              <ContextMenu
+                x={explainMenu.x}
+                y={explainMenu.y}
+                items={[
+                  { label: "Plan only", onSelect: () => explain() },
+                  client.readOnly
+                    ? { label: "Run it and show real timings", onSelect: () => explain(true) }
+                    : { label: "Timings need read-only", disabled: true, onSelect: () => {} },
+                ]}
+                onClose={closeExplainMenu}
+              />
+            )}
             <button className="btn sm" onClick={runAll} disabled={running} title={keys("Run all (⌘⇧↵)")}>
               <PlayCircle size={12} /> Run all
             </button>
@@ -366,7 +397,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
           onRun={runCurrent}
           onRunAll={runAll}
           onSelectionChange={setHasSelection}
-          onExplain={explain}
+          onExplain={() => explain()}
           onSave={startSave}
           schema={schema}
           placeholder={keys("Write SQL…  ⌘↵ run · ⌘⇧↵ run all · ⌘E explain · ⌃Space complete")}
@@ -484,7 +515,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
                 </div>
               )
             ) : current.plan && current.result && current.result.columns.length === 1 ? (
-              <pre className="code-block plan">{current.result.rows.map((r) => r[0]).join("\n")}</pre>
+              <PlanView lines={planLines} truncated={current.result.truncated} />
             ) : current.result ? (
               <DataGrid
                 columns={currentCols}

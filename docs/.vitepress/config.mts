@@ -55,6 +55,7 @@ export default defineConfig({
           items: [
             { text: "Security model", link: "/security/" },
             { text: "Threat model", link: "/security/threat-model" },
+            { text: "Code signing policy", link: "/security/code-signing" },
           ],
         },
       ],

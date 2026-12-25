@@ -13,6 +13,7 @@ Open a table from the tree, or press **⌘P** to find one by name. The grid load
 - **Row details:** press **⌘I** to open the selected row in a side panel. See [Row details](#row-details).
 - **Follow foreign keys:** foreign key cells are underlined. Right-click one and choose **Open … where …** to open the referenced row, or choose **Rows in …** on any cell to see the rows that reference this one. The table opens filtered to the key; clear the filter to see all rows.
 - **Columns:** the **Columns** button (or **Hide column** in a header's right-click menu) hides columns and changes their order. The layout lasts while the app runs and is not saved. Copy uses the columns on screen; **Export all** and row details include every column.
+- **Sorting:** rows with equal values in the sorted column are ordered by the primary key, so each row appears on exactly one page. Without a primary key, their order can change between pages.
 - **Row count:** an unfiltered table shows the planner's estimate (`~`). Click it to count the rows exactly.
 
 ![The filter bar](/screenshots/postgres-filter.png)
@@ -41,6 +42,10 @@ Press **⌘T** for a query tab. The editor highlights SQL and completes table an
 
 A run with several statements shows one result per statement. Queries can take parameters, filled in a bar above the results. A query result holds at most 50,000 rows; use **Export all** for more. Past queries are kept in the encrypted history for 30 days, and you can save queries you reuse.
 
+**Explain** shows the plan without running the statement. On read-only connections, the menu beside it can also run the statement and show real timings (`EXPLAIN ANALYZE`); this is not offered for SQLite.
+
+PostgreSQL plans open as a tree. The bar is the step's own share of the work, without the steps below it: cost for a plain plan, time for real timings. Click a step for its conditions and other details, or switch to **Text** for PostgreSQL's own output. Highlighted notes mark steps worth a look, such as one that reads 100,000 rows to keep 40. Shares are worked out from rounded averages, so read small differences loosely, most of all in parallel plans.
+
 ![EXPLAIN output](/screenshots/postgres-explain.png)
 
 ## Edit data
@@ -55,7 +60,7 @@ On a connection that can write, double-click a cell or press **↵** to edit it.
 
 - **Copy:** copy a cell, a row, or all rows as TSV, CSV, JSON, Markdown or SQL `INSERT` statements from the grid's menu.
 - **Export all:** streams a whole table or result to a CSV file, a JSON array, SQL `INSERT` statements or a Markdown table, without loading it into memory.
-- **SQL INSERT:** one statement per 100 rows, table and column names quoted for the engine, every value a string literal (the database converts it to the column's type) and NULL as `NULL`. A table export inserts into that table; a query result inserts into `query_result`, so rename it before running the file. An export stops, and says so, past 10 million rows or 2 GiB.
+- **SQL INSERT:** one statement per 100 rows, table and column names quoted for the engine, every value a string literal (the database converts it to the column's type) and NULL as `NULL`. In MySQL and SQLite, binary values are written as hexadecimal text, which the database does not convert back to bytes. A table export inserts into that table; a query result inserts into `query_result`, so rename it before running the file. An export stops, and says so, past 10 million rows or 2 GiB.
 - **Import:** loads a CSV (comma, semicolon, tab or pipe separated) or JSON file into a table, with a column mapping step. Import is disabled on read-only connections.
 
 ## Schema diagram

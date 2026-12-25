@@ -68,6 +68,32 @@ pub struct RowsQuery {
     pub offset: u64,
 }
 
+impl RowsQuery {
+    /// Whether [`break_ties`](Self::break_ties) has anything to do.
+    pub fn sorted(&self) -> bool {
+        !self.sort.is_empty()
+    }
+
+    /// Finish the user's sort with the primary key. Rows with equal sort values
+    /// have no order of their own, so the server may return them differently for
+    /// each page, repeating some rows and never showing others. The key goes in
+    /// the direction of the last column, which an index on it can still serve.
+    /// Unsorted queries stay as they are: ordering them could cost a filter its index.
+    pub fn break_ties(&mut self, pk: &[String]) {
+        let Some(desc) = self.sort.last().map(|s| s.desc) else {
+            return;
+        };
+        for column in pk {
+            if !self.sort.iter().any(|s| &s.column == column) {
+                self.sort.push(Sort {
+                    column: column.clone(),
+                    desc,
+                });
+            }
+        }
+    }
+}
+
 #[derive(Serialize, Clone, Debug)]
 pub struct Column {
     pub name: String,
@@ -413,6 +439,35 @@ mod tests {
         let (w, _, p) = build_clauses(&rq(vec![f]), &cols(), &Q).unwrap();
         assert_eq!(w, " WHERE (`id` = ?)");
         assert_eq!(p, vec![Param::One("1 OR 1=1".into())]);
+    }
+
+    #[test]
+    fn ties_are_broken_by_the_primary_key() {
+        let order = |sort: serde_json::Value, pk: &[&str]| {
+            let mut q: RowsQuery = serde_json::from_value(
+                serde_json::json!({ "schema": "s", "table": "t", "sort": sort }),
+            )
+            .unwrap();
+            q.break_ties(&pk.iter().map(|c| c.to_string()).collect::<Vec<_>>());
+            q.sort
+                .iter()
+                .map(|s| format!("{}{}", s.column, if s.desc { "-" } else { "+" }))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        use serde_json::json;
+        let status = json!([{ "column": "status", "desc": true }]);
+        assert_eq!(order(status.clone(), &["a", "b"]), "status- a- b-");
+        assert_eq!(order(status, &[]), "status-");
+        // A key column already in the sort keeps its place and direction.
+        assert_eq!(
+            order(
+                json!([{ "column": "b", "desc": true }, { "column": "x" }]),
+                &["a", "b"]
+            ),
+            "b- x+ a+"
+        );
+        assert_eq!(order(json!([]), &["a"]), "");
     }
 
     #[test]

@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value as Json, json};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::engine::driver::{Canceller, Driver, ImportData, Sink, parse_op};
+use crate::engine::driver::{Canceller, Driver, ImportData, Sink, StopOnServer, parse_op};
 use crate::engine::{self, Secrets, scrub};
 use crate::error::{AppError, AppResult};
 use crate::profiles::Profile;
@@ -22,6 +22,8 @@ use crate::tunnel::Tunnel;
 const OP_TIMEOUT: Duration = Duration::from_secs(150);
 /// Exports stream whole tables, so they get far longer (and stay cancellable).
 const EXPORT_TIMEOUT: Duration = Duration::from_secs(4 * 60 * 60);
+/// Longest wait for the server to accept a stop request.
+const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 const OPEN_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// A request from the UI, `{"op": "...", ...}`. The session handles `cancel`
@@ -192,7 +194,16 @@ async fn run(sh: Rc<Shared>, req: Request) {
         canceller: Some(canceller),
     });
     let res = match tokio::time::timeout(limit, work).await {
-        Err(_) => Err(AppError::Timeout),
+        Err(_) => {
+            // Giving up here does not end the statement on the server.
+            let canceller = sh.inflight.borrow_mut().take().and_then(|i| i.canceller);
+            match canceller {
+                Some(Canceller::Server(stop)) => drop(stop_on_server(stop).await),
+                Some(Canceller::Interrupt(stop)) => stop(),
+                _ => {}
+            }
+            Err(AppError::Timeout)
+        }
         Ok(Err(Aborted)) => Err(AppError::Cancelled),
         Ok(Ok(r)) => r,
     };
@@ -258,6 +269,28 @@ fn guard(d: &dyn Driver, read_only: bool, op: &Op) -> AppResult<()> {
     }
 }
 
+async fn stop_on_server(stop: StopOnServer) -> AppResult<()> {
+    tokio::time::timeout(STOP_TIMEOUT, stop())
+        .await
+        .unwrap_or(Err(AppError::Timeout))
+}
+
+/// The server could not be told to stop. Free the user from waiting, but don't
+/// call it cancelled: the statement may still finish and take effect.
+fn give_up(sh: &Shared, inflight: InFlight, why: &AppError) -> Json {
+    let Some(tx) = inflight.reply.borrow_mut().take() else {
+        return json!({ "cancelled": false }); // it ended meanwhile
+    };
+    // Not `Disconnected`: the UI answers that by reconnecting and resending reads.
+    let _ = tx.send(Err(AppError::Connection(format!(
+        "The server could not be told to stop ({why}). The statement may still be running and \
+         may take effect; check before you run it again"
+    ))));
+    inflight.abort.abort();
+    sh.broken.set(true);
+    json!({ "cancelled": false })
+}
+
 /// Cancel the running operation using the driver's strategy. Server-side cancels
 /// let the query fail on its own; aborts end it client-side and, when the driver
 /// says the protocol may be left mid-reply, mark the session broken.
@@ -267,9 +300,14 @@ async fn cancel(sh: &Shared) -> AppResult<Json> {
     };
     let breaks_session = match inflight.canceller.take() {
         Some(Canceller::Server(stop)) => {
-            stop().await?;
-            // Keep tracking it so a second cancel can still abort client-side.
-            *sh.inflight.borrow_mut() = Some(inflight);
+            if let Err(e) = stop_on_server(stop).await {
+                return Ok(give_up(sh, inflight, &e));
+            }
+            // Keep tracking it so a second cancel can still abort client-side, unless
+            // it ended meanwhile: the slot may now belong to the next operation.
+            if inflight.reply.borrow().is_some() {
+                *sh.inflight.borrow_mut() = Some(inflight);
+            }
             return Ok(json!({ "cancelled": true }));
         }
         Some(Canceller::Interrupt(stop)) => {
@@ -277,7 +315,9 @@ async fn cancel(sh: &Shared) -> AppResult<Json> {
             return Ok(json!({ "cancelled": true }));
         }
         Some(Canceller::Abort { breaks_session }) => breaks_session,
-        None => false,
+        // The server was asked already and has not ended it. Dropping our end now may
+        // leave the protocol mid-reply (MySQL), so don't reuse the connection.
+        None => true,
     };
     if let Some(tx) = inflight.reply.borrow_mut().take() {
         let _ = tx.send(Err(AppError::Cancelled));
@@ -287,6 +327,115 @@ async fn cancel(sh: &Shared) -> AppResult<Json> {
         sh.broken.set(true);
     }
     Ok(json!({ "cancelled": true }))
+}
+
+#[cfg(test)]
+mod stop_tests {
+    use super::*;
+
+    /// Never finishes a call; its server accepts or refuses the stop request.
+    struct Stuck {
+        accepts: bool,
+        asked: Rc<Cell<bool>>,
+    }
+
+    #[async_trait::async_trait(?Send)]
+    impl Driver for Stuck {
+        fn server(&self) -> &str {
+            "stuck"
+        }
+        fn database(&self) -> Option<String> {
+            None
+        }
+        fn danger(&self, _query: &str) -> Option<&'static str> {
+            None
+        }
+        fn canceller(&self) -> Canceller {
+            let (accepts, asked) = (self.accepts, self.asked.clone());
+            Canceller::Server(Box::new(move || {
+                Box::pin(async move {
+                    asked.set(true);
+                    accepts.then_some(()).ok_or(AppError::Timeout)
+                })
+            }))
+        }
+        async fn call(&mut self, _op: Json) -> AppResult<Json> {
+            std::future::pending().await
+        }
+    }
+
+    fn start(
+        accepts: bool,
+    ) -> (
+        Rc<Shared>,
+        Rc<Cell<bool>>,
+        oneshot::Receiver<AppResult<Json>>,
+    ) {
+        let asked = Rc::new(Cell::new(false));
+        let driver = Stuck {
+            accepts,
+            asked: asked.clone(),
+        };
+        let sh = Rc::new(Shared {
+            driver: tokio::sync::Mutex::new(Box::new(driver)),
+            read_only: true,
+            _tunnel: None,
+            inflight: RefCell::new(None),
+            broken: Cell::new(false),
+        });
+        let (reply, rx) = oneshot::channel();
+        let req = Request {
+            op: json!({ "op": "browse", "path": [] }).into(),
+            secrets: None,
+            sink: None,
+            source: None,
+            reply,
+        };
+        tokio::task::spawn_local(run(sh.clone(), req));
+        (sh, asked, rx)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_timeout_also_stops_the_statement_on_the_server() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (sh, asked, rx) = start(true);
+                assert!(matches!(rx.await.unwrap(), Err(AppError::Timeout)));
+                assert!(asked.get());
+                assert!(sh.broken.get());
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_second_stop_ends_the_session() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (sh, asked, rx) = start(true);
+                tokio::task::yield_now().await;
+                cancel(&sh).await.unwrap();
+                assert!(asked.get() && !sh.broken.get());
+                cancel(&sh).await.unwrap();
+                assert!(matches!(rx.await.unwrap(), Err(AppError::Cancelled)));
+                assert!(sh.broken.get());
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_refused_stop_is_not_reported_as_cancelled() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (sh, _, rx) = start(false);
+                tokio::task::yield_now().await;
+                assert_eq!(cancel(&sh).await.unwrap(), json!({ "cancelled": false }));
+                let err = rx.await.unwrap().unwrap_err();
+                assert!(matches!(err, AppError::Connection(_)));
+                assert!(err.to_string().contains("may still be running"), "{err}");
+                assert!(sh.broken.get());
+            })
+            .await;
+    }
 }
 
 #[cfg(test)]
@@ -361,6 +510,41 @@ mod live {
         let progress = crate::row_writer::lock(&sink).finish()?;
         let text = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
         Ok((text, progress))
+    }
+
+    /// Sorting by a column with many equal values must still show every row once.
+    #[tokio::test]
+    #[ignore]
+    async fn postgres_sorted_pages_neither_repeat_nor_skip_rows() {
+        let mut p = pg();
+        p.read_only = false;
+        with(p, |mut c, p| async move {
+            let t = format!("vaaradhi_page_{}", uuid::Uuid::new_v4().simple());
+            for sql in [
+                format!("create table {t} (id int primary key, status text)"),
+                format!("insert into {t} select g, 's' || g % 3 from generate_series(1, 5000) g"),
+            ] {
+                handle(&mut c, &p, q(&sql)).await.unwrap();
+            }
+            let mut seen = std::collections::HashSet::new();
+            for offset in (0..5000).step_by(500) {
+                let page = handle(
+                    &mut c,
+                    &p,
+                    json!({ "op": "tableRows", "schema": "public", "table": t, "limit": 500,
+                            "offset": offset, "sort": [{ "column": "status", "desc": true }] }),
+                )
+                .await;
+                for r in page.unwrap()["rows"].as_array().unwrap() {
+                    seen.insert(r[0].to_string());
+                }
+            }
+            let drop =
+                json!({ "op": "query", "text": format!("drop table {t}"), "confirmed": true });
+            handle(&mut c, &p, drop).await.unwrap();
+            assert_eq!(seen.len(), 5000);
+        })
+        .await;
     }
 
     #[tokio::test]

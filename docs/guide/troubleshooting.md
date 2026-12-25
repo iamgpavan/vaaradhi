@@ -16,6 +16,10 @@ Production connections need an owner check (see [Production safety](./production
 
 Vaaradhi stores passwords through the Secret Service. Start a keyring such as GNOME Keyring or KWallet and unlock it, then save the connection again.
 
+## The server's certificate is not trusted
+
+An error that mentions `UnknownIssuer` means that the server's certificate comes from an authority your computer doesn't know, usually a private one. Get the CA certificate from your server administrator or cloud provider and enter it as the connection's [CA file](./connections#private-certificate-authorities).
+
 ## The SSH host key has changed
 
 Vaaradhi refuses the connection and shows the old and new fingerprints. Ask your server administrator whether the server was rebuilt or moved. Replace the key only when they confirm the new fingerprint; otherwise the connection may be intercepted.

@@ -182,7 +182,7 @@ A single query result holds up to 50,000 rows; **Export all** handles anything l
 Index hints point at indexes that look unused or duplicated. On a writable connection you can stop an active query from the overview.
 
 - **SSH tunnels.** Connections to the same bastion share one tunnel. The host key is checked before any credential is sent: keys in `~/.ssh/known_hosts` or trusted earlier connect silently, an unknown key shows its fingerprint, and a changed key is refused until you compare both fingerprints.
-- **TLS.** *Verify certificate and hostname* by default, even through a tunnel. *Encrypt, don't verify certificate* and *Off* are there when you need them.
+- **TLS.** *Verify certificate and hostname* by default, even through a tunnel. For a private CA such as AWS RDS, give the connection its CA certificate file. *Encrypt, don't verify certificate* and *Off* are there when you need them.
 - **Resilient.** A dropped connection reopens on next use, and a running query can always be cancelled. Idle sessions close on their own: production after 15 minutes, others after 30 unless a live view is open.
 - **Comfortable.** Light and dark themes, a glass or solid look, and a home screen with groups and favourites. ⌘1 to ⌘9 switch connections, ⌘0 goes home.
 
@@ -197,7 +197,7 @@ Index hints point at indexes that look unused or duplicated. On a writable conne
 | | |
 |---|---|
 | **Database and SSH passwords** | Only in the macOS Keychain, Windows Credential Manager or the Linux Secret Service. The interface can save a password but can never read it back. |
-| **Saved passwords follow the server** | A password is only sent to the exact server it was saved for. Change the host, port, user, TLS mode or tunnel, and you type it again. |
+| **Saved passwords follow the server** | A password is only sent to the exact server it was saved for. Change the host, port, user, TLS mode, CA file or tunnel, and you type it again. |
 | **Connection profiles** | A file readable only by you, holding hosts, ports and users. Never passwords. |
 | **History and saved queries** | Encrypted with AES-256-GCM, key in the system keychain, kept 30 days. |
 | **Trusted SSH host keys** | Kept in an encrypted store. Your `~/.ssh/known_hosts` is read, never written. |
@@ -211,22 +211,20 @@ Read the full [security model](https://iamgpavan.github.io/vaaradhi/security/) a
 
 ## Install
 
-**[Download from the releases page](https://github.com/iamgpavan/vaaradhi-releases/releases)**
-
 | | |
 |---|---|
 | **macOS** 12 or later | `.dmg` for Apple Silicon and Intel |
 | **Windows** | `.msi` or setup `.exe`, 64-bit |
 | **Linux** | `.deb`, `.rpm` or `.AppImage`, 64-bit |
 
-On macOS, Homebrew handles the download and the first-launch prompt for you:
+**macOS:** install with Homebrew, and the app opens without a first-launch warning:
 
 ```bash
 brew tap iamgpavan/vaaradhi && brew trust iamgpavan/vaaradhi
 brew install vaaradhi
 ```
 
-On Debian or Ubuntu:
+**Windows, Linux, or macOS by hand:** [download from the releases page](https://github.com/iamgpavan/vaaradhi-releases/releases). On Debian or Ubuntu, then run:
 
 ```bash
 sudo apt install ./<downloaded-file>.deb
@@ -235,10 +233,10 @@ sudo apt install ./<downloaded-file>.deb
 <details>
 <summary><b>First launch warnings</b></summary>
 
-The beta installers are not code-signed yet, so your system warns on first launch.
+The installers are not signed by a certificate authority yet, so Windows and macOS can warn on first launch. See the [code signing policy](https://iamgpavan.github.io/vaaradhi/security/code-signing).
 
-- **macOS:** use Homebrew, or follow the [first-launch steps](https://iamgpavan.github.io/vaaradhi/guide/install).
-- **Windows:** SmartScreen shows a warning. Choose **More info**, then **Run anyway**.
+- **macOS:** no warning with Homebrew. For the `.dmg`, follow the [first-launch steps](https://iamgpavan.github.io/vaaradhi/guide/install).
+- **Windows:** SmartScreen shows a warning. Choose **More info**, then **Run anyway**. Windows 11 PCs with Smart App Control on can block it.
 - **Linux:** passwords use the Secret Service (GNOME Keyring or KWallet). The `.deb` and `.rpm` packages install the policy that production connections need for the password check.
 </details>
 
@@ -281,7 +279,7 @@ On Windows and Linux, use Ctrl instead of ⌘. The [full list](https://iamgpavan
 
 ## Roadmap
 
-- **Next:** signed and notarised builds, and more hardening for MySQL / MariaDB.
+- **Next:** a stable 1.0, and signed Windows installers. Notarised macOS builds come later.
 - **More databases** under consideration: ClickHouse, SQL Server, Elasticsearch / OpenSearch, DynamoDB and Cassandra.
 - **Kafka** is on hold until it can be supported safely; the [decision record](https://iamgpavan.github.io/vaaradhi/decisions/0005-kafka-deferred) explains why.
 
@@ -297,7 +295,7 @@ Yes. Open source under the Apache License 2.0, with no paid tier, account or con
 
 ### Why does my system warn me when I first open it?
 
-The beta builds are not code-signed yet. Verify the download with `SHA256SUMS` or `gh attestation verify`, then follow the [first-launch steps](https://iamgpavan.github.io/vaaradhi/guide/install). Homebrew handles this for you on macOS.
+The builds are not signed by a certificate authority yet. Verify the download with `SHA256SUMS` or `gh attestation verify`, then follow the [first-launch steps](https://iamgpavan.github.io/vaaradhi/guide/install). Homebrew handles this for you on macOS.
 
 ### Can I write to production at all?
 
