@@ -4,6 +4,10 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 ## [Unreleased]
 
+### Fixed
+
+- **The macOS app has a valid signature.** Its signature was incomplete, so macOS could not check that the app was intact. Builds are still not notarised by Apple, and the first launch of a downloaded `.dmg` still needs **Open Anyway**.
+
 ## [0.1.0-beta.10] - 2026-12-13
 
 ### Added
