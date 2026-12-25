@@ -6,6 +6,7 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 ### Fixed
 
+- **Stop really stops a MySQL or MariaDB statement.** Before, Stop only closed our side: the server ran a stopped `UPDATE` to its end and committed it. Statements that reach the time limit are now stopped on the server too. If the server can't be told to stop, the message says that the statement may still take effect.
 - **MySQL and MariaDB values are shown and exported as stored.** In table tabs and exports, `DATE` columns no longer gain `00:00:00`, `TIME` keeps its fractions of a second, and `BIT` is a number that can be edited and filtered. Bytes that are not text appear as hexadecimal (`0xdeadbeef`); before, the grid and exports replaced them with `�`.
 - **Saving edits or importing on MySQL** no longer fails now and then with "a transaction is open", and a transaction you did open is always noticed, whatever the user's privileges.
 

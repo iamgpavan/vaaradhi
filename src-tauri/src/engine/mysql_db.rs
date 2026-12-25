@@ -895,9 +895,21 @@ impl Driver for MysqlDriver {
 
     /// An aborted reply leaves the wire protocol mid-packet.
     fn canceller(&self) -> Canceller {
-        Canceller::Abort {
-            breaks_session: true,
-        }
+        // Dropping our end is not enough: MySQL runs the statement to its end and
+        // commits it. The options are the session's own, so a tunneled session
+        // reaches the server through the same forwarded port.
+        let (opts, id) = (self.conn.opts().clone(), self.conn.id());
+        Canceller::Server(Box::new(move || {
+            Box::pin(async move {
+                let mut c = Conn::new(opts).await.map_err(my_err)?;
+                // KILL takes no placeholders; the id is a number.
+                c.query_drop(format!("KILL QUERY {id}"))
+                    .await
+                    .map_err(my_err)?;
+                let _ = c.disconnect().await;
+                Ok(())
+            })
+        }))
     }
 
     async fn import(&mut self, op: Json, data: &super::driver::ImportData) -> AppResult<Json> {

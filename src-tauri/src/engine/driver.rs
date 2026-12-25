@@ -151,10 +151,12 @@ pub enum SqlExport {
     },
 }
 
+pub type StopOnServer = Box<dyn FnOnce() -> LocalBoxFuture<'static, AppResult<()>>>;
+
 /// Cancellation strategy for one in-flight operation.
 pub enum Canceller {
     /// Ask the server to stop; the running call then returns its own error.
-    Server(Box<dyn FnOnce() -> LocalBoxFuture<'static, AppResult<()>>>),
+    Server(StopOnServer),
     /// Interrupt locally; the connection stays usable.
     Interrupt(Box<dyn FnOnce()>),
     /// Drop the running future. `breaks_session` when the wire protocol may be
