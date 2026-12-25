@@ -57,24 +57,24 @@ jobs:
           path: tap
 
       - name: Update the Homebrew cask
+        env:
+          NOTARISED: ${{ secrets.APPLE_CERTIFICATE != '' }}
         run: |
           set -euo pipefail
           DMG=$(cd dist && ls -- *.dmg)
           [ "$(echo "$DMG" | wc -l)" -eq 1 ] || { echo "expected one .dmg"; exit 1; }
           SHA=$(cd dist && shasum -a 256 -- "$DMG" | cut -d' ' -f1)
           VERSION=${TAG#v}
-          # Unsigned builds: clear the quarantine flag, or Gatekeeper blocks the first
-          # launch. Signed, notarised builds need no workaround.
+          # Not notarised: clear the quarantine flag, or Gatekeeper blocks the first
+          # launch. Notarised builds need no workaround.
           QUARANTINE=""
-          # Legacy `postflight` (warns, still allowed in third-party taps): `postflight_steps`
-          # has no documented way to pass the app path to a command yet.
-          case "$TITLE" in *UNSIGNED*) QUARANTINE='
+          if [ "$NOTARISED" != true ]; then QUARANTINE='
             # Not notarised yet: without this, Gatekeeper blocks the first launch.
-            postflight do
-              system_command "/usr/bin/xattr",
-                             args: ["-dr", "com.apple.quarantine", "#{appdir}/Vaaradhi.app"]
+            postflight_steps do
+              run "/usr/bin/xattr",
+                  args: ["-dr", "com.apple.quarantine", "{{appdir}}/Vaaradhi.app"]
             end
-          ';; esac
+          '; fi
           mkdir -p tap/Casks
           cat > tap/Casks/vaaradhi.rb <<EOF
           cask "vaaradhi" do
@@ -89,7 +89,7 @@ jobs:
             depends_on macos: :monterey
 
             app "Vaaradhi.app"
-            # `vaaradhi --version`, `vaaradhi update` in the terminal.
+            # Terminal command: vaaradhi --version, vaaradhi update.
             binary "#{appdir}/Vaaradhi.app/Contents/MacOS/vaaradhi"
           $QUARANTINE
             zap trash: [

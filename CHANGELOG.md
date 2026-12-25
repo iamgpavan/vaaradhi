@@ -12,6 +12,7 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 ### Changed
 
 - **Quieter query toolbar.** Save and Format are icons, and `EXPLAIN ANALYZE` moved from a switch into the menu beside **Explain**. It now applies to one run instead of staying on. On writable connections, where it is unavailable, the menu says why.
+- **Homebrew** no longer prints a deprecation warning for Vaaradhi when it installs or updates the app.
 
 ### Fixed
 
