@@ -303,8 +303,11 @@ async fn cancel(sh: &Shared) -> AppResult<Json> {
             if let Err(e) = stop_on_server(stop).await {
                 return Ok(give_up(sh, inflight, &e));
             }
-            // Keep tracking it so a second cancel can still abort client-side.
-            *sh.inflight.borrow_mut() = Some(inflight);
+            // Keep tracking it so a second cancel can still abort client-side, unless
+            // it ended meanwhile: the slot may now belong to the next operation.
+            if inflight.reply.borrow().is_some() {
+                *sh.inflight.borrow_mut() = Some(inflight);
+            }
             return Ok(json!({ "cancelled": true }));
         }
         Some(Canceller::Interrupt(stop)) => {
@@ -312,7 +315,9 @@ async fn cancel(sh: &Shared) -> AppResult<Json> {
             return Ok(json!({ "cancelled": true }));
         }
         Some(Canceller::Abort { breaks_session }) => breaks_session,
-        None => false,
+        // The server was asked already and has not ended it. Dropping our end now may
+        // leave the protocol mid-reply (MySQL), so don't reuse the connection.
+        None => true,
     };
     if let Some(tx) = inflight.reply.borrow_mut().take() {
         let _ = tx.send(Err(AppError::Cancelled));
@@ -397,6 +402,21 @@ mod stop_tests {
                 let (sh, asked, rx) = start(true);
                 assert!(matches!(rx.await.unwrap(), Err(AppError::Timeout)));
                 assert!(asked.get());
+                assert!(sh.broken.get());
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_second_stop_ends_the_session() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (sh, asked, rx) = start(true);
+                tokio::task::yield_now().await;
+                cancel(&sh).await.unwrap();
+                assert!(asked.get() && !sh.broken.get());
+                cancel(&sh).await.unwrap();
+                assert!(matches!(rx.await.unwrap(), Err(AppError::Cancelled)));
                 assert!(sh.broken.get());
             })
             .await;
@@ -490,6 +510,41 @@ mod live {
         let progress = crate::row_writer::lock(&sink).finish()?;
         let text = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
         Ok((text, progress))
+    }
+
+    /// Sorting by a column with many equal values must still show every row once.
+    #[tokio::test]
+    #[ignore]
+    async fn postgres_sorted_pages_neither_repeat_nor_skip_rows() {
+        let mut p = pg();
+        p.read_only = false;
+        with(p, |mut c, p| async move {
+            let t = format!("vaaradhi_page_{}", uuid::Uuid::new_v4().simple());
+            for sql in [
+                format!("create table {t} (id int primary key, status text)"),
+                format!("insert into {t} select g, 's' || g % 3 from generate_series(1, 5000) g"),
+            ] {
+                handle(&mut c, &p, q(&sql)).await.unwrap();
+            }
+            let mut seen = std::collections::HashSet::new();
+            for offset in (0..5000).step_by(500) {
+                let page = handle(
+                    &mut c,
+                    &p,
+                    json!({ "op": "tableRows", "schema": "public", "table": t, "limit": 500,
+                            "offset": offset, "sort": [{ "column": "status", "desc": true }] }),
+                )
+                .await;
+                for r in page.unwrap()["rows"].as_array().unwrap() {
+                    seen.insert(r[0].to_string());
+                }
+            }
+            let drop =
+                json!({ "op": "query", "text": format!("drop table {t}"), "confirmed": true });
+            handle(&mut c, &p, drop).await.unwrap();
+            assert_eq!(seen.len(), 5000);
+        })
+        .await;
     }
 
     #[tokio::test]

@@ -591,7 +591,7 @@ impl Driver for PgDriver {
                     .await?,
                 )
             }
-            SqlOp::TableRows { query } => pg_table::rows(c, &query).await,
+            SqlOp::TableRows { query } => pg_table::rows(c, query).await,
             SqlOp::TableStructure { schema, table } => {
                 pg_table::structure(c, &schema, &table).await
             }

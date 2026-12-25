@@ -11,6 +11,8 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 - **Saving edits or importing on MySQL** no longer fails now and then with "a transaction is open", and a transaction you did open is always noticed, whatever the user's privileges.
 - **JSON import into a table keeps every digit.** Long decimals and very large integers were rounded on the way in. Nested objects and arrays keep their key order.
 - **Copy and export as JSON** from the grid menu keep both columns when a result has two with the same name (`id`, `id_2`), as **Export all** already did.
+- **Paging through a sorted table shows every row once** (PostgreSQL, MySQL, SQLite). Sorting by a column with repeated values, such as a status or a date, could repeat rows on the next page and never show others. Rows with equal values are now ordered by the primary key. Tables without one can still be affected.
+- Stopping a PostgreSQL query just as it finished could leave the next query without a working Stop button.
 
 ## [0.1.0-beta.10] - 2026-12-13
 
