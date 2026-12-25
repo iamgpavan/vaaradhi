@@ -221,8 +221,11 @@ jobs:
           BUNDLE: ${{ matrix.bundle }}
         run: |
           set -euo pipefail
-          dpkg-deb -c "$BUNDLE"/deb/*.deb | grep -q 'usr/share/polkit-1/actions/com.vaaradhi.app.policy'
-          rpm -qlp "$BUNDLE"/rpm/*.rpm | grep -q '^/usr/share/polkit-1/actions/com.vaaradhi.app.policy$'
+          # Capture first: `grep -q` exiting early would SIGPIPE the lister under pipefail.
+          DEB=$(dpkg-deb -c "$BUNDLE"/deb/*.deb)
+          RPM=$(rpm -qlp "$BUNDLE"/rpm/*.rpm)
+          grep -q 'usr/share/polkit-1/actions/com.vaaradhi.app.policy' <<<"$DEB"
+          grep -q '^/usr/share/polkit-1/actions/com.vaaradhi.app.policy$' <<<"$RPM"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

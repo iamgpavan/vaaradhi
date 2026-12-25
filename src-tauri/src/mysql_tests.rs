@@ -17,7 +17,7 @@ use crate::session::{self, Request, SessionTx};
 
 pub(crate) fn ports() -> Vec<u16> {
     std::env::var("VAARADHI_TEST_MYSQL_PORTS")
-        .unwrap_or_else(|_| "33306,33307".into())
+        .unwrap_or_else(|_| "13306,13307".into())
         .split(',')
         .map(|p| p.trim().parse().expect("a port number"))
         .collect()

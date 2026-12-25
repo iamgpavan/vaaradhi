@@ -54,7 +54,7 @@
 | **Production** | Read-only, owner check on open (Touch ID, Windows Hello or your password), closes after 15 idle minutes. |
 | **Price** | Free. No paid tier, no account, no limit on connections or tabs. |
 | **Network** | Only your own servers. An optional daily update check stays off until you agree to it. |
-| **Status** | Beta (0.1). Installers are not code-signed yet; every release ships checksums and build provenance. |
+| **Status** | Release candidate for 1.0. Installers are not signed by a certificate authority yet; every release ships checksums and build provenance. |
 
 Want to try it without touching a real database? The [demo setup](scripts/demo/README.md) starts PostgreSQL, MySQL, Redis and MongoDB with made-up data.
 
