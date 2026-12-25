@@ -42,7 +42,7 @@ pub async fn connect(p: &Profile, s: &Secrets, tunnel: Option<&Tunnel>) -> AppRe
         finish(cfg, stream, NoTls).await
     } else {
         cfg.ssl_mode(SslMode::Require);
-        let mut make = MakeRustlsConnect::new(client_tls(p.tls));
+        let mut make = MakeRustlsConnect::new(client_tls(p)?);
         // Infallible: building the connector cannot fail (host names are checked later).
         let Ok(tls) =
             <MakeRustlsConnect as MakeTlsConnect<BoxIo>>::make_tls_connect(&mut make, &p.host);
@@ -58,9 +58,19 @@ where
     let (client, conn) = cfg
         .connect_raw(stream, tls)
         .await
-        .map_err(|e| conn_err("PostgreSQL", e))?;
+        .map_err(|e| conn_err("PostgreSQL", with_cause(&e)))?;
     tokio::task::spawn_local(conn);
     Ok(client)
+}
+
+/// The error with its cause. The driver's own text stops at "error performing TLS
+/// handshake", which hides why the server's certificate was refused.
+fn with_cause(e: &(dyn std::error::Error + 'static)) -> String {
+    let text = e.to_string();
+    match e.source().map(ToString::to_string) {
+        Some(cause) if !text.contains(&cause) => format!("{text}: {cause}"),
+        _ => text,
+    }
 }
 
 pub(super) fn pg_err(e: tokio_postgres::Error) -> AppError {
@@ -79,7 +89,7 @@ pub async fn cancel(token: &CancelToken, p: &Profile, tunnel: Option<&Tunnel>) -
     if matches!(p.tls, TlsMode::Disable) {
         token.cancel_query_raw(stream, NoTls).await
     } else {
-        let mut make = MakeRustlsConnect::new(client_tls(p.tls));
+        let mut make = MakeRustlsConnect::new(client_tls(p)?);
         // Infallible: building the connector cannot fail (host names are checked later).
         let Ok(tls) =
             <MakeRustlsConnect as MakeTlsConnect<BoxIo>>::make_tls_connect(&mut make, &p.host);

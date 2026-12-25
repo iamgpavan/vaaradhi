@@ -7,6 +7,7 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 ### Added
 
 - **Query plans as a tree** (PostgreSQL). **Explain** shows each step with its own share of the cost, or of the run time when you ask for real timings. It points out steps that read many rows to keep few, row estimates that are far off, and sorts, groupings and hash tables that spilled to disk. **Text** shows PostgreSQL's own output.
+- **CA certificate file per connection,** for servers whose certificate comes from a private CA, such as AWS RDS. The certificate and host name are fully checked, and only the CAs in the file are trusted for that server.
 
 ### Changed
 
@@ -22,6 +23,7 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 - **Paging through a sorted table shows every row once** (PostgreSQL, MySQL, SQLite). Sorting by a column with repeated values, such as a status or a date, could repeat rows on the next page and never show others. Rows with equal values are now ordered by the primary key. Tables without one can still be affected.
 - Stopping a PostgreSQL query just as it finished could leave the next query without a working Stop button.
 - The schema name in the query toolbar sat too high in its box; the picker now also shows an arrow.
+- **PostgreSQL connection errors say why.** A refused certificate, a wrong password or a missing database showed only "error performing TLS handshake" or "db error"; the server's reason now follows.
 
 ## [0.1.0-beta.10] - 2026-12-13
 

@@ -13,11 +13,22 @@ A connection is a saved profile: the server address, the user, an optional SSH t
    - **Environment**: `local`, `dev`, `uat`, `stage` or `prod`. The tag colours the connection, and `prod` turns on [production safety](./production-safety).
    - **Host**, **Port**, **User** and **Password**. SQLite asks for a **File** instead.
    - **TLS**: *Verify certificate and hostname* (the default), *Encrypt, don't verify certificate*, or *Off*.
+   - **CA file** (optional, with *Verify certificate and hostname*): see [Private certificate authorities](#private-certificate-authorities).
 4. Click **Test connection** to try it, then **Add connection**.
 
 For MongoDB you can paste a `mongodb://` or `mongodb+srv://` connection string into **Host**. Vaaradhi moves a `user:password@` part out of the string: the user goes to **User** and the password to the secret store.
 
 ![A production connection being edited](/screenshots/connection-prod.png)
+
+## Private certificate authorities
+
+If your server's certificate comes from a private certificate authority (CA), enter the path of the CA's certificate in **CA file**. AWS RDS is a common case: download [its certificate bundle](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html) and use that file.
+
+- The file must be in PEM format (it contains `-----BEGIN CERTIFICATE-----`). It can hold several certificates.
+- Only the certificates in the file are trusted for this connection. The system's own list is not used.
+- The host name is still checked.
+- Vaaradhi saves the path, not the file. Keep the file where it is.
+- After you change the path, enter the database password again.
 
 ## SSH tunnels
 

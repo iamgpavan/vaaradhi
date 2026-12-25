@@ -161,11 +161,12 @@ pub async fn raw(p: &Profile, tunnel: Option<&Tunnel>) -> AppResult<BoxIo> {
     }
 }
 
-pub fn client_tls(mode: TlsMode) -> rustls::ClientConfig {
-    match mode {
-        TlsMode::VerifyFull => tls::verified(),
+pub fn client_tls(p: &Profile) -> AppResult<rustls::ClientConfig> {
+    Ok(match (p.tls, p.ca_file.as_deref()) {
+        (TlsMode::VerifyFull, Some(ca)) => tls::verified_with_ca(ca.as_ref())?,
+        (TlsMode::VerifyFull, None) => tls::verified(),
         _ => tls::unverified(),
-    }
+    })
 }
 
 #[cfg(test)]

@@ -78,7 +78,7 @@ pub async fn connect(p: &Profile, s: &Secrets, tunnel: Option<&Tunnel>) -> AppRe
     } else {
         let name = ServerName::try_from(p.host.clone())
             .map_err(|_| AppError::Invalid("invalid host name for TLS"))?;
-        let connector = tokio_rustls::TlsConnector::from(Arc::new(client_tls(p.tls)));
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(client_tls(p)?));
         Box::new(
             connector
                 .connect(name, stream)

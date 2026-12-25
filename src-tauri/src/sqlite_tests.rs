@@ -37,6 +37,7 @@ pub(crate) fn profile(path: &std::path::Path, read_only: bool) -> Profile {
         database: None,
         username: None,
         tls: TlsMode::Disable,
+        ca_file: None,
         read_only,
         ssh: None,
         group: None,

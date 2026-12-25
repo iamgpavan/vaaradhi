@@ -130,6 +130,7 @@ fn redis_via_ssh(ssh_port: u16) -> Profile {
         favorite: false,
         pinned: false,
         path: None,
+        ca_file: None,
     }
 }
 
@@ -290,15 +291,19 @@ async fn changed_host_key_is_refused_until_replaced() {
 
 /// A TLS echo server with a self-signed certificate for `cert_host`.
 async fn impostor_tls_server(cert_host: &str) -> u16 {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let cert = rcgen::generate_simple_self_signed(vec![cert_host.to_owned()]).unwrap();
-    let key = rustls::pki_types::PrivateKeyDer::Pkcs8(cert.signing_key.serialize_der().into());
+    tls_server(cert.cert.der().clone(), &cert.signing_key).await
+}
+
+async fn tls_server(cert: rustls::pki_types::CertificateDer<'static>, key: &rcgen::KeyPair) -> u16 {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let key = rustls::pki_types::PrivateKeyDer::Pkcs8(key.serialize_der().into());
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let cfg = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()
-        .with_single_cert(vec![cert.cert.der().clone()], key)
+        .with_single_cert(vec![cert], key)
         .unwrap();
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(cfg));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -334,6 +339,36 @@ async fn verify_full_refuses_an_impostor_certificate() {
     crate::tls::install_default_provider();
     let port = impostor_tls_server("localhost").await;
     assert!(handshake(crate::tls::verified(), port).await.is_err());
+}
+
+/// A private CA: its PEM file, and a server with a certificate it issued.
+async fn private_ca_server(cert_host: &str) -> (std::path::PathBuf, u16) {
+    let mut params = rcgen::CertificateParams::new(Vec::new()).unwrap();
+    params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    let ca_key = rcgen::KeyPair::generate().unwrap();
+    let ca = params.self_signed(&ca_key).unwrap();
+    let file = tmpdir().join("ca.pem");
+    std::fs::write(&file, ca.pem()).unwrap();
+    let key = rcgen::KeyPair::generate().unwrap();
+    let cert = rcgen::CertificateParams::new(vec![cert_host.to_owned()])
+        .unwrap()
+        .signed_by(&key, &rcgen::Issuer::new(params, ca_key))
+        .unwrap();
+    (file, tls_server(cert.der().clone(), &key).await)
+}
+
+#[tokio::test]
+async fn ca_file_verifies_only_servers_it_issued() {
+    crate::tls::install_default_provider();
+    let (ca, port) = private_ca_server("localhost").await;
+    let with_ca = |f: &std::path::Path| crate::tls::verified_with_ca(f).unwrap();
+    assert!(handshake(with_ca(&ca), port).await.is_ok());
+    // Unknown to the system roots, and to another private CA.
+    assert!(handshake(crate::tls::verified(), port).await.is_err());
+    let (other_ca, wrong_host) = private_ca_server("other.internal").await;
+    assert!(handshake(with_ca(&other_ca), port).await.is_err());
+    // The right CA does not excuse the wrong host name.
+    assert!(handshake(with_ca(&other_ca), wrong_host).await.is_err());
 }
 
 #[tokio::test]
