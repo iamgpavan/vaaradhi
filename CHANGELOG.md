@@ -4,6 +4,10 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 ## [Unreleased]
 
+### Added
+
+- **Query plans as a tree** (PostgreSQL). **Explain** shows each step with its own share of the cost, or of the run time when you ask for real timings. It points out steps that read many rows to keep few, row estimates that are far off, and sorts, groupings and hash tables that spilled to disk. **Text** shows PostgreSQL's own output.
+
 ### Changed
 
 - **Quieter query toolbar.** Save and Format are icons, and `EXPLAIN ANALYZE` moved from a switch into the menu beside **Explain**. It now applies to one run instead of staying on. On writable connections, where it is unavailable, the menu says why.

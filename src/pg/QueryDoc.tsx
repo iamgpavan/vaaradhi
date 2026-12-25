@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlignLeft, Bookmark, Pin, CheckCircle2, ChevronDown, ChevronUp, Clock, FileSearch, Loader2, PanelRight, Play, PlayCircle, Trash2, XCircle } from "lucide-react";
 import { api, asApiError, type HistoryEntry, type ResultSet, type SavedQuery } from "../api";
 import { ContextMenu } from "../ContextMenu";
@@ -18,6 +18,7 @@ import { invalidateSchema, schemaFor } from "./schemaCache";
 import { SchemaPicker } from "./SchemaPicker";
 import { SavedPanel } from "./SavedPanel";
 import { ParamBar } from "./ParamBar";
+import { PlanView } from "./PlanView";
 import { ComparePanel } from "./ComparePanel";
 import { placeholders, type QueryParam } from "./params";
 import { splitStatements, tokenize } from "./sql";
@@ -264,6 +265,8 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
   const gridRuns = runs.map((r, i) => ({ r, i })).filter(({ r }) => r.ok && r.result && r.result.columns.length);
   const current = panel.kind === "result" ? runs[panel.index] : undefined;
   const latest = [...gridRuns].reverse().find(({ r }) => !r.plan)?.r;
+  const planRows = current?.plan ? current.result?.rows : undefined;
+  const planLines = useMemo(() => (planRows ?? []).map((r) => r[0] ?? ""), [planRows]);
   const currentCols = current?.result?.columns.map((name) => ({ name })) ?? [];
   // Column widths per result shape, so re-running a query keeps the widths set by hand.
   const [resultWidths, setResultWidths] = useDraft<Record<string, ColumnWidths>>(client, "query:widths", {});
@@ -512,7 +515,7 @@ export function QueryDoc({ client, active, sql, onSqlChange, target, onSchemaCha
                 </div>
               )
             ) : current.plan && current.result && current.result.columns.length === 1 ? (
-              <pre className="code-block plan">{current.result.rows.map((r) => r[0]).join("\n")}</pre>
+              <PlanView lines={planLines} truncated={current.result.truncated} />
             ) : current.result ? (
               <DataGrid
                 columns={currentCols}
