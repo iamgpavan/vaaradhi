@@ -347,8 +347,8 @@ fn ssh_endpoint(p: &Profile) -> Option<(&str, u16, &str)> {
 /// `test_connection` receives the whole profile from the UI. Stored secrets must
 /// only ever go where they were saved for: otherwise a compromised webview could
 /// send a saved profile's id with its own host and receive the password. The DB
-/// password is reused only if the engine, host, port, user, TLS mode and SSH hop
-/// are unchanged; SSH secrets only if the SSH host, port and user are unchanged.
+/// password is reused only if the engine, host, port, user, TLS mode, CA file and
+/// SSH hop are unchanged; SSH secrets only if the SSH host, port and user are unchanged.
 fn reusable_secret_ids(saved: Option<&Profile>, p: &Profile) -> (Option<Uuid>, Option<Uuid>) {
     let Some(saved) = saved else {
         return (None, None);
@@ -359,7 +359,8 @@ fn reusable_secret_ids(saved: Option<&Profile>, p: &Profile) -> (Option<Uuid>, O
         && saved.host == p.host
         && saved.port == p.port
         && saved.username == p.username
-        && std::mem::discriminant(&saved.tls) == std::mem::discriminant(&p.tls);
+        && std::mem::discriminant(&saved.tls) == std::mem::discriminant(&p.tls)
+        && saved.ca_file == p.ca_file;
     (
         same_db.then_some(saved.id).flatten(),
         (same_ssh && p.ssh.is_some()).then_some(saved.id).flatten(),
@@ -1107,6 +1108,14 @@ mod secret_reuse_tests {
         let mut evil = s.clone();
         evil.tls = TlsMode::Disable;
         assert_eq!(reusable_secret_ids(Some(&s), &evil).0, None);
+    }
+
+    #[test]
+    fn another_ca_file_gets_no_db_password() {
+        let s = saved();
+        let mut evil = s.clone();
+        evil.ca_file = Some("/tmp/attacker-ca.pem".into());
+        assert_eq!(reusable_secret_ids(Some(&s), &evil), (None, s.id));
     }
 
     #[test]

@@ -4,6 +4,14 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 ## [Unreleased]
 
+### Added
+
+- **CA certificate file per connection,** for servers whose certificate comes from a private CA, such as AWS RDS. The certificate and host name are fully checked, and only the CAs in the file are trusted for that server.
+
+### Fixed
+
+- **PostgreSQL connection errors say why.** A refused certificate, a wrong password or a missing database showed only "error performing TLS handshake" or "db error"; the server's reason now follows.
+
 ## [0.1.0-beta.10] - 2026-12-13
 
 ### Added

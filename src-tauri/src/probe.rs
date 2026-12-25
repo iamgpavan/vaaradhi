@@ -69,6 +69,7 @@ pub(crate) mod live {
             favorite: false,
             pinned: false,
             path: None,
+            ca_file: None,
         }
     }
 

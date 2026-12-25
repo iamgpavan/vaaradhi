@@ -91,9 +91,19 @@ pub async fn connect(
         TlsMode::Disable => None,
         // Via a tunnel the driver dials 127.0.0.1; verify the certificate against the
         // real server name instead, so verify-full stays full through SSH.
-        TlsMode::VerifyFull => Some(
-            SslOpts::default().with_danger_tls_hostname_override(tunneled.then(|| p.host.clone())),
-        ),
+        TlsMode::VerifyFull => {
+            let ssl = SslOpts::default()
+                .with_danger_tls_hostname_override(tunneled.then(|| p.host.clone()));
+            Some(match p.ca_file.as_deref() {
+                Some(ca) => ssl.with_disable_built_in_roots(true).with_root_certs(
+                    crate::tls::read_ca_file(ca.as_ref())?
+                        .into_iter()
+                        .map(|c| c.to_vec().into())
+                        .collect(),
+                ),
+                None => ssl,
+            })
+        }
         TlsMode::Require => Some(
             SslOpts::default()
                 .with_danger_accept_invalid_certs(true)

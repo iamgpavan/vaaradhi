@@ -24,6 +24,8 @@ export interface Profile {
   database?: string;
   username?: string;
   tls: TlsMode;
+  /** PEM file with the only CAs trusted for this server (`verify-full` only). */
+  caFile?: string;
   readOnly: boolean;
   ssh?: SshConfig;
   group?: string;

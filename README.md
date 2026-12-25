@@ -182,7 +182,7 @@ A single query result holds up to 50,000 rows; **Export all** handles anything l
 Index hints point at indexes that look unused or duplicated. On a writable connection you can stop an active query from the overview.
 
 - **SSH tunnels.** Connections to the same bastion share one tunnel. The host key is checked before any credential is sent: keys in `~/.ssh/known_hosts` or trusted earlier connect silently, an unknown key shows its fingerprint, and a changed key is refused until you compare both fingerprints.
-- **TLS.** *Verify certificate and hostname* by default, even through a tunnel. *Encrypt, don't verify certificate* and *Off* are there when you need them.
+- **TLS.** *Verify certificate and hostname* by default, even through a tunnel. For a private CA such as AWS RDS, give the connection its CA certificate file. *Encrypt, don't verify certificate* and *Off* are there when you need them.
 - **Resilient.** A dropped connection reopens on next use, and a running query can always be cancelled. Idle sessions close on their own: production after 15 minutes, others after 30 unless a live view is open.
 - **Comfortable.** Light and dark themes, a glass or solid look, and a home screen with groups and favourites. ⌘1 to ⌘9 switch connections, ⌘0 goes home.
 
@@ -197,7 +197,7 @@ Index hints point at indexes that look unused or duplicated. On a writable conne
 | | |
 |---|---|
 | **Database and SSH passwords** | Only in the macOS Keychain, Windows Credential Manager or the Linux Secret Service. The interface can save a password but can never read it back. |
-| **Saved passwords follow the server** | A password is only sent to the exact server it was saved for. Change the host, port, user, TLS mode or tunnel, and you type it again. |
+| **Saved passwords follow the server** | A password is only sent to the exact server it was saved for. Change the host, port, user, TLS mode, CA file or tunnel, and you type it again. |
 | **Connection profiles** | A file readable only by you, holding hosts, ports and users. Never passwords. |
 | **History and saved queries** | Encrypted with AES-256-GCM, key in the system keychain, kept 30 days. |
 | **Trusted SSH host keys** | Kept in an encrypted store. Your `~/.ssh/known_hosts` is read, never written. |
