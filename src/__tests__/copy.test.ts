@@ -18,6 +18,8 @@ describe("grid copy formats", () => {
   });
   it("JSON keeps NULL as null", () => {
     expect(JSON.parse(toJson(cols, rows))[1]).toEqual({ id: "2", note: null });
+    // `select a.id, b.id …`: both columns are kept.
+    expect(JSON.parse(toJson(["id", "id"], [["1", "2"]]))).toEqual([{ id: "1", id_2: "2" }]);
   });
   it("Markdown escapes pipes and newlines", () => {
     expect(toMarkdown(cols, rows).split("\n")[4]).toBe("| 3 | a\\|b<br>c |");

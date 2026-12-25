@@ -17,8 +17,20 @@ export function toCsv(columns: string[], rows: Cell[][]): string {
   return [columns, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }
 
+/** Object keys for `columns`: a repeated name gets a suffix (`id`, `id_2`), as in Export all. */
+function jsonKeys(columns: string[]): string[] {
+  const seen = new Set<string>();
+  return columns.map((c) => {
+    let key = c;
+    for (let i = 2; seen.has(key); i++) key = `${c}_${i}`;
+    seen.add(key);
+    return key;
+  });
+}
+
 export function toJson(columns: string[], rows: Cell[][]): string {
-  const objs = rows.map((r) => Object.fromEntries(columns.map((c, i) => [c, r[i] ?? null])));
+  const keys = jsonKeys(columns);
+  const objs = rows.map((r) => Object.fromEntries(keys.map((k, i) => [k, r[i] ?? null])));
   return JSON.stringify(objs, null, 2);
 }
 
