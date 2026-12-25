@@ -4,6 +4,10 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 ## [Unreleased]
 
+### Changed
+
+- **Homebrew** no longer prints a deprecation warning for Vaaradhi when it installs or updates the app.
+
 ### Fixed
 
 - **The macOS app has a valid signature.** Its signature was incomplete, so macOS could not check that the app was intact. Builds are still not notarised by Apple, and the first launch of a downloaded `.dmg` still needs **Open Anyway**.

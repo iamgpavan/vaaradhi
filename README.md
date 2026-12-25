@@ -211,22 +211,20 @@ Read the full [security model](https://iamgpavan.github.io/vaaradhi/security/) a
 
 ## Install
 
-**[Download from the releases page](https://github.com/iamgpavan/vaaradhi-releases/releases)**
-
 | | |
 |---|---|
 | **macOS** 12 or later | `.dmg` for Apple Silicon and Intel |
 | **Windows** | `.msi` or setup `.exe`, 64-bit |
 | **Linux** | `.deb`, `.rpm` or `.AppImage`, 64-bit |
 
-On macOS, Homebrew handles the download and the first-launch prompt for you:
+**macOS:** install with Homebrew, and the app opens without a first-launch warning:
 
 ```bash
 brew tap iamgpavan/vaaradhi && brew trust iamgpavan/vaaradhi
 brew install vaaradhi
 ```
 
-On Debian or Ubuntu:
+**Windows, Linux, or macOS by hand:** [download from the releases page](https://github.com/iamgpavan/vaaradhi-releases/releases). On Debian or Ubuntu, then run:
 
 ```bash
 sudo apt install ./<downloaded-file>.deb
@@ -235,10 +233,10 @@ sudo apt install ./<downloaded-file>.deb
 <details>
 <summary><b>First launch warnings</b></summary>
 
-The beta installers are not code-signed yet, so your system warns on first launch.
+The installers are not signed by a certificate authority yet, so Windows and macOS can warn on first launch. See the [code signing policy](https://iamgpavan.github.io/vaaradhi/security/code-signing).
 
-- **macOS:** use Homebrew, or follow the [first-launch steps](https://iamgpavan.github.io/vaaradhi/guide/install).
-- **Windows:** SmartScreen shows a warning. Choose **More info**, then **Run anyway**.
+- **macOS:** no warning with Homebrew. For the `.dmg`, follow the [first-launch steps](https://iamgpavan.github.io/vaaradhi/guide/install).
+- **Windows:** SmartScreen shows a warning. Choose **More info**, then **Run anyway**. Windows 11 PCs with Smart App Control on can block it.
 - **Linux:** passwords use the Secret Service (GNOME Keyring or KWallet). The `.deb` and `.rpm` packages install the policy that production connections need for the password check.
 </details>
 
@@ -281,7 +279,7 @@ On Windows and Linux, use Ctrl instead of ⌘. The [full list](https://iamgpavan
 
 ## Roadmap
 
-- **Next:** signed and notarised builds, and more hardening for MySQL / MariaDB.
+- **Next:** a stable 1.0, and signed Windows installers. Notarised macOS builds come later.
 - **More databases** under consideration: ClickHouse, SQL Server, Elasticsearch / OpenSearch, DynamoDB and Cassandra.
 - **Kafka** is on hold until it can be supported safely; the [decision record](https://iamgpavan.github.io/vaaradhi/decisions/0005-kafka-deferred) explains why.
 
@@ -297,7 +295,7 @@ Yes. Open source under the Apache License 2.0, with no paid tier, account or con
 
 ### Why does my system warn me when I first open it?
 
-The beta builds are not code-signed yet. Verify the download with `SHA256SUMS` or `gh attestation verify`, then follow the [first-launch steps](https://iamgpavan.github.io/vaaradhi/guide/install). Homebrew handles this for you on macOS.
+The builds are not signed by a certificate authority yet. Verify the download with `SHA256SUMS` or `gh attestation verify`, then follow the [first-launch steps](https://iamgpavan.github.io/vaaradhi/guide/install). Homebrew handles this for you on macOS.
 
 ### Can I write to production at all?
 

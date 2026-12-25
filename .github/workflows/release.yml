@@ -5,8 +5,8 @@ name: Release
 #   Windows .msi and NSIS setup .exe
 #   Linux   .deb, .rpm and .AppImage
 # macOS signing + notarisation run when the Apple secrets below exist and are verified
-# before anything is published. Without them the release is named "(UNSIGNED)" and
-# marked prerelease so it can't pass for production. Windows builds are not
+# before anything is published. Without them the app is signed ad hoc, not notarised, and
+# the draft notes say so. Tags with a "-" become pre-releases. Windows builds are not
 # Authenticode-signed yet (SmartScreen warns on first run).
 #
 # Run it by hand (Actions > Release > Run workflow) for a dry run: every installer is
@@ -64,9 +64,7 @@ jobs:
           notes=""
           prerelease=""
           if [ -z "$APPLE_CERTIFICATE" ]; then
-            title="$title (UNSIGNED)"
-            notes="UNSIGNED BUILD: not notarised, for testing only. "
-            prerelease="--prerelease"
+            notes="The macOS app is not notarised by Apple: install it with Homebrew, or click Open Anyway on the first launch of the .dmg. "
           fi
           case "$TAG" in *-*) prerelease="--prerelease" ;; esac
           notes="${notes}Windows installers are not code-signed yet: SmartScreen warns on first run. See https://iamgpavan.github.io/vaaradhi/guide/install to verify the download (SHA256SUMS, \`gh attestation verify\`) and for the security model."
