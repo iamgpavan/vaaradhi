@@ -1,0 +1,19 @@
+# OSV scanner settings (used by OpenSSF Scorecard's Vulnerabilities check).
+#
+# These advisories are for crates that appear in Cargo.lock but are never built:
+# keyring's optional async Secret Service backend (secret-service -> zbus) is
+# off; the app uses its sync backend (dbus-secret-service). Check with
+#   cargo tree -i zbus --target all -e normal,build,dev   # "nothing to print"
+# Remove an entry if that ever prints a path.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370"
+reason = "zvariant: unmaintained, only in Cargo.lock; not compiled for any target (keyring's async Secret Service backend is off)."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371"
+reason = "zbus_names: unmaintained, only in Cargo.lock; not compiled for any target (keyring's async Secret Service backend is off)."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372"
+reason = "zvariant_derive: unmaintained, only in Cargo.lock; not compiled for any target (keyring's async Secret Service backend is off)."
