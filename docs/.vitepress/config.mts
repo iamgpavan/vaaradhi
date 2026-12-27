@@ -10,7 +10,25 @@ export default defineConfig({
   lang: "en-GB",
   cleanUrls: true,
   srcExclude: ["public/**"],
-  head: [["link", { rel: "icon", type: "image/png", href: "/vaaradhi/logo.png" }]],
+  head: [
+    ["link", { rel: "icon", type: "image/png", href: "/vaaradhi/logo.png" }],
+    // Link previews (Slack, X, LinkedIn, Discord): the same card as the GitHub repo.
+    ["meta", { property: "og:type", content: "website" }],
+    ["meta", { property: "og:site_name", content: "Vaaradhi" }],
+    ["meta", { property: "og:title", content: "Vaaradhi: the database client that keeps production safe" }],
+    [
+      "meta",
+      {
+        property: "og:description",
+        content: "Open-source desktop client for PostgreSQL, MySQL, SQLite, Redis and MongoDB. Read-only production by default, passwords in your keychain, no telemetry.",
+      },
+    ],
+    ["meta", { property: "og:image", content: "https://iamgpavan.github.io/vaaradhi/social-preview.png" }],
+    ["meta", { property: "og:image:width", content: "1280" }],
+    ["meta", { property: "og:image:height", content: "640" }],
+    ["meta", { name: "twitter:card", content: "summary_large_image" }],
+    ["meta", { name: "twitter:image", content: "https://iamgpavan.github.io/vaaradhi/social-preview.png" }],
+  ],
   themeConfig: {
     logo: "/logo.png",
     nav: [
