@@ -64,6 +64,10 @@ jobs:
         working-directory: src-tauri
         shell: bash
         run: cargo test --locked
+      - name: Fuzz harnesses (stable, seeds + generated input)
+        working-directory: src-tauri/fuzz
+        shell: bash
+        run: cargo test --locked
 
   # Linux: clippy, the unit tests and the live tests (`#[ignore]`d locally) against
   # throwaway servers; macOS runners have no service containers.

@@ -12,7 +12,7 @@ Vaaradhi connects to databases that hold sensitive data, so security takes prior
 6. **SSH host keys are verified** against `~/.ssh/known_hosts` and Vaaradhi's own encrypted store. Unknown or changed keys are refused unless you explicitly trust them.
 7. **Minimal web view surface.** A strict Content Security Policy (no remote scripts, styles, frames or connections), frozen prototypes, no global Tauri object, and a minimal capability allowlist that a test enforces.
 8. **Query history is encrypted at rest** (AES-256-GCM, key in the secret store, 30-day retention). Production history is never written to disk; the backend decides this from the profile.
-9. **Supply chain.** Lockfiles are committed, CI actions are pinned to commit SHAs, and CI runs `cargo-deny` (advisories, licence allowlist, crates.io-only sources) and `npm audit`. Dependabot proposes updates weekly. Releases publish `SHA256SUMS` and a build provenance attestation (see [Verify the download](../guide/install#verify-the-download)).
+9. **Supply chain.** Lockfiles are committed, CI actions are pinned to commit SHAs, and CI runs `cargo-deny` (advisories, licence allowlist, crates.io-only sources) and `npm audit`. Dependabot proposes updates weekly. The parsers that read user or file input (the destructive-statement check, parameter binding, CSV / JSON import) are fuzzed with ClusterFuzzLite. Releases publish `SHA256SUMS` and a build provenance attestation (see [Verify the download](../guide/install#verify-the-download)).
 
 ## Report a vulnerability
 
