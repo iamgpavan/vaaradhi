@@ -4,6 +4,10 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 ## [Unreleased]
 
+### Added
+
+- **Export loaded rows as Markdown or SQL INSERT from the grid menu:** **Copy all as Markdown**, **Export Markdown to Downloads** and **Export SQL INSERT to Downloads** work on the rows on screen, staged changes included, beside the CSV and JSON exports. The SQL export leaves a new row's unset columns out, so the table's defaults apply.
+
 ## [1.0.0-rc.1] - 2026-12-25
 
 The release candidate for 1.0. New features are frozen; only fixes go in before 1.0.0.
