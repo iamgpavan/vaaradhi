@@ -4,6 +4,7 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 ## [Unreleased]
 
+- Query results: hide and reorder columns with the Columns picker and header menu (including queries with repeated column names).
 ## [1.0.0-rc.1] - 2026-12-25
 
 The release candidate for 1.0. New features are frozen; only fixes go in before 1.0.0.
