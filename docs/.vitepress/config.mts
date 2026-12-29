@@ -45,6 +45,7 @@ export default defineConfig({
             { text: "Keyboard shortcuts", link: "/guide/shortcuts" },
             { text: "Your data and privacy", link: "/guide/privacy" },
             { text: "Troubleshooting", link: "/guide/troubleshooting" },
+          { text: "How Vaaradhi compares", link: "/guide/compare" },
             { text: "Uninstall", link: "/guide/uninstall" },
           ],
         },
