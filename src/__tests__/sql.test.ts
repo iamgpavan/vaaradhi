@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aliases, completionContext, splitStatements, statementAt, tokenize } from "../pg/sql";
+import { aliases, completionContext, insertTable, splitStatements, statementAt, tokenize } from "../pg/sql";
 
 const texts = (sql: string) => splitStatements(sql).map((s) => s.text);
 
@@ -47,6 +47,28 @@ describe("tokenize", () => {
   });
 });
 
+describe("insertTable", () => {
+  it("names the table of a plain single-table SELECT", () => {
+    expect(insertTable("select * from public.users where id = 1")).toEqual(["public", "users"]);
+    expect(insertTable('SELECT * FROM "public"."users"')).toEqual(["public", "users"]);
+    expect(insertTable("select u.id from users u order by 1 limit 5;")).toEqual(["users"]);
+  });
+  it("keeps query_result for joins, CTEs and subqueries", () => {
+    expect(insertTable("select * from users u join orders o on o.user_id = u.id")).toEqual(["query_result"]);
+    expect(insertTable("with x as (select * from users) select * from x")).toEqual(["query_result"]);
+    expect(insertTable("select * from (select * from users) x")).toEqual(["query_result"]);
+    expect(insertTable("select * from users where id in (select user_id from orders)")).toEqual(["query_result"]);
+  });
+  it("keeps query_result when there is no single table", () => {
+    expect(insertTable("select 1")).toEqual(["query_result"]);
+    expect(insertTable("insert into users values (1)")).toEqual(["query_result"]);
+    expect(insertTable("select * from users, orders")).toEqual(["query_result"]);
+    expect(insertTable("select * from users union select * from orders")).toEqual(["query_result"]);
+    expect(insertTable("select * into copy from users")).toEqual(["query_result"]);
+    expect(insertTable("select * from generate_series(1, 3)")).toEqual(["query_result"]);
+  });
+});
+
 describe("completion helpers", () => {
   it("detects prefix, qualifier and previous keyword", () => {
     expect(completionContext("select * from us", 16)).toMatchObject({ prefix: "us", after: "from" });
@@ -54,5 +76,19 @@ describe("completion helpers", () => {
   });
   it("resolves aliases", () => {
     expect(aliases("select * from public.users u join orders as o on o.uid = u.id")).toMatchObject({ u: "users", o: "orders", users: "users" });
+  });
+
+  it("folds unquoted identifiers to lower case on PostgreSQL only and preserves quoted case", () => {
+    expect(insertTable("SELECT * FROM USERS", "postgres")).toEqual(["users"]);
+    expect(insertTable("SELECT * FROM MySchema.USERS", "postgres")).toEqual(["myschema", "users"]);
+    expect(insertTable('SELECT * FROM "USERS"', "postgres")).toEqual(["USERS"]);
+    expect(insertTable('SELECT * FROM MySchema."Users"', "postgres")).toEqual(["myschema", "Users"]);
+    expect(insertTable("SELECT * FROM USERS", "mysql")).toEqual(["USERS"]);
+    expect(insertTable("SELECT * FROM USERS", "sqlite")).toEqual(["USERS"]);
+  });
+
+  it("falls back to query_result when escaped quotes produce adjacent quoted tokens", () => {
+    expect(insertTable('select * from "a""b"', "postgres")).toEqual(["query_result"]);
+    expect(insertTable("select * from `a``b`", "mysql")).toEqual(["query_result"]);
   });
 });

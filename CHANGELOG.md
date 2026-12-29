@@ -4,6 +4,7 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 ## [Unreleased]
 
+- Copy as SQL INSERT: use the FROM table name for single-table SELECT queries (folding unquoted PostgreSQL identifiers to lower case, falling back to query_result on ambiguous syntax).
 ## [1.0.0-rc.1] - 2026-12-25
 
 The release candidate for 1.0. New features are frozen; only fixes go in before 1.0.0.
