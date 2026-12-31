@@ -23,7 +23,7 @@ const edges = [
   { name: "guess", fromSchema: "public", fromTable: "document_verifications", fromColumns: ["note"], toSchema: "public", toTable: "notes", toColumns: ["id"], inferred: true },
 ];
 
-async function mount(rows: (string | null)[][]) {
+async function mount(rows: (string | null)[][], graphEdges = edges) {
   invoke.mockImplementation((cmd: string, a?: { op: { op: string } }) => {
     if (cmd !== "session_call") return Promise.resolve(undefined);
     switch (a!.op.op) {
@@ -32,7 +32,7 @@ async function mount(rows: (string | null)[][]) {
       case "tableStructure":
         return Promise.resolve({ columns: [{ name: "id", primaryKey: true }] });
       case "schemaGraph":
-        return Promise.resolve({ tables: [], edges, truncated: false });
+        return Promise.resolve({ tables: [], edges: graphEdges, truncated: false });
     }
     return Promise.resolve([]);
   });
@@ -64,7 +64,7 @@ describe("foreign key navigation", () => {
     fireEvent.contextMenu(cell(v, 0, 1));
     expect(menu(v)).toEqual([
       ["Open users where id = 513397", false],
-      ["Rows in dv_log where verification_id = 70", false],
+      ["Rows in audit.dv_log where verification_id = 70", false],
     ]);
     fireEvent.click(v.getByRole("menuitem", { name: "Open users where id = 513397" }));
     expect(onOpenTable).toHaveBeenCalledWith("public", "users", expect.objectContaining({ mode: "data", sort: [] }));
@@ -83,6 +83,106 @@ describe("foreign key navigation", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     fireEvent.contextMenu(cell(v, 1, 3));
     expect(menu(v)).toContainEqual(["Open documents where tenant = NULL and id = 9", true]);
+  });
+
+  it("lists the first 12 referencing tables, then More… reaches the rest", async () => {
+    const many = Array.from({ length: 15 }, (_, i) => ({
+      name: `fk_${i}`,
+      fromSchema: "public",
+      fromTable: `child_${String(i).padStart(2, "0")}`,
+      fromColumns: ["parent_id"],
+      toSchema: "public",
+      toTable: "document_verifications",
+      toColumns: ["id"],
+    }));
+    const { v, onOpenTable } = await mount([["70", "513397", "t1", "128595", "x"]], many);
+    fireEvent.contextMenu(cell(v, 0, 0));
+    const items = menu(v).filter(([t]) => String(t).startsWith("Rows in "));
+    expect(items).toHaveLength(12);
+    expect(items[0][0]).toBe("Rows in child_00 where parent_id = 70");
+    expect(items[11][0]).toBe("Rows in child_11 where parent_id = 70");
+
+    fireEvent.click(v.getByRole("menuitem", { name: "More… (3 more referencing tables)" }));
+    expect(v.getByRole("dialog", { name: "Referencing tables" })).toBeTruthy();
+    // The tables the menu left out come first; all 15 are reachable.
+    const choices = [...v.getByRole("dialog").querySelectorAll(".palette-item")].map((b) => b.textContent);
+    expect(choices).toHaveLength(15);
+    expect(choices[0]).toContain("child_12 where parent_id = 70");
+
+    const search = v.getByPlaceholderText("Search referencing tables…");
+    fireEvent.change(search, { target: { value: "child_14" } });
+    const left = [...v.getByRole("dialog").querySelectorAll(".palette-item")] as HTMLButtonElement[];
+    expect(left).toHaveLength(1);
+    fireEvent.click(left[0]);
+    expect(onOpenTable).toHaveBeenCalledWith("public", "child_14", expect.objectContaining({ mode: "data" }));
+    expect(onOpenTable.mock.calls[0][2].filter.applied.filters).toEqual([{ column: "parent_id", op: "eq", value: "70" }]);
+    expect(v.queryByRole("dialog", { name: "Referencing tables" })).toBeNull();
+  });
+
+
+  it("qualifies cross-schema referencing tables with the same name and keeps keys distinct", async () => {
+    const sameName = [
+      ...Array.from({ length: 12 }, (_, i) => ({
+        name: `fk_${i}`,
+        fromSchema: "public",
+        fromTable: `child_${String(i).padStart(2, "0")}`,
+        fromColumns: ["parent_id"],
+        toSchema: "public",
+        toTable: "document_verifications",
+        toColumns: ["id"],
+      })),
+      { name: "fk_a_orders", fromSchema: "a", fromTable: "orders", fromColumns: ["verification_id"], toSchema: "public", toTable: "document_verifications", toColumns: ["id"] },
+      { name: "fk_b_orders", fromSchema: "b", fromTable: "orders", fromColumns: ["verification_id"], toSchema: "public", toTable: "document_verifications", toColumns: ["id"] },
+    ];
+    const { v, onOpenTable } = await mount([["70", "513397", "t1", "128595", "x"]], sameName);
+    fireEvent.contextMenu(cell(v, 0, 0));
+    fireEvent.click(v.getByRole("menuitem", { name: "More… (2 more referencing tables)" }));
+    const choices = [...v.getByRole("dialog").querySelectorAll(".palette-item")].map((b) => b.textContent);
+    expect(choices[0]).toContain("a.orders where verification_id = 70");
+    expect(choices[1]).toContain("b.orders where verification_id = 70");
+    fireEvent.click(v.getByRole("dialog").querySelectorAll(".palette-item")[1] as HTMLButtonElement);
+    expect(onOpenTable).toHaveBeenCalledWith("b", "orders", expect.objectContaining({ mode: "data" }));
+  });
+
+  it("omits More… when every referencing table fits in the menu", async () => {
+    const { v } = await mount([["70", "513397", "t1", "128595", "x"]]);
+    fireEvent.contextMenu(cell(v, 0, 0));
+    expect(v.queryByRole("menuitem", { name: /^More…/ })).toBeNull();
+  });
+
+  it("closes More… on reload when fewer rows come back", async () => {
+    const many = Array.from({ length: 13 }, (_, i) => ({
+      name: `fk_${i}`,
+      fromSchema: "public",
+      fromTable: `child_${String(i).padStart(2, "0")}`,
+      fromColumns: ["parent_id"],
+      toSchema: "public",
+      toTable: "document_verifications",
+      toColumns: ["id"],
+    }));
+    const row0: (string | null)[] = ["70", "513397", "t1", "128595", "x"];
+    const row1: (string | null)[] = ["71", "513398", "t1", "128596", "y"];
+    const { v } = await mount([row0, row1], many);
+
+    fireEvent.contextMenu(cell(v, 1, 0));
+    fireEvent.click(v.getByRole("menuitem", { name: "More… (1 more referencing tables)" }));
+    expect(v.getByRole("dialog", { name: "Referencing tables" })).toBeTruthy();
+
+    invoke.mockImplementation((cmd: string, a?: { op: { op: string } }) => {
+      if (cmd !== "session_call") return Promise.resolve(undefined);
+      if (a!.op.op === "tableRows") {
+        return Promise.resolve({ columns: ["id", "user_id", "tenant", "document_id", "note"].map((name) => ({ name, type: "text" })), rows: [row0], total: 1, estimated: false, elapsedMs: 1 });
+      }
+      return Promise.resolve([]);
+    });
+
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "r", metaKey: true });
+    });
+    await act(async () => {});
+
+    expect(v.queryByRole("dialog", { name: "Referencing tables" })).toBeNull();
+    expect(v.container.querySelectorAll(".dg-row")).toHaveLength(1);
   });
 });
 
