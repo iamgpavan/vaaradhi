@@ -12,6 +12,7 @@ interface Props {
 export function ColumnPicker({ names, layout, onChange }: Props) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
+  const [drag, setDrag] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const hidden = useMemo(() => new Set(layout.hidden.filter((n) => names.includes(n))), [layout.hidden, names]);
   const order = useMemo(() => arrange(names, { order: layout.order, hidden: [] }).map((i) => names[i]), [names, layout.order]);
@@ -33,6 +34,15 @@ export function ColumnPicker({ names, layout, onChange }: Props) {
   const needle = q.trim().toLowerCase();
   const list = needle ? order.filter((n) => n.toLowerCase().includes(needle)) : order;
 
+  const drop = (source: string | null, target: string) => {
+    if (!source || source === target) return;
+    const from = order.indexOf(source);
+    const to = order.indexOf(target);
+    if (from < 0 || to < 0) return;
+    onChange(move(names, layout, source, to - from));
+    setDrag(null);
+  };
+
   return (
     <div className="col-picker" ref={ref}>
       <button
@@ -53,7 +63,22 @@ export function ColumnPicker({ names, layout, onChange }: Props) {
               const i = order.indexOf(n);
               const on = !hidden.has(n);
               return (
-                <li key={n}>
+                <li
+                  key={n}
+                  className={drag === n ? "dragging" : undefined}
+                  draggable
+                  onDragStart={(e) => {
+                    setDrag(n);
+                    e.dataTransfer?.setData("text/plain", n);
+                    if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+                  }}
+                  onDragEnd={() => setDrag(null)}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    drop(e.dataTransfer?.getData("text/plain") || drag, n);
+                  }}
+                >
                   <label title={n}>
                     <input type="checkbox" checked={on} disabled={on && shown === 1} onChange={(e) => onChange(toggle(layout, n, e.target.checked))} />
                     <span>{n}</span>

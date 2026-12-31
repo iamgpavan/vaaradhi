@@ -4,6 +4,8 @@ Notable changes to Vaaradhi, newest first. The format follows [Keep a Changelog]
 
 ## [Unreleased]
 
+- Columns picker: reorder columns by drag and drop (with arrow buttons retained) and disable Tauri native drag-drop interception on the main window.
+
 ## [1.0.0-rc.1] - 2026-12-25
 
 The release candidate for 1.0. New features are frozen; only fixes go in before 1.0.0.
